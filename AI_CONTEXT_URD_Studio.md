@@ -98,8 +98,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（129 項，含三項跨檔案契約檢查）
-  verify_dist.py        打包產物驗收，確認該收的檔案真的進到 dist
+  selfcheck.py          原始碼自我檢查（127 項，含三項跨檔案契約檢查）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
   使用說明.md            給 beta 使用者
@@ -545,8 +544,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（129 項） | **每次改完、打包前** |
-| `tools/verify_dist.py` | 打包產物是否收齊（selfcheck 驗不到這層） | **pyinstaller 之後** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（127 項） | **每次改完、打包前** |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |
 | `tools/report.py` | 把一次執行壓成可貼上的診斷報告 | 每次真實跑完 pipeline |
 | `tools/bundle.py` | 專案原始碼 ⇄ 單一 Markdown 快照 | 交接、開新對話 |

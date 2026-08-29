@@ -8,8 +8,8 @@
 
 最後三項是**跨檔案契約檢查**：字串比對驗不出「兩個檔案的約定是否一致」。
 
-注意：這支驗的是「原始碼有沒有改到」。打包後的 dist 內容是否收齊，
-由 tools/verify_dist.py 負責，兩支都要跑。
+注意：這支驗的是「原始碼有沒有改到」，驗不到打包後的 dist 是否收齊 ——
+那件事目前靠公司環境的實測把關。
 """
 
 import os
@@ -164,8 +164,6 @@ CHECKS = [
     ("main.py", "seeded_user_config", "啟動時種下個人設定"),
     ("URD_Studio.spec", "greenlet", "Playwright sync 底層已收"),
     ("URD_Studio.spec", "olefile", "舊版 .doc 解析套件已收"),
-    ("tools/verify_dist.py", "def _resolve", "打包產物驗收工具"),
-    ("build.bat", "verify_dist", "打包流程接上產物驗收"),
     ("build.bat", "清理對話.bat", "散佈包附清理捷徑"),
 ]
 

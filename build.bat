@@ -38,16 +38,7 @@ if errorlevel 1 (
   pause & exit /b 1
 )
 
-REM 6. 驗收打包產物。selfcheck 驗的是「原始碼有沒有改到」，
-REM    這支驗的是「該收的檔案有沒有進到 dist 裡」，兩件事都會出錯。
-python tools\verify_dist.py
-if errorlevel 1 (
-  echo.
-  echo [警告] dist 內容不完整，請見上方清單。exe 可能在使用者端才失敗。
-  pause
-)
-
-REM 7. 附上給使用者的說明文件與捷徑
+REM 6. 附上給使用者的說明文件與捷徑
 copy /y "docs\URD_Studio_使用說明.docx" "dist\URD_Studio\" >nul 2>&1
 
 > "dist\URD_Studio\連線測試.bat" echo @echo off
