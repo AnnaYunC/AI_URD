@@ -42,6 +42,16 @@ diff -ru snapshots/2026-08-25 . --exclude=.git --exclude=snapshots --exclude=.ve
 快照本身也可以直接跑（`python main.py --provider mock`），
 但它缺上述所有修正，**不要拿它當開發起點**。
 
+### 一個 git 的細節
+
+快照裡保留了它自己當時的 `.gitignore`，而那份有一條 `*.spec`
+（當年 `URD_Studio.spec` 是打包時產生的，不進版控）。Git 會套用巢狀
+`.gitignore`，所以 `snapshots/2026-08-25/URD_Studio.spec` 一開始沒被加進來——
+**快照少一個檔案，而且不會有任何警告**。這裡用 `git add -f` 強制納入。
+
+保留那份歷史 `.gitignore` 是刻意的：快照的價值在於「當時長什麼樣」，
+為了讓 git 順眼而修改它，就違背了凍結副本的意義。
+
 ### 刻意不含
 
 `URD_Studio_bundle.md`——那是 `tools/bundle.py` 產生的整包原始碼快照，
