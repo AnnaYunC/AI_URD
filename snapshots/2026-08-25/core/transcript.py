@@ -1,0 +1,541 @@
+"""逐字稿前處理（P0，全部在本地執行，不經過 AI）。
+
+責任
+----
+1. 解析 .txt / .vtt / .docx -> 統一的 ``TranscriptDoc``。
+2. 給每一行穩定的 line_ref（L0001…），這是全系統 evidence 追溯的唯一錨點。
+3. PII 遮罩（送出前執行；還原表只留在記憶體 / 本地專案檔）。
+4. 依字元數切 chunk（含 overlap），供 P1 Extract 使用。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import struct
+from dataclasses import dataclass, field, asdict
+from typing import Dict, List, Optional, Tuple
+
+CHUNK_CHARS = 3500
+CHUNK_OVERLAP = 0.10
+
+# 常見贅詞（僅在 normalize 時折疊重複，不整句刪除，以免破壞語意）
+_FILLERS = ["嗯", "呃", "欸", "那個那個", "就是就是"]
+
+
+@dataclass
+class Line:
+    ref: str = ""          # L0001
+    speaker: str = ""
+    text: str = ""
+    ts: str = ""           # 00:01:23（vtt 才有）
+
+    def display(self) -> str:
+        return ("%s：%s" % (self.speaker, self.text)) if self.speaker else self.text
+
+
+@dataclass
+class Chunk:
+    index: int
+    lines: List[Line] = field(default_factory=list)
+
+    @property
+    def first_ref(self) -> str:
+        return self.lines[0].ref if self.lines else ""
+
+    @property
+    def last_ref(self) -> str:
+        return self.lines[-1].ref if self.lines else ""
+
+    def as_text(self) -> str:
+        return "\n".join("[%s] %s" % (l.ref, l.display()) for l in self.lines)
+
+
+@dataclass
+class TranscriptDoc:
+    filename: str = ""
+    lines: List[Line] = field(default_factory=list)
+    speakers: List[str] = field(default_factory=list)
+    char_count: int = 0
+    masked: bool = False
+    mask_table: Dict[str, str] = field(default_factory=dict)   # 代號 -> 原文（僅本地）
+    corrections: List[dict] = field(default_factory=list)      # 專有名詞校正紀錄
+    language: str = ""                                        # 偵測到的語言代碼
+
+    def line(self, ref: str) -> Optional[Line]:
+        return next((l for l in self.lines if l.ref == ref), None)
+
+    def as_text(self) -> str:
+        return "\n".join("[%s] %s" % (l.ref, l.display()) for l in self.lines)
+
+    def chunks(self, size: int = 0, overlap: float = CHUNK_OVERLAP) -> List[Chunk]:
+        # size 預設 0 代表「依偵測到的語言決定」。中日文一個字承載的資訊量遠高於
+        # 拉丁字母，同一份內容的英德文字元數約是中文的 2.3 倍，沿用同一個上限
+        # 會把英德逐字稿切得太碎。
+        if not size:
+            from .lang import get as _lang
+            size = _lang(self.language).chunk_chars
+        out: List[Chunk] = []
+        buf: List[Line] = []
+        n = 0
+        for ln in self.lines:
+            buf.append(ln)
+            n += len(ln.text) + len(ln.speaker) + 8
+            if n >= size:
+                out.append(Chunk(len(out), list(buf)))
+                keep = max(1, int(len(buf) * overlap))
+                buf = buf[-keep:]
+                n = sum(len(l.text) + len(l.speaker) + 8 for l in buf)
+        if buf and (not out or len(buf) > max(1, int(CHUNK_OVERLAP * 20))):
+            out.append(Chunk(len(out), list(buf)))
+        return out or [Chunk(0, list(self.lines))]
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        return d
+
+    @staticmethod
+    def from_dict(d: dict) -> "TranscriptDoc":
+        t = TranscriptDoc(
+            filename=d.get("filename", ""),
+            speakers=d.get("speakers", []),
+            char_count=d.get("char_count", 0),
+            masked=d.get("masked", False),
+            mask_table=d.get("mask_table", {}),
+            corrections=d.get("corrections", []),
+            language=d.get("language", ""),
+        )
+        t.lines = [Line(**l) for l in d.get("lines", [])]
+        return t
+
+
+# --------------------------------------------------------------------------
+# 解析
+# --------------------------------------------------------------------------
+# 發言者格式在不同語言與工具間差異很大，實測要涵蓋這幾種：
+#   王小明：內容              中文 Teams
+#   Karen (PM): text          英文會議，常在名字後加角色
+#   Marco Rossi: text         純姓名
+#   [Karen] text              部分轉錄工具的格式
+# 括號一定要納入字元類別 —— 少了它，"Karen (PM):" 會整段被當成內文，
+# 導致 evidence 的 speaker 全部落空。
+_SPEAKER_RE = re.compile(
+    r"^\s*([A-Za-z\u4e00-\u9fff][\w\u4e00-\u9fff .·\-'()（）]{0,28})\s*[:：]\s*(.+)$")
+_BRACKET_SPEAKER_RE = re.compile(r"^\s*[\[【]([^\]】]{1,28})[\]】]\s*(.+)$")
+_TS_LINE_RE = re.compile(r"^\s*(\d{1,2}:)?\d{1,2}:\d{2}([.,]\d{1,3})?\s*-->")
+_TS_PREFIX_RE = re.compile(r"^\s*[\[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*")
+
+
+# 檔案開頭的魔術位元組。副檔名不可信 —— 實務上常見「另存新檔時手動把 .doc
+# 改成 .docx」，內容其實還是舊版二進位格式。
+_MAGIC = [
+    (b"PK\x03\x04", "zip"),                                  # 真正的 .docx（ZIP 容器）
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "ole"),        # 舊版 .doc（OLE 複合文件）
+    (b"{\\rtf", "rtf"),                                      # RTF 被存成 .doc
+]
+
+
+def sniff_format(path: str) -> str:
+    """依內容判斷實際格式，回傳 zip / ole / rtf / text。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return "text"
+    for sig, kind in _MAGIC:
+        if head.startswith(sig):
+            return kind
+    return "text"
+
+
+def detect_protection(path: str) -> Optional[str]:
+    """判斷 OLE 容器是不是加密的 Office 文件，回傳保護類型。
+
+    加密後的 OOXML 外層是 OLE 容器，魔術位元組與舊版 .doc 完全相同，
+    所以必須看串流名稱才分得出來。兩種常見型態的解法不同，要分開告知：
+    - IRM / RMS：需向公司權限服務驗證，程式無法解，只能請使用者用 Word 移除保護。
+    - 密碼保護：理論上可用密碼解，但本工具不收密碼，一樣請使用者另存未加密版本。
+    """
+    try:
+        import olefile
+        if not olefile.isOleFile(path):
+            return None
+        with olefile.OleFileIO(path) as o:
+            names = {"/".join(x) for x in o.listdir()}
+    except Exception:                                   # noqa: BLE001
+        return None
+    if any("DRMEncryptedTransform" in n for n in names):
+        return "irm"
+    if "EncryptionInfo" in names or "EncryptedPackage" in names:
+        return "password"
+    return None
+
+
+def _protected_message(kind: str) -> str:
+    if kind == "irm":
+        return (
+            "這份文件受到公司的權限保護（IRM / 限制存取），內容是加密的，程式無法讀取。\n\n"
+            "請用 Word 開啟後擇一處理，再重新上傳：\n"
+            "　1. 另存新檔 → 存檔類型選「純文字 (*.txt)」，編碼選 UTF-8　（最單純）\n"
+            "　2. 檔案 → 資訊 → 保護文件 → 限制存取 → 不限制存取 → 另存新檔\n\n"
+            "注意：直接「另存為 .docx」不會解除保護，仍然無法讀取。")
+    return (
+        "這份文件有密碼保護，內容是加密的，程式無法讀取。\n\n"
+        "請用 Word 開啟並輸入密碼後，另存一份未設密碼的版本再上傳。")
+
+
+def parse_file(path: str, mask_pii: bool = True, glossary=None) -> TranscriptDoc:
+    """解析逐字稿。順序固定：解析 -> 編行號 -> 專有名詞校正 -> PII 遮罩。
+
+    校正必須在編號之後（要記錄哪一行改過）、遮罩之前（校正後的文字才是 canonical，
+    evidence 驗證比對的也是它）。
+    """
+    ext = os.path.splitext(path)[1].lower()
+    kind = sniff_format(path)
+    if kind == "zip":
+        rows = _parse_docx(path)
+    elif kind in ("ole", "rtf"):
+        # 加密文件的外層也是 OLE，魔術位元組與舊版 .doc 相同，必須先分辨出來，
+        # 否則會丟出「舊版 Word 格式」這種完全誤導的訊息。
+        protection = detect_protection(path)
+        if protection:
+            raise RuntimeError(_protected_message(protection))
+        rows = _parse_doc_legacy(path)
+    elif ext == ".vtt":
+        rows = _parse_vtt(_read_text(path))
+    else:
+        rows = _parse_plain(_read_text(path))
+
+    doc = TranscriptDoc(filename=os.path.basename(path))
+    seen: List[str] = []
+    for i, (speaker, text, ts) in enumerate(rows, 1):
+        text = _normalize(text)
+        if not text:
+            continue
+        doc.lines.append(Line(ref="L%04d" % (len(doc.lines) + 1), speaker=speaker, text=text, ts=ts))
+        if speaker and speaker not in seen:
+            seen.append(speaker)
+    doc.speakers = seen
+    from .lang import detect as _detect
+    doc.language = _detect("\n".join(l.text for l in doc.lines))
+
+    if glossary is not None:
+        from .glossary import apply as _apply_glossary
+        doc.corrections = [
+            {"line_ref": c.line_ref, "wrong": c.wrong, "correct": c.correct}
+            for c in _apply_glossary(doc, glossary)]
+
+    doc.char_count = sum(len(l.text) for l in doc.lines)
+    if mask_pii:
+        apply_mask(doc)
+    return doc
+
+
+def _read_text(path: str) -> str:
+    for enc in ("utf-8-sig", "utf-8", "cp950", "big5", "gb18030", "latin-1"):
+        try:
+            with open(path, "r", encoding=enc) as f:
+                return f.read()
+        except (UnicodeDecodeError, LookupError):
+            continue
+    with open(path, "rb") as f:
+        return f.read().decode("utf-8", errors="replace")
+
+
+def _parse_plain(raw: str) -> List[Tuple[str, str, str]]:
+    rows: List[Tuple[str, str, str]] = []
+    cur_speaker = ""
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        ts = ""
+        m = _TS_PREFIX_RE.match(s)
+        if m and len(s) > len(m.group(0)):
+            ts = m.group(1)
+            s = s[m.end():]
+        m = _BRACKET_SPEAKER_RE.match(s) or _SPEAKER_RE.match(s)
+        if m and len(m.group(1)) <= 28:
+            cur_speaker = m.group(1).strip()
+            rows.append((cur_speaker, m.group(2).strip(), ts))
+        else:
+            rows.append((cur_speaker, s, ts))
+    return rows
+
+
+def _parse_vtt(raw: str) -> List[Tuple[str, str, str]]:
+    rows: List[Tuple[str, str, str]] = []
+    ts = ""
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s or s.upper().startswith("WEBVTT") or s.isdigit():
+            continue
+        if _TS_LINE_RE.match(s):
+            ts = s.split("-->")[0].strip().split(".")[0]
+            continue
+        s = re.sub(r"<[^>]+>", "", s)
+        m = _BRACKET_SPEAKER_RE.match(s) or _SPEAKER_RE.match(s)
+        if m:
+            rows.append((m.group(1).strip(), m.group(2).strip(), ts))
+        else:
+            rows.append(("", s, ts))
+    return rows
+
+
+def _parse_docx(path: str) -> List[Tuple[str, str, str]]:
+    try:
+        import docx  # type: ignore
+    except ImportError:
+        raise RuntimeError("需要 python-docx 才能讀取 .docx；請先安裝或改用 .txt / .vtt")
+    d = docx.Document(path)
+    texts = [p.text for p in d.paragraphs]
+    for tbl in d.tables:
+        for row in tbl.rows:
+            cells = [c.text.strip() for c in row.cells]
+            if len(cells) >= 2 and cells[0] and cells[1]:
+                texts.append("%s：%s" % (cells[0], " ".join(cells[1:])))
+    return _parse_plain("\n".join(texts))
+
+
+def _extract_doc_ole(path: str) -> Optional[str]:
+    """不依賴 Word / pywin32 的舊版 .doc 文字擷取。
+
+    .doc 是 OLE 複合文件。文字有兩種存法，必須都支援：
+    1. **連續**：整段文字放在 WordDocument 的 fcMin..fcMac 區間。
+    2. **piece table**：Word 的快速儲存與修訂會把文字切成不連續的片段，
+       索引放在 0Table/1Table 的 Clx 結構裡。實務上多數 Word 產生的檔案屬於這種，
+       只讀 fcMin..fcMac 會拿到空白或亂碼 —— 這是「偵測到是 .doc 卻讀不出東西」的主因。
+
+    這是盡力而為的擷取：拿不到表格結構與樣式，但逐字稿只需要純文字。
+    """
+    try:
+        import olefile
+    except ImportError:
+        return None
+    try:
+        if not olefile.isOleFile(path):
+            return None
+        with olefile.OleFileIO(path) as o:
+            names = {"/".join(x) for x in o.listdir()}
+            if "WordDocument" not in names:
+                return None
+            data = o.openstream("WordDocument").read()
+            tbl = None
+            if len(data) > 0x0C:
+                which = (struct.unpack_from("<H", data, 0x0A)[0] >> 9) & 1
+                for cand in ("%dTable" % which, "1Table", "0Table"):
+                    if cand in names:
+                        tbl = o.openstream(cand).read()
+                        break
+    except Exception:                                   # noqa: BLE001
+        return None
+
+    text = _doc_pieces(data, tbl)
+    if text and len(text.strip()) >= 20:
+        return text
+    return _doc_contiguous(data)
+
+
+def _doc_contiguous(data: bytes) -> Optional[str]:
+    """作法 1：直接取 fcMin..fcMac，兩種編碼都試，取可列印比例高的。"""
+    try:
+        fc_min = struct.unpack_from("<I", data, 0x18)[0]
+        fc_mac = struct.unpack_from("<I", data, 0x1C)[0]
+    except struct.error:
+        fc_min, fc_mac = 0, len(data)
+    if not (0 < fc_min < fc_mac <= len(data)):
+        fc_min, fc_mac = 0, len(data)
+    blob = data[fc_min:fc_mac]
+    best = None
+    for enc in ("utf-16-le", "cp1252", "utf-8"):
+        txt = blob.decode(enc, errors="ignore")
+        score = sum(1 for c in txt if c.isprintable() or c in "\r\n\t") / max(1, len(txt))
+        if best is None or score > best[0]:
+            best = (score, txt)
+    return best[1] if best else None
+
+
+def _doc_pieces(data: bytes, tbl: Optional[bytes]) -> Optional[str]:
+    """作法 2：解 piece table。
+
+    Clx = 一連串 prc（前綴 0x01，可跳過）之後接一個 pcdt（前綴 0x02）。
+    pcdt 內是 PlcPcd：(n+1) 個 4-byte CP，之後 n 個 8-byte PCD。
+    PCD 的 fc 欄位第 30 位為 1 表示這段是 CP1252（單位元組），且實際位移要除以 2。
+    """
+    if not tbl or len(data) < 0x01AA:
+        return None
+    try:
+        fc_clx = struct.unpack_from("<I", data, 0x01A2)[0]
+        lcb_clx = struct.unpack_from("<I", data, 0x01A6)[0]
+    except struct.error:
+        return None
+    if lcb_clx <= 0 or fc_clx + lcb_clx > len(tbl):
+        return None
+
+    clx = tbl[fc_clx:fc_clx + lcb_clx]
+    i = 0
+    pcdt = None
+    while i < len(clx):
+        kind = clx[i]
+        if kind == 0x01:                       # prc：跳過
+            if i + 3 > len(clx):
+                break
+            cb = struct.unpack_from("<H", clx, i + 1)[0]
+            i += 3 + cb
+        elif kind == 0x02:                     # pcdt：就是要找的
+            if i + 5 > len(clx):
+                break
+            lcb = struct.unpack_from("<I", clx, i + 1)[0]
+            pcdt = clx[i + 5:i + 5 + lcb]
+            break
+        else:
+            break
+    if not pcdt or len(pcdt) < 12:
+        return None
+
+    n = (len(pcdt) - 4) // 12               # 每片 = 4 bytes CP + 8 bytes PCD
+    if n <= 0:
+        return None
+    cps = [struct.unpack_from("<I", pcdt, k * 4)[0] for k in range(n + 1)]
+    pcd_off = (n + 1) * 4
+
+    out = []
+    for k in range(n):
+        fc = struct.unpack_from("<I", pcdt, pcd_off + k * 8 + 2)[0]
+        cb = cps[k + 1] - cps[k]
+        if cb <= 0:
+            continue
+        if fc & 0x40000000:                  # 單位元組（CP1252）
+            start = (fc & ~0x40000000) // 2
+            out.append(data[start:start + cb].decode("cp1252", errors="ignore"))
+        else:                                # UTF-16LE
+            out.append(data[fc:fc + cb * 2].decode("utf-16-le", errors="ignore"))
+    text = "".join(out)
+    # Word 用 \x07 表示儲存格/列結尾，\x0b 表示強制換行
+    for ch in ("\x07", "\x0b", "\x0c", "\r"):
+        text = text.replace(ch, "\n")
+    return "".join(c for c in text if c in "\n\t" or c.isprintable())
+
+
+def _extract_doc_word(path: str) -> Optional[str]:
+    """請本機 Word 轉檔。保真度最好，但需要 Windows + Word + pywin32 三者齊備。"""
+    if os.name != "nt":
+        return None
+    try:
+        import pythoncom  # type: ignore
+        import win32com.client  # type: ignore
+    except ImportError:
+        return None
+
+    import shutil
+    import tempfile
+    tmp_dir = tempfile.mkdtemp(prefix="urd_doc_")
+    # 副檔名是 .docx 但內容是舊格式時，Word 會依副檔名誤判而開檔失敗。
+    # 先複製成 .doc 再開，讓 Word 依內容判斷。
+    src = os.path.join(tmp_dir, "source.doc")
+    tmp_docx = os.path.join(tmp_dir, "converted.docx")
+    word = None
+    try:
+        shutil.copy2(path, src)
+        pythoncom.CoInitialize()
+        # DispatchEx 開全新的 Word 行程，不會搶走使用者正在編輯的視窗
+        word = win32com.client.DispatchEx("Word.Application")
+        word.Visible = False
+        word.DisplayAlerts = False
+        doc = word.Documents.Open(os.path.abspath(src), ReadOnly=True,
+                                  AddToRecentFiles=False, ConfirmConversions=False)
+        doc.SaveAs2(tmp_docx, FileFormat=16)      # 16 = wdFormatDocumentDefault
+        doc.Close(False)
+        rows = _parse_docx(tmp_docx)
+        return "\n".join(("%s：%s" % (sp, tx)) if sp else tx for sp, tx, _ in rows)
+    except Exception:                                   # noqa: BLE001
+        return None
+    finally:
+        if word is not None:
+            try:
+                word.Quit()
+            except Exception:                           # noqa: BLE001
+                pass
+        try:
+            import pythoncom  # type: ignore
+            pythoncom.CoUninitialize()
+        except Exception:                               # noqa: BLE001
+            pass
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _parse_doc_legacy(path: str) -> List[Tuple[str, str, str]]:
+    """舊版 Word（.doc，含副檔名被改成 .docx 的情況）。
+
+    順序刻意是「純 Python 優先、Word COM 其次」：
+    前者沒有任何外部依賴、不會彈出 Word 視窗、也不會因為使用者沒裝 Office 而失敗；
+    後者保真度較好但前提太多（Windows + Word + pywin32），只當備援。
+    """
+    text = _extract_doc_ole(path)
+    if not text or len(text.strip()) < 20:
+        text = _extract_doc_word(path) or text
+    if not text or len(text.strip()) < 20:
+        raise RuntimeError(
+            "無法讀取這個檔案。它是舊版 Word 格式（即使副檔名是 .docx）。\n"
+            "請用 Word 開啟後另存為 .docx，或另存為純文字 .txt，再重新上傳。")
+    return _parse_plain(text.replace("\r", "\n"))
+
+
+
+def _normalize(text: str) -> str:
+    t = re.sub(r"\s+", " ", text).strip()
+    for f in _FILLERS:
+        t = re.sub("(%s[ ，,]*){2,}" % re.escape(f), f, t)
+    return t
+
+
+# --------------------------------------------------------------------------
+# PII 遮罩
+# --------------------------------------------------------------------------
+MASK_RULES = [
+    ("ID", re.compile(r"\b[A-Z][12]\d{8}\b")),                      # 身分證
+    ("EMP", re.compile(r"\b[A-Za-z]{0,2}\d{6,8}\b")),               # 工號
+    ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b")),
+    ("PHONE", re.compile(r"\b09\d{2}[- ]?\d{3}[- ]?\d{3}\b")),
+    ("MONEY", re.compile(r"(?:NT\$|\$|USD ?)\s?[\d,]{4,}")),
+]
+
+
+def apply_mask(doc: TranscriptDoc) -> TranscriptDoc:
+    """就地遮罩。遮罩後 line.text 只含代號，mask_table 保留還原對照（僅本地）。"""
+    counters: Dict[str, int] = {}
+    reverse: Dict[str, str] = {}
+    for ln in doc.lines:
+        for tag, rx in MASK_RULES:
+            def _sub(m, tag=tag):
+                raw = m.group(0)
+                if raw in reverse:
+                    return reverse[raw]
+                counters[tag] = counters.get(tag, 0) + 1
+                token = "<%s_%02d>" % (tag, counters[tag])
+                reverse[raw] = token
+                doc.mask_table[token] = raw
+                return token
+            ln.text = rx.sub(_sub, ln.text)
+    doc.masked = bool(doc.mask_table)
+    return doc
+
+
+def unmask(text: str, mask_table: Dict[str, str]) -> str:
+    for token, raw in mask_table.items():
+        text = text.replace(token, raw)
+    return text
+
+
+def estimate(doc: TranscriptDoc) -> dict:
+    """給 Upload 頁顯示的預估值。"""
+    n_chunks = len(doc.chunks())
+    calls = n_chunks + 2 + 3 + 3      # extract + consolidate + detail + narrative/roles/review
+    return {
+        "lines": len(doc.lines),
+        "chars": doc.char_count,
+        "chunks": n_chunks,
+        "calls": calls,
+        "minutes_low": max(1, int(calls * 0.7)),
+        "minutes_high": max(2, int(calls * 1.3)),
+    }

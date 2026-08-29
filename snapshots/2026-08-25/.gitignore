@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+workspace/
+runs/
+shots/
+.browser_profile/
+.tgenie_state.json
+build/
+dist/
+*.spec

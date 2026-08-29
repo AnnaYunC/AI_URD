@@ -1,0 +1,22 @@
+{
+  "url": "https://tgenie3.tgenie.mlp.tw.ent.tsmc.com/",
+  "browser_channel": "chrome",
+  "headless": false,
+  "use_persistent_profile": true,
+
+  "input_box": "textarea[name=\"chat-input-textarea\"]",
+  "send_button": "",
+  "assistant_message": ".assistant-message",
+  "last_response": ".assistant-message:last-of-type .prose",
+  "stop_button": "",
+  "new_chat_button": "",
+  "login_ready": "textarea[name=\"chat-input-textarea\"]",
+
+  "login_timeout_sec": 600,
+  "response_timeout_sec": 300,
+  "stable_polls": 3,
+  "poll_interval_ms": 800,
+  "max_retries": 2,
+  "retry_delay_sec": 3,
+  "max_prompt_chars": 20000
+}

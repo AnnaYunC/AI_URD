@@ -1,0 +1,462 @@
+"""URD 輸出渲染。
+
+Markdown 為 canonical 格式；HTML 由同一份結構獨立渲染成「自包含單檔」
+（inline CSS、無外部資源），可直接寄信或貼上 Wiki。
+
+PRD handoff：Markdown 末尾附一段 HTML 註解區塊，人看 render 後看不到，
+下游 AI 讀得到——用來傳遞 scope 邊界、假設與待確認，避免把推測當事實。
+"""
+
+from __future__ import annotations
+
+from typing import List
+
+from core import completeness
+from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
+                         SRC_MISSING)
+
+BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
+
+
+# ==========================================================================
+# Markdown
+# ==========================================================================
+def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
+                with_appendix: bool = True, with_handoff: bool = True) -> str:
+    m = doc.meta
+    ds = completeness.compute(doc)
+    L: List[str] = []
+    L.append("# %s" % (m.title or "User Requirements Document"))
+    L.append("")
+    L.append("| | |")
+    L.append("|---|---|")
+    from core import lang as _lang
+    rows = [("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+            ("Location", m.location), ("Date", m.date),
+            ("Version", m.version), ("Status", m.status),
+            ("Source Transcript", m.transcript_file)]
+    if getattr(m, "source_lang", ""):
+        rows.append(("Transcript Language", _lang.label_of(m.source_lang)))
+    for k, v in rows:
+        L.append("| %s | %s |" % (k, v or "—"))
+    L.append("")
+    L.append("> %s" % completeness.summary_line(ds))
+    L.append("")
+
+    for spec in SECTIONS:
+        if spec.key == "appendix" and not with_appendix:
+            continue
+        L.append("## %s" % spec.title)
+        L.append("")
+        if spec.kind == "requirement_list":
+            L.extend(_md_req_list(doc))
+        elif spec.kind == "requirement_detail":
+            L.extend(_md_req_detail(doc, with_evidence))
+        else:
+            for fs in spec.fields:
+                f = doc.field(fs.key)
+                if f.is_empty() and fs.optional:
+                    continue
+                L.append("### %s" % fs.label)
+                tag = BADGE.get(f.source, "")
+                if f.source in (SRC_INFERRED, SRC_MISSING):
+                    L.append("")
+                    L.append("*[%s]*" % tag)
+                L.append("")
+                L.extend(_md_value(fs, f))
+                if with_evidence and f.evidence:
+                    L.append("")
+                    for e in f.evidence:
+                        L.append("> `%s` %s：%s" % (e.line_ref, e.speaker, e.quote))
+                L.append("")
+        L.append("")
+
+    if with_handoff:
+        L.append(_handoff_block(doc, ds))
+    return "\n".join(L).rstrip() + "\n"
+
+
+def _md_value(fs, f) -> List[str]:
+    if f.is_empty():
+        return ["_未取得_"]
+    if fs.kind == "list":
+        return ["- %s" % x for x in f.value]
+    if fs.kind == "table":
+        cols = fs.columns or []
+        out = ["| %s |" % " | ".join(cols), "|%s|" % "|".join(["---"] * len(cols))]
+        for row in f.value:
+            cells = [str(row[i]) if i < len(row) else "" for i in range(len(cols))]
+            out.append("| %s |" % " | ".join(cells))
+        return out
+    if fs.kind == "mermaid":
+        return ["```mermaid", str(f.value), "```"]
+    return [str(f.value)]
+
+
+def _md_req_list(doc: URDDocument) -> List[str]:
+    if not doc.requirements:
+        return ["_尚未產生需求_", ""]
+    out = ["| ID | Item | Description (User Story) | Priority | Expected |",
+           "|---|---|---|---|---|"]
+    for r in doc.requirements:
+        out.append("| %s | %s | %s | %s | %s |" % (
+            r.id, r.item, r.description.replace("|", "\\|"),
+            r.priority, r.expected_completion_date or "—"))
+    out.append("")
+    return out
+
+
+def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
+    out: List[str] = []
+    for r in doc.requirements:
+        out.append("### %s — %s" % (r.id, r.item))
+        out.append("")
+        out.append("**Priority**: %s　|　**Source**: %s　|　**Confidence**: %s"
+                   % (r.priority, BADGE.get(r.source, "—"), r.confidence))
+        out.append("")
+        out.append(r.scenario_description or "_未取得_")
+        out.append("")
+        for title, items, ordered in (("Actors", r.actors, False),
+                                      ("Preconditions", r.preconditions, False),
+                                      ("Main Flow", r.main_flow, True),
+                                      ("Exception Flow", r.exception_flow, False),
+                                      ("Acceptance Criteria", r.acceptance_criteria, False),
+                                      ("Data Fields", r.data_fields, False),
+                                      ("Dependencies", r.dependencies, False)):
+            if not items:
+                continue
+            out.append("**%s**" % title)
+            out.append("")
+            for i, x in enumerate(items, 1):
+                out.append(("%d. %s" % (i, x)) if ordered else ("- %s" % x))
+            out.append("")
+        if r.flow_mermaid:
+            out += ["```mermaid", r.flow_mermaid, "```", ""]
+        if with_evidence and r.evidence:
+            for e in r.evidence:
+                out.append("> `%s` %s：%s" % (e.line_ref, e.speaker, e.quote))
+            out.append("")
+    return out
+
+
+def _handoff_block(doc: URDDocument, ds) -> str:
+    inferred = [fs.label for s in SECTIONS for fs in s.fields
+                if doc.field(fs.key).source == SRC_INFERRED]
+    oq = doc.field("open_questions").value or []
+    asm = doc.field("assumptions").value or []
+    lines = [
+        "<!-- PRD_HANDOFF_CONTEXT",
+        "本區塊供下游 AI 產出 PRD 時參考，請勿當作使用者已確認的事實。",
+        "completeness: %s" % completeness.summary_line(ds),
+        "inferred_fields: %s" % ("; ".join(inferred) or "無"),
+        "open_questions:",
+    ]
+    lines += ["  - %s" % q for q in oq] or ["  - 無"]
+    lines.append("assumptions:")
+    lines += ["  - %s" % a for a in asm] or ["  - 無"]
+    lines.append("out_of_scope:")
+    lines += ["  - %s" % x for x in (doc.field("out_of_scope").value or [])] or ["  - 無"]
+    lines.append("-->")
+    return "\n".join(lines)
+
+
+# ==========================================================================
+# HTML（自包含單檔）
+# ==========================================================================
+_CSS = """
+:root{--bg:#F8F9FA;--sf:#FFF;--bd:#E0E3E7;--dv:#EEF0F2;--tx:#1F2328;--t2:#5F6368;
+--t3:#9AA0A6;--pr:#1A73E8;--gn:#1E8E3E;--am:#B06000;--gy:#80868B;}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);line-height:1.65;
+font-family:"Noto Sans TC","Microsoft JhengHei","Segoe UI",sans-serif;font-size:14px}
+.wrap{max-width:940px;margin:0 auto;padding:48px 32px 80px}
+h1{font-size:28px;font-weight:600;margin:0 0 8px}
+h2{font-size:20px;font-weight:600;margin:44px 0 4px;padding-bottom:10px;
+border-bottom:1px solid var(--bd)}
+h3{font-size:15px;font-weight:600;margin:26px 0 6px}
+p{margin:8px 0}
+.meta{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;background:var(--sf);
+border:1px solid var(--bd);border-radius:8px;padding:20px;margin:20px 0}
+.meta div span{display:block;font-size:11px;font-weight:700;letter-spacing:.5px;
+color:var(--t2);text-transform:uppercase;margin-bottom:2px}
+.summary{background:var(--sf);border:1px solid var(--bd);border-radius:8px;
+padding:14px 20px;font-size:13px;color:var(--t2);margin-bottom:8px}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;
+font-weight:700;vertical-align:middle}
+.p-extracted{background:#E6F4EA;color:var(--gn)}
+.p-inferred{background:#FEF7E0;color:var(--am)}
+.p-missing{background:#F1F3F4;color:var(--gy)}
+.p-must{background:#FCE8E6;color:#D93025}
+.p-should{background:#FEF7E0;color:var(--am)}
+.p-nice{background:#F1F3F4;color:var(--gy)}
+table{width:100%;border-collapse:collapse;background:var(--sf);border:1px solid var(--bd);
+border-radius:8px;overflow:hidden;margin:10px 0}
+th{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;
+color:var(--t2);text-align:left;padding:10px 14px;border-bottom:1px solid var(--bd)}
+td{padding:10px 14px;border-bottom:1px solid var(--dv);vertical-align:top}
+tbody tr:nth-child(even){background:#FAFBFC}
+blockquote{margin:8px 0;padding:8px 14px;background:var(--sf);border:1px solid var(--bd);
+border-left:2px solid var(--pr);border-radius:6px;color:var(--t2);font-size:13px}
+blockquote code{color:var(--pr);font-weight:700}
+code,pre{font-family:Consolas,"Noto Sans Mono",monospace;font-size:12px}
+pre{background:#FAFBFC;border:1px solid var(--dv);border-radius:6px;padding:14px;
+overflow-x:auto;color:var(--t2)}
+ul,ol{margin:8px 0;padding-left:22px}
+li{margin:3px 0}
+.req{background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:22px;margin:14px 0}
+.req h3{margin-top:0}
+.rid{font-family:Consolas,monospace;color:var(--pr);font-weight:700;font-size:12px}
+.miss{color:var(--t3);font-style:italic}
+.foot{margin-top:56px;padding-top:16px;border-top:1px solid var(--bd);
+color:var(--t3);font-size:12px}
+"""
+
+
+def _h(s) -> str:
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def _pill(src: str) -> str:
+    return '<span class="pill p-%s">%s</span>' % (src, BADGE.get(src, src))
+
+
+def _prio_pill(p: str) -> str:
+    cls = {"Must Have": "must", "Should Have": "should"}.get(p, "nice")
+    return '<span class="pill p-%s">%s</span>' % (cls, _h(p))
+
+
+def to_html(doc: URDDocument, *, with_evidence: bool = True,
+            with_appendix: bool = True) -> str:
+    m = doc.meta
+    ds = completeness.compute(doc)
+    P: List[str] = []
+    P.append("<h1>%s</h1>" % _h(m.title or "User Requirements Document"))
+    P.append('<div class="meta">')
+    for k, v in (("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+                 ("Location", m.location), ("Date", m.date),
+                 ("Version", m.version), ("Source Transcript", m.transcript_file)):
+        P.append("<div><span>%s</span>%s</div>" % (_h(k), _h(v or "—")))
+    P.append("</div>")
+    P.append('<div class="summary">%s</div>' % _h(completeness.summary_line(ds)))
+
+    for spec in SECTIONS:
+        if spec.key == "appendix" and not with_appendix:
+            continue
+        P.append("<h2>%s</h2>" % _h(spec.title))
+        if spec.kind == "requirement_list":
+            P.append(_html_req_list(doc))
+        elif spec.kind == "requirement_detail":
+            P.append(_html_req_detail(doc, with_evidence))
+        else:
+            for fs in spec.fields:
+                f = doc.field(fs.key)
+                if f.is_empty() and fs.optional:
+                    continue
+                P.append("<h3>%s %s</h3>" % (_h(fs.label), _pill(f.source)))
+                P.append(_html_value(fs, f))
+                if with_evidence:
+                    for e in f.evidence:
+                        P.append("<blockquote><code>%s</code> %s：%s</blockquote>"
+                                 % (_h(e.line_ref), _h(e.speaker), _h(e.quote)))
+    P.append('<div class="foot">由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，'
+             '請於採用前確認。</div>' % _h(m.date))
+    return ("<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>%s</title><style>%s</style></head><body><div class=\"wrap\">%s"
+            "</div></body></html>" % (_h(m.title or "URD"), _CSS, "".join(P)))
+
+
+def _html_value(fs, f) -> str:
+    if f.is_empty():
+        return '<p class="miss">未取得</p>'
+    if fs.kind == "list":
+        return "<ul>%s</ul>" % "".join("<li>%s</li>" % _h(x) for x in f.value)
+    if fs.kind == "table":
+        cols = fs.columns or []
+        head = "".join("<th>%s</th>" % _h(c) for c in cols)
+        rows = "".join("<tr>%s</tr>" % "".join(
+            "<td>%s</td>" % _h(row[i] if i < len(row) else "") for i in range(len(cols)))
+            for row in f.value)
+        return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % (head, rows)
+    if fs.kind == "mermaid":
+        return "<pre>%s</pre>" % _h(f.value)
+    return "<p>%s</p>" % _h(f.value).replace("\n", "<br>")
+
+
+def _html_req_list(doc: URDDocument) -> str:
+    if not doc.requirements:
+        return '<p class="miss">尚未產生需求</p>'
+    rows = "".join(
+        "<tr><td><span class='rid'>%s</span></td><td>%s</td><td>%s</td><td>%s</td>"
+        "<td>%s</td></tr>" % (_h(r.id), _h(r.item), _h(r.description),
+                              _prio_pill(r.priority),
+                              _h(r.expected_completion_date or "—"))
+        for r in doc.requirements)
+    return ("<table><thead><tr><th>ID</th><th>Item</th><th>Description (User Story)</th>"
+            "<th>Priority</th><th>Expected</th></tr></thead><tbody>%s</tbody></table>" % rows)
+
+
+def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
+    out = []
+    for r in doc.requirements:
+        b = ["<div class='req'>",
+             "<h3><span class='rid'>%s</span>　%s　%s　%s</h3>"
+             % (_h(r.id), _h(r.item), _prio_pill(r.priority), _pill(r.source))]
+        b.append("<p>%s</p>" % (_h(r.scenario_description) or
+                                "<span class='miss'>未取得</span>"))
+        for title, items, ordered in (("Actors", r.actors, False),
+                                      ("Preconditions", r.preconditions, False),
+                                      ("Main Flow", r.main_flow, True),
+                                      ("Exception Flow", r.exception_flow, False),
+                                      ("Acceptance Criteria", r.acceptance_criteria, False),
+                                      ("Data Fields", r.data_fields, False),
+                                      ("Dependencies", r.dependencies, False)):
+            if not items:
+                continue
+            tag = "ol" if ordered else "ul"
+            b.append("<h3>%s</h3><%s>%s</%s>" % (
+                _h(title), tag, "".join("<li>%s</li>" % _h(x) for x in items), tag))
+        if r.flow_mermaid:
+            b.append("<pre>%s</pre>" % _h(r.flow_mermaid))
+        if with_evidence:
+            for e in r.evidence:
+                b.append("<blockquote><code>%s</code> %s：%s</blockquote>"
+                         % (_h(e.line_ref), _h(e.speaker), _h(e.quote)))
+        b.append("</div>")
+        out.append("".join(b))
+    return "".join(out)
+
+
+def to_strategy_markdown(doc: URDDocument) -> str:
+    L = ["# 追問清單 — %s" % (doc.meta.title or doc.meta.urd_id), ""]
+    L.append("來源：%s　·　%s　·　%s" % (doc.meta.transcript_file, doc.meta.location, doc.meta.date))
+    L.append("")
+    last = None
+    for s in doc.analysis.strategy:
+        if s.section != last:
+            last = s.section
+            L += ["", "## %s" % s.section, ""]
+        L.append("- [ ] %s" % s.question)
+        if s.rationale:
+            L.append("      _%s_" % s.rationale)
+    return "\n".join(L) + "\n"
+
+
+# ==========================================================================
+# Qt 預覽（QTextBrowser 只支援有限的 rich-text 子集：
+# 不支援 flex/grid/border-radius/letter-spacing，因此預覽另走 table-based 版面。
+# 匯出用的 to_html() 仍維持現代 CSS，兩者內容一致、樣式各自最佳化。）
+# ==========================================================================
+_QP = {"extracted": ("#1E8E3E", "#E6F4EA"), "inferred": ("#B06000", "#FEF7E0"),
+       "missing": ("#80868B", "#F1F3F4"), "Must Have": ("#D93025", "#FCE8E6"),
+       "Should Have": ("#B06000", "#FEF7E0"), "Nice to Have": ("#80868B", "#F1F3F4")}
+
+
+def _qpill(text: str, key: str = "") -> str:
+    fg, bg = _QP.get(key or text, ("#80868B", "#F1F3F4"))
+    return ('<span style="background-color:%s; color:%s; font-size:11px;">'
+            '&nbsp;%s&nbsp;</span>' % (bg, fg, _h(BADGE.get(text, text))))
+
+
+def _qh(level: int, text: str, extra: str = "") -> str:
+    size = {1: 22, 2: 17, 3: 13}[level]
+    color = "#1F2328"
+    top = {1: 0, 2: 22, 3: 14}[level]
+    return ('<p style="margin-top:%dpx; margin-bottom:4px; font-size:%dpx; '
+            'font-weight:600; color:%s;">%s%s</p>'
+            % (top, size, color, _h(text), (" " + extra) if extra else ""))
+
+
+def _qtable(cols, rows) -> str:
+    head = "".join('<td style="background-color:#F1F3F4; color:#5F6368; font-size:11px;">'
+                   '<b>%s</b></td>' % _h(c) for c in cols)
+    body = "".join("<tr>%s</tr>" % "".join(
+        '<td style="font-size:12px;">%s</td>' % _h(r[i] if i < len(r) else "")
+        for i in range(len(cols))) for r in rows)
+    return ('<table border="0" cellpadding="6" cellspacing="0" width="100%%" '
+            'style="margin-top:6px; margin-bottom:6px;"><tr>%s</tr>%s</table>' % (head, body))
+
+
+def _qquote(e) -> str:
+    return ('<table border="0" cellpadding="6" cellspacing="0" width="100%%">'
+            '<tr><td width="3" bgcolor="#1A73E8"></td>'
+            '<td bgcolor="#FAFBFC" style="font-size:12px; color:#5F6368;">'
+            '<font color="#1A73E8"><b>%s</b></font>　%s：%s</td></tr></table>'
+            % (_h(e.line_ref), _h(e.speaker), _h(e.quote)))
+
+
+def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
+                  with_appendix: bool = True) -> str:
+    m = doc.meta
+    ds = completeness.compute(doc)
+    P = ['<body style="font-family:\'Noto Sans TC\'; color:#1F2328;">']
+    P.append(_qh(1, m.title or "User Requirements Document"))
+    meta_rows = [[k, v or "—"] for k, v in
+                 (("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+                  ("Location", m.location), ("Date", m.date),
+                  ("Version", m.version), ("Source Transcript", m.transcript_file))]
+    P.append(_qtable(["Field", "Value"], meta_rows))
+    P.append('<p style="font-size:12px; color:#5F6368;">%s</p>'
+             % _h(completeness.summary_line(ds)))
+
+    for spec in SECTIONS:
+        if spec.key == "appendix" and not with_appendix:
+            continue
+        P.append('<hr>')
+        P.append(_qh(2, spec.title))
+        if spec.kind == "requirement_list":
+            if not doc.requirements:
+                P.append('<p style="color:#9AA0A6;"><i>尚未產生需求</i></p>')
+            else:
+                P.append(_qtable(["ID", "Item", "Description (User Story)", "Priority", "Expected"],
+                                 [[r.id, r.item, r.description, r.priority,
+                                   r.expected_completion_date or "—"] for r in doc.requirements]))
+        elif spec.kind == "requirement_detail":
+            for r in doc.requirements:
+                P.append(_qh(3, "%s — %s" % (r.id, r.item),
+                             _qpill(r.priority) + " " + _qpill(r.source)))
+                P.append('<p style="font-size:13px;">%s</p>'
+                         % (_h(r.scenario_description) or "<i>未取得</i>"))
+                for title, items, ordered in (("Actors", r.actors, False),
+                                              ("Preconditions", r.preconditions, False),
+                                              ("Main Flow", r.main_flow, True),
+                                              ("Exception Flow", r.exception_flow, False),
+                                              ("Acceptance Criteria", r.acceptance_criteria, False),
+                                              ("Data Fields", r.data_fields, False),
+                                              ("Dependencies", r.dependencies, False)):
+                    if not items:
+                        continue
+                    P.append('<p style="font-size:11px; color:#5F6368; margin-bottom:2px;">'
+                             '<b>%s</b></p>' % _h(title.upper()))
+                    tag = "ol" if ordered else "ul"
+                    P.append('<%s style="margin-top:0;">%s</%s>'
+                             % (tag, "".join('<li style="font-size:12px;">%s</li>' % _h(x)
+                                             for x in items), tag))
+                if with_evidence:
+                    for e in r.evidence:
+                        P.append(_qquote(e))
+        else:
+            for fs in spec.fields:
+                f = doc.field(fs.key)
+                if f.is_empty() and fs.optional:
+                    continue
+                P.append(_qh(3, fs.label, _qpill(f.source)))
+                if f.is_empty():
+                    P.append('<p style="color:#9AA0A6;"><i>未取得</i></p>')
+                elif fs.kind == "list":
+                    P.append('<ul style="margin-top:2px;">%s</ul>'
+                             % "".join('<li style="font-size:13px;">%s</li>' % _h(x)
+                                       for x in f.value))
+                elif fs.kind == "table":
+                    P.append(_qtable(fs.columns or [], f.value))
+                elif fs.kind == "mermaid":
+                    P.append('<pre style="background-color:#FAFBFC; color:#5F6368; '
+                             'font-size:11px;">%s</pre>' % _h(f.value))
+                else:
+                    P.append('<p style="font-size:13px;">%s</p>'
+                             % _h(f.value).replace("\n", "<br>"))
+                if with_evidence:
+                    for e in f.evidence:
+                        P.append(_qquote(e))
+    P.append("</body>")
+    return "".join(P)

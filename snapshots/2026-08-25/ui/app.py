@@ -1,0 +1,413 @@
+"""主視窗：Upload -> Processing -> Workbench(AI Analysis / URD / Transcript / Export)。"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from core.i18n import tr
+from PyQt5.QtCore import Qt, QThread
+from PyQt5.QtGui import QKeySequence
+from PyQt5.QtWidgets import (QAction, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                             QMainWindow, QMenu, QMessageBox, QPushButton,
+                             QShortcut, QStackedWidget, QTabWidget, QVBoxLayout,
+                             QWidget)
+
+from ai.engine import PipelineWorker
+from ai.provider import build as build_provider
+from core import i18n, settings
+from core.project import Project, workspace_dir
+from core.schema import Meta
+from core.transcript import TranscriptDoc
+from . import theme as T
+from .tab_analysis import AnalysisTab
+from .tab_transcript import TranscriptTab
+from .tab_urd import URDTab
+from .w_export import ExportPage
+from .w_processing import ProcessingPage
+from .w_terms import TermsDialog
+from .w_upload import UploadPage
+from .widgets.common import hline, label
+
+PAGE_UPLOAD, PAGE_PROCESSING, PAGE_WORKBENCH = 0, 1, 2
+
+
+class TopBar(QFrame):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(T.sp(52))
+        self.setObjectName("TopBar")
+        self.setStyleSheet(
+            "QFrame#TopBar { background:%s; border-bottom:1px solid %s; }"
+            "QFrame#TopBar QLabel { background: transparent; border: none; }"
+            % (T.SURFACE, T.BORDER))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(T.S5, 0, T.S5, 0)
+        lay.setSpacing(T.S3)
+        brand = QLabel("URD Studio")
+        brand.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_LG, T.TEXT))
+        lay.addWidget(brand)
+        d = QFrame(); d.setObjectName("VDivider"); d.setFixedWidth(1); d.setFixedHeight(T.sp(20))
+        lay.addWidget(d)
+        self.title = QLabel("")
+        self.title.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_MD))
+        lay.addWidget(self.title)
+        lay.addStretch(1)
+        self.provider = QLabel("")
+        self.provider.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
+        lay.addWidget(self.provider)
+        self.btn_scale = QPushButton("Aa")
+        self.btn_scale.setObjectName("Pill")
+        self.btn_scale.setToolTip(tr("介面顯示設定：文字大小與語言"))
+        lay.addWidget(self.btn_scale)
+        self.btn_open = QPushButton("Open")
+        self.btn_open.setObjectName("Pill")
+        self.btn_open.setToolTip(tr("開啟先前分析過的 .urdproj，不必重跑 AI"))
+        lay.addWidget(self.btn_open)
+        self.btn_save = QPushButton("Save")
+        self.btn_save.setObjectName("Pill")
+        self.btn_save.setVisible(False)
+        lay.addWidget(self.btn_save)
+        self.btn_new = QPushButton("New")
+        self.btn_new.setObjectName("Pill")
+        self.btn_new.setVisible(False)
+        lay.addWidget(self.btn_new)
+
+
+# 保留參考，避免重建後的視窗被垃圾回收
+_WINDOWS = []
+
+
+def build_window(provider_kind: str, project=None, page: int = PAGE_UPLOAD):
+    """建立主視窗。切換 UI 縮放時會用同一個入口重建。"""
+    win = MainWindow(provider_kind=provider_kind)
+    _WINDOWS.append(win)
+    if project is not None:
+        win.project = project
+        win._load_project()
+        win._goto(page)
+    win.show()
+    return win
+
+
+def rebuild_window(old: "MainWindow", factor: float, ui_lang: str = ""):
+    """套用新的縮放 / 語言後重建視窗，並把手上的專案搬過去。
+
+    widget 是在建構時讀取字級常數與翻譯字串的，事後修改都不會回溯生效，
+    所以兩者都走同一條重建路徑。
+    """
+    from PyQt5.QtWidgets import QApplication
+    T.apply_scale(factor)
+    if ui_lang:
+        i18n.set_language(ui_lang)
+    app = QApplication.instance()
+    if app is not None:
+        app.setStyleSheet(T.qss())
+        f = app.font()
+        f.setPixelSize(T.FS_MD)
+        app.setFont(f)
+
+    project = old.project
+    page = old.stack.currentIndex()
+    if page == PAGE_PROCESSING:          # 重建後沒有執行中的 pipeline 可看
+        page = PAGE_WORKBENCH if project else PAGE_UPLOAD
+    geo = old.geometry()
+
+    new = build_window(old.provider_kind, project, page)
+    new.setGeometry(geo)
+    if old in _WINDOWS:
+        _WINDOWS.remove(old)
+    old.close()
+    old.deleteLater()
+    return new
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, provider_kind: str = "mock", parent=None):
+        super().__init__(parent)
+        self.provider_kind = provider_kind
+        self.project: Optional[Project] = None
+        self.thread: Optional[QThread] = None
+        self.worker: Optional[PipelineWorker] = None
+        self.setWindowTitle("URD Studio")
+        self.resize(T.sp(1440), T.sp(900))
+        self.setMinimumSize(T.sp(1100), T.sp(700))
+        self._build()
+        # Ctrl + / Ctrl - 是所有桌面應用的通用約定，使用者不必先找到設定選單
+        QShortcut(QKeySequence.ZoomIn, self, activated=lambda: self._step_scale(+1))
+        QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self._step_scale(+1))
+        QShortcut(QKeySequence.ZoomOut, self, activated=lambda: self._step_scale(-1))
+        QShortcut(QKeySequence("Ctrl+0"), self, activated=lambda: self._set_scale(1.0))
+
+    # ------------------------------------------------------------------
+    def _build(self):
+        root = QWidget()
+        rl = QVBoxLayout(root)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+
+        self.top = TopBar()
+        self.top.btn_scale.clicked.connect(self._scale_menu)
+        self.top.btn_open.clicked.connect(self._open)
+        self.top.btn_save.clicked.connect(self._save)
+        self.top.btn_new.clicked.connect(self._new)
+        if self.provider_kind == "mock":
+            # 假資料模式必須一眼可辨，否則使用者會把示範內容當成自己的分析結果
+            self.top.provider.setText(tr("示範模式（內容為內建假資料，非你的逐字稿）"))
+            self.top.provider.setStyleSheet(
+                "background:%s; color:%s; font-size:%dpx; font-weight:700;"
+                "padding:3px 10px; border-radius:%dpx;"
+                % (T.AMBER_SOFT, T.AMBER, T.FS_XS, T.R_PILL))
+        else:
+            self.top.provider.setText("AI Provider: t-Genie")
+        rl.addWidget(self.top)
+
+        self.stack = QStackedWidget()
+        self.upload = UploadPage()
+        self.upload.start_requested.connect(self.start_pipeline)
+        self.processing = ProcessingPage()
+        self.processing.cancel_requested.connect(self._cancel)
+        self.processing.open_requested.connect(lambda: self._goto(PAGE_WORKBENCH))
+        self.workbench = self._build_workbench()
+        for w in (self.upload, self.processing, self.workbench):
+            self.stack.addWidget(w)
+        rl.addWidget(self.stack, 1)
+        self.setCentralWidget(root)
+
+    def _build_workbench(self) -> QWidget:
+        tabs = QTabWidget()
+        tabs.setDocumentMode(True)
+        self.tab_analysis = AnalysisTab()
+        self.tab_urd = URDTab()
+        self.tab_transcript = TranscriptTab()
+        self.tab_export = ExportPage()
+        tabs.addTab(self.tab_analysis, "AI Analysis")
+        tabs.addTab(self.tab_urd, "URD")
+        tabs.addTab(self.tab_transcript, "Transcript")
+        tabs.addTab(self.tab_export, "Export")
+        tabs.setCurrentIndex(1)
+        self.tabs = tabs
+
+        self.tab_urd.goto_line.connect(self._goto_line)
+        self.tab_urd.changed.connect(self._on_doc_changed)
+        self.tab_analysis.jump_requested.connect(self._jump_to_field)
+        self.tab_analysis.export_strategy.connect(self._export_strategy)
+        return tabs
+
+    # -- pipeline --------------------------------------------------------
+    def start_pipeline(self, meta: Meta, transcript: TranscriptDoc):
+        self.processing.reset()
+        self._goto(PAGE_PROCESSING)
+
+        provider = build_provider(self.provider_kind)
+        self.thread = QThread(self)
+        self.worker = PipelineWorker(meta, transcript, provider)
+        self.worker.moveToThread(self.thread)
+
+        self.thread.started.connect(self.worker.run)
+        self.worker.step_started.connect(self.processing.on_step_started)
+        self.worker.step_progress.connect(self.processing.on_step_progress)
+        self.worker.step_finished.connect(self.processing.on_step_finished)
+        self.worker.log.connect(self.processing.on_log)
+        self.worker.counters.connect(self.processing.on_counters)
+        self.worker.terms_proposed.connect(self._on_terms_proposed)
+        self.worker.finished.connect(self._on_finished)
+        self.worker.failed.connect(self._on_failed)
+        self.thread.start()
+
+    def _on_terms_proposed(self, candidates):
+        """worker 在等這個回覆，無論使用者按什麼都必須呼叫 set_terms 喚醒它。"""
+        dlg = TermsDialog(candidates, self)
+        try:
+            dlg.exec_()
+            result = dlg.result_candidates()
+        except Exception:                                   # noqa: BLE001
+            result = []
+        finally:
+            if self.worker:
+                self.worker.set_terms(result)
+
+    def _cancel(self):
+        if self.worker and self.thread and self.thread.isRunning():
+            self.worker.cancel()
+            self.processing.append_log("warn", tr("已送出取消要求，等待目前呼叫結束…"))
+        else:
+            self._goto(PAGE_UPLOAD)
+
+    def _stop_thread(self):
+        if self.thread:
+            self.thread.quit()
+            self.thread.wait(3000)
+            self.thread = None
+            self.worker = None
+
+    def _on_finished(self, project: Project):
+        self._stop_thread()
+        self.project = project
+        self.processing.set_ready()
+        self._load_project()
+
+    def _on_failed(self, msg: str):
+        self._stop_thread()
+        self.processing.set_failed(msg)
+
+    # -- project ---------------------------------------------------------
+    def _load_project(self):
+        """把產出灌進四個分頁。
+
+        每個分頁各自 try/except：pipeline 已經跑了十幾分鐘且結果早已存檔，
+        不該因為某一個分頁的渲染錯誤就讓整個視窗掛掉、使用者什麼都看不到。
+        失敗的分頁會在 Processing 的 log 留下訊息，其餘照常可用。
+        """
+        if not self.project:
+            return
+        doc = self.project.doc
+        for name, fn in (
+                ("AI Analysis", lambda: self.tab_analysis.set_document(doc)),
+                ("URD", lambda: self.tab_urd.set_document(doc)),
+                ("Transcript", lambda: self.tab_transcript.set_data(self.project.transcript, doc)),
+                ("Export", lambda: self.tab_export.set_project(self.project))):
+            try:
+                fn()
+            except Exception as e:                              # noqa: BLE001
+                self.processing.append_log(
+                    "error", tr("%s 分頁載入失敗：%s: %s") % (name, type(e).__name__, e))
+        self.top.title.setText("%s　·　%s" % (doc.meta.title, doc.meta.urd_id))
+        self.top.btn_save.setVisible(True)
+        self.top.btn_new.setVisible(True)
+
+    def _on_doc_changed(self):
+        if self.project:
+            self.project.dirty = True
+            self.top.btn_save.setText("Save *")
+
+    # -- UI 縮放 ---------------------------------------------------------
+    def _scale_menu(self):
+        """文字大小與介面語言合併成同一個選單。
+
+        兩者都需要重建視窗才會生效，操作代價相同；分成兩顆按鈕只會讓
+        TopBar 更擁擠，而使用者調整這兩項的頻率都很低。
+        """
+        menu = QMenu(self)
+        menu.addSection(tr("文字大小"))
+        for f in T.SCALE_STEPS:
+            act = QAction("%s　%d%%" % (T.SCALE_LABELS.get(f, ""), round(f * 100)),
+                          self, checkable=True)
+            act.setChecked(abs(f - T.UI_SCALE) < 0.01)
+            act.triggered.connect(lambda _c=False, v=f: self._set_scale(v))
+            menu.addAction(act)
+
+        langs = i18n.available()
+        if len(langs) > 1:
+            menu.addSeparator()
+            menu.addSection(tr("介面語言"))
+            cur = i18n.current()
+            for l in langs:
+                act = QAction(l.label, self, checkable=True)
+                act.setChecked(l.code == cur)
+                act.triggered.connect(lambda _c=False, v=l.code: self._set_ui_lang(v))
+                menu.addAction(act)
+
+        menu.exec_(self.top.btn_scale.mapToGlobal(
+            self.top.btn_scale.rect().bottomLeft()))
+
+    def _set_ui_lang(self, code: str):
+        """切換介面語言。與縮放一樣需要重建視窗才會生效。"""
+        if code == i18n.current():
+            return
+        if self.thread is not None and self.thread.isRunning():
+            QMessageBox.information(
+                self, tr("分析進行中"),
+                tr("AI 分析執行期間無法調整介面大小，請等分析完成後再試。"))
+            return
+        settings.set_value("ui_lang", code)
+        rebuild_window(self, T.UI_SCALE, code)
+
+    def _step_scale(self, direction: int):
+        steps = T.SCALE_STEPS
+        idx = min(range(len(steps)), key=lambda i: abs(steps[i] - T.UI_SCALE))
+        self._set_scale(steps[max(0, min(len(steps) - 1, idx + direction))])
+
+    def _set_scale(self, factor: float):
+        """套用新的縮放並重建視窗。
+
+        widget 是在建構時讀取字級與間距常數的，事後修改不會回溯生效，
+        所以唯一可靠的作法是整個視窗重建。專案狀態會原封不動搬過去，
+        不必重跑分析。
+        """
+        if abs(factor - T.UI_SCALE) < 0.01:
+            return
+        if self.thread is not None and self.thread.isRunning():
+            QMessageBox.information(
+                self, tr("分析進行中"),
+                tr("AI 分析執行期間無法調整介面大小，請等分析完成後再試。"))
+            return
+        settings.set_value("ui_scale", factor)
+        rebuild_window(self, factor)
+
+    def _open(self):
+        """開啟既有的 .urdproj。
+
+        一次分析要跑十幾分鐘且會耗用 t-Genie 額度，結果必須能重複開啟檢視與續編，
+        不能只存在於當次的程式生命週期裡。
+        """
+        if not self._confirm_discard(tr("目前的變更尚未儲存，確定要開啟另一個專案？")):
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, tr("開啟 URD 專案"), workspace_dir(), "URD Project (*.urdproj)")
+        if not path:
+            return
+        try:
+            project = Project.load(path)
+        except Exception as e:                                  # noqa: BLE001
+            QMessageBox.warning(self, tr("無法開啟"),
+                                "%s\n\n%s: %s" % (path, type(e).__name__, e))
+            return
+        self.project = project
+        self.processing.reset()
+        self.processing.append_log("info", tr("已開啟專案：%s") % path)
+        self._load_project()
+        self._goto(PAGE_WORKBENCH)
+
+    def _confirm_discard(self, message: str) -> bool:
+        if not (self.project and self.project.dirty):
+            return True
+        r = QMessageBox.question(self, tr("尚未儲存"), message,
+                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return r == QMessageBox.Yes
+
+    def _save(self):
+        if not self.project:
+            return
+        path = self.project.save()
+        self.top.btn_save.setText("Save")
+        self.processing.append_log("info", tr("已儲存：%s") % path)
+
+    def _new(self):
+        if not self._confirm_discard(tr("目前的變更尚未儲存，確定要開始新的分析？")):
+            return
+        self.project = None
+        self.top.btn_save.setVisible(False)
+        self.top.btn_new.setVisible(False)
+        self.top.title.setText("")
+        self._goto(PAGE_UPLOAD)
+
+    # -- navigation ------------------------------------------------------
+    def _goto(self, page: int):
+        self.stack.setCurrentIndex(page)
+
+    def _goto_line(self, ref: str):
+        self.tabs.setCurrentWidget(self.tab_transcript)
+        self.tab_transcript.goto(ref)
+
+    def _jump_to_field(self, section: str, field: str):
+        self.tabs.setCurrentWidget(self.tab_urd)
+        self.tab_urd.focus_field(section, field)
+
+    def _export_strategy(self):
+        self.tab_export.export_strategy()
+
+    def closeEvent(self, e):
+        if self.worker:
+            self.worker.cancel()
+        self._stop_thread()
+        super().closeEvent(e)

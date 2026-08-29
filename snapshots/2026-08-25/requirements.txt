@@ -1,0 +1,38 @@
+# URD Studio — 相依套件
+#
+# 刻意保持最小集合：exe 打包後約 150-250MB，可放本機直接執行。
+# 每次要新增套件前，先確認它是否會被 PyInstaller 帶進 exe、以及公司防毒是否會攔。
+
+# --- 核心（一定要）---
+PyQt5>=5.15.0
+python-docx>=1.1.0          # 讀 .docx 逐字稿；DOCX 匯出
+
+# --- t-Genie 供應者（示範模式不需要）---
+# channel="chrome" 直接用系統 Chrome，不必執行 playwright install 下載瀏覽器。
+# 版本下限訂 1.44：1.40-1.43 的 launch_persistent_context(channel=...) 行為有過調整。
+playwright>=1.44.0
+
+# --- 舊版 .doc 逐字稿（選用，僅 Windows）---
+# .doc 是二進位 OLE 格式，只能請本機 Word 轉成 .docx 再讀。
+# 沒裝也不影響其他功能，程式會提示使用者自行另存為 .docx。
+pywin32>=306; sys_platform == "win32"
+
+
+# =====================================================================
+# 刻意「不」納入的套件（決策紀錄，不要在沒讀完理由前加回來）
+# =====================================================================
+#
+# PyQtWebEngine
+#   用途會是 Export 高保真預覽與 mermaid.js 繪圖。兩件事都有更好的解法：
+#   預覽 -> 「在瀏覽器中開啟」按鈕，保真度 100% 且零依賴；
+#   繪圖 -> 移植前代 hr_dx_tool.py 的 QGraphicsScene 流程圖編輯器。
+#   代價：exe 膨脹 200MB+、多出 QtWebEngineProcess.exe（防毒會掃）。
+#
+# nest-asyncio
+#   需要它代表 Playwright async API 被跑在已有 event loop 的環境裡。
+#   巢狀 loop 會讓 timeout 與 cancellation 語意失準，症狀是偶發的「永不返回」。
+#   本專案用 sync API + 單一 QThread，從根本不需要。
+#
+# python-dotenv
+#   原用途是把 storage_state JSON 塞進 .env。.env 是 key=value 純量格式，
+#   數 KB 含引號換行的 JSON 會解析失敗。改用 .browser_profile/ 獨立 profile 目錄。
