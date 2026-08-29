@@ -1,0 +1,40 @@
+# --- 虛擬環境與打包產物 ---
+.venv/
+venv/
+build/
+dist/
+*.spec.bak
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# --- 執行期產物 ---
+# 正常情況下這些會落在 %LOCALAPPDATA%\URD Studio\，但開發時可能出現在專案內。
+workspace/
+runs/
+shots/
+*.urdproj
+*.urdproj.bak
+
+# --- 絕對不能進版控 ---
+# .browser_profile 內含 SSO 登入狀態，等於憑證。
+.browser_profile/
+.tgenie_state.json
+.env
+
+# 使用者的實際會議內容。samples/ 裡的範例逐字稿不受影響（它們是虛構的）。
+transcripts/
+*.private.txt
+
+# --- 原始碼快照 ---
+# 由 tools/bundle.py 產生，內容是整個 repo 的複本，進版控只會製造 diff 噪音。
+URD_Studio_bundle.md
+
+# --- 編輯器 / 作業系統 ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

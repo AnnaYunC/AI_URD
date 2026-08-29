@@ -1,0 +1,74 @@
+Karen (PM): Thanks for joining. I'd like HRDS to take a look at our contractor onboarding process.
+Karen (PM): It's been a pain point for about two years now and nobody has really owned it.
+Ravi (HRDS): Just walk me through what actually happens today, in order. Don't clean it up.
+Marco (Ops): Sure. It starts when a hiring manager decides they need a contractor for a project.
+Marco (Ops): They email me a free-form request. There's no template, so every one looks different.
+Ravi (HRDS): No template at all?
+Marco (Ops): There was a form on the intranet but it broke during the migration last year and nobody fixed it.
+Marco (Ops): So now it's just email. Sometimes people send it on Teams instead, which I miss.
+Karen (PM): That's the first place we lose things. If Marco is on leave the request just sits there.
+Ravi (HRDS): What information do you need from the manager?
+Marco (Ops): Cost center, project code, start date, expected duration, and the vendor they want to use.
+Marco (Ops): Nine times out of ten at least one of those is missing and I have to chase it.
+Ravi (HRDS): How long does the chasing usually take?
+Marco (Ops): Two, three days. Sometimes a week if the manager is travelling.
+Karen (PM): We measured it last quarter. From request to badge activation it's twenty-two days on average.
+Ravi (HRDS): Twenty-two calendar days?
+Karen (PM): Calendar days, yes. The worst one last year was fifty-one days.
+Ravi (HRDS): What happened with that one?
+Karen (PM): The vendor wasn't in the approved list, so it went back to Procurement and restarted the whole thing.
+Ravi (HRDS): Let's come back to that. Marco, once you have the complete request, what's next?
+Marco (Ops): I create a record in Workday, then I raise a purchase requisition in SAP separately.
+Marco (Ops): The two systems don't talk to each other, so I key the same data twice.
+Ravi (HRDS): Is that where the errors come from?
+Marco (Ops): Mostly, yes. If the cost center is wrong in SAP the invoice gets rejected three months later.
+Priya (Finance): And then it lands on my desk, and by that point nobody remembers what the contractor was for.
+Priya (Finance): We had eleven rejected invoices last quarter. Every one of them traced back to a keying error.
+Ravi (HRDS): Eleven out of how many?
+Priya (Finance): About a hundred and forty contractor invoices per quarter.
+Ravi (HRDS): So roughly eight percent. That's high.
+Priya (Finance): It's high, and each one takes me maybe two hours to unpick.
+Karen (PM): That's the business case right there, honestly.
+Ravi (HRDS): Understood. After the purchase requisition, what happens?
+Marco (Ops): It goes for approval. Cost center owner first, then Finance if it's over fifty thousand.
+Marco (Ops): Approvals are still by email. Same problem as the intake.
+Ravi (HRDS): Does anyone track where a request is sitting?
+Marco (Ops): I keep a spreadsheet. It's my own, nobody else can see it.
+Karen (PM): Which means when Marco is out, we're blind.
+Ravi (HRDS): What would good look like for you?
+Karen (PM): One intake form that won't let you submit until everything mandatory is filled in.
+Karen (PM): Approvals routed automatically based on the amount, and visible to everyone involved.
+Marco (Ops): And please, only key the data once. Push it to both Workday and SAP from the same record.
+Priya (Finance): From my side, I want the cost center validated at intake, not discovered at invoice time.
+Ravi (HRDS): Is there a list of valid cost centers we can check against?
+Priya (Finance): Yes, SAP has the master. It's updated monthly by the controlling team.
+Ravi (HRDS): Good, that makes validation straightforward. What about the approved vendor list?
+Karen (PM): Procurement maintains it in a SharePoint list. It's current, we just don't check it early enough.
+Ravi (HRDS): So both of the big rework causes are checkable at intake.
+Karen (PM): Exactly. That's why I think this is worth doing.
+Ravi (HRDS): Who would actually use this system day to day?
+Marco (Ops): Me and one colleague in Ops. We handle everything for the region.
+Karen (PM): Hiring managers submit, so that's maybe eighty people across the sites.
+Priya (Finance): Finance approves anything over fifty thousand. That's three of us.
+Ravi (HRDS): Any sites outside this region?
+Karen (PM): Not for now. Let's get it working here first and then look at rolling it out.
+Ravi (HRDS): Understood, I'll mark the other sites as out of scope for this phase.
+Ravi (HRDS): What about access and permissions?
+Priya (Finance): Contractor rates are sensitive. Hiring managers shouldn't see other people's rates.
+Karen (PM): And it has to use our normal single sign-on. We're not creating another set of credentials.
+Ravi (HRDS): Noted. Any compliance requirements I should know about?
+Priya (Finance): Contractor records need to be retained for seven years after the engagement ends.
+Priya (Finance): That's an audit requirement, not negotiable.
+Ravi (HRDS): Is that retention handled today?
+Priya (Finance): In SAP, yes. If the new system stores anything separately we'd need to cover it there too.
+Ravi (HRDS): Understood. Is there a target date for this?
+Karen (PM): Nothing formal. Ideally before the next budget cycle, but I don't want to commit to that yet.
+Ravi (HRDS): I'll leave the dates blank rather than guess. You can fill them in once you've decided.
+Ravi (HRDS): One more thing. What happens when a contractor's engagement is extended?
+Marco (Ops): Oh. That's another whole mess.
+Marco (Ops): Extensions go through the same intake as a new request, so all the data gets rekeyed again.
+Karen (PM): I'd forgotten about extensions. That's probably a third of our volume.
+Ravi (HRDS): That's worth capturing. Anything else that would block us?
+Karen (PM): Only that Procurement needs to agree, and they haven't been in this conversation.
+Ravi (HRDS): I'll flag that as an open question. I have enough to draft the URD.
+Karen (PM): Great. Send it over and we'll review it before the next meeting.

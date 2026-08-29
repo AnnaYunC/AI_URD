@@ -1,0 +1,360 @@
+"""DOCX 匯出。
+
+用 python-docx 直接建立文件，不套外部範本 —— 公司 URD template 的樣式若之後要對齊，
+改這裡的 ``_styles()`` 即可，不需要維護一份 .dotx 檔（範本檔會與程式版本脫節）。
+
+排版原則與 HTML 匯出一致：層次靠字級與間距，不用框線與網底堆疊。
+表格用「僅標題列底線 + 交錯列淡底」，與 UI 一致。
+"""
+
+from __future__ import annotations
+
+import os
+from typing import List, Optional
+
+from core import completeness
+from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
+                         SRC_MISSING)
+
+BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
+
+# 與 ui/theme.py 對齊的色票（python-docx 用 RGBColor，這裡先存 hex）
+C_TEXT = "1F2328"
+C_MUTED = "5F6368"
+C_FAINT = "9AA0A6"
+C_GREEN = "1E8E3E"
+C_AMBER = "B06000"
+C_GREY = "80868B"
+C_RED = "D93025"
+C_ROW_ALT = "FAFBFC"
+C_LINE = "E0E3E7"
+
+SRC_COLOR = {"extracted": C_GREEN, "inferred": C_AMBER, "missing": C_GREY}
+# 依 rank 上色。詞彙表由組織自訂（config/priority_scheme.json），
+# 用 label 當 key 一換用語就全部掉回灰色，而且不會報錯。
+PRIO_RANK_COLOR = {1: C_RED, 2: C_AMBER, 3: C_GREY}
+PRIO_COLOR = {"Must Have": C_RED, "Should Have": C_AMBER, "Nice to Have": C_GREY}
+
+
+def _prio_color(req) -> str:
+    rank = getattr(req, "priority_rank", 0)
+    if not rank:
+        from core import priority as _pri
+        _, rank = _pri.normalize(req.priority)
+    return PRIO_RANK_COLOR.get(int(rank or 0), C_GREY)
+
+
+def _require_docx():
+    try:
+        import docx  # noqa: F401
+        return True
+    except ImportError:
+        raise RuntimeError(
+            "缺少 python-docx，無法匯出 DOCX。請執行：pip install python-docx")
+
+
+# --------------------------------------------------------------------------
+def _shade(cell, hex_color: str):
+    """儲存格底色。python-docx 沒有 API，必須直接動 XML。"""
+    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement
+    tcPr = cell._tc.get_or_add_tcPr()
+    shd = OxmlElement("w:shd")
+    shd.set(qn("w:val"), "clear")
+    shd.set(qn("w:color"), "auto")
+    shd.set(qn("w:fill"), hex_color)
+    tcPr.append(shd)
+
+
+def _bottom_border(paragraph, hex_color: str = C_LINE, size: int = 6):
+    """段落下框線。用來當分隔線，比插入表格乾淨。"""
+    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement
+    pPr = paragraph._p.get_or_add_pPr()
+    borders = OxmlElement("w:pBdr")
+    bottom = OxmlElement("w:bottom")
+    bottom.set(qn("w:val"), "single")
+    bottom.set(qn("w:sz"), str(size))
+    bottom.set(qn("w:space"), "6")
+    bottom.set(qn("w:color"), hex_color)
+    borders.append(bottom)
+    pPr.append(borders)
+
+
+def _run(paragraph, text: str, *, size: int = 10, bold: bool = False,
+         color: str = C_TEXT, italic: bool = False, mono: bool = False):
+    from docx.shared import Pt, RGBColor
+    r = paragraph.add_run(str(text))
+    r.font.size = Pt(size)
+    r.bold = bold
+    r.italic = italic
+    r.font.color.rgb = RGBColor.from_string(color)
+    if mono:
+        r.font.name = "Consolas"
+    return r
+
+
+def _para(doc, text: str = "", *, size: int = 10, bold: bool = False,
+          color: str = C_TEXT, italic: bool = False, space_before: int = 0,
+          space_after: int = 4, align=None):
+    from docx.shared import Pt
+    p = doc.add_paragraph()
+    pf = p.paragraph_format
+    pf.space_before = Pt(space_before)
+    pf.space_after = Pt(space_after)
+    pf.line_spacing = 1.35
+    if align is not None:
+        p.alignment = align
+    if text:
+        _run(p, text, size=size, bold=bold, color=color, italic=italic)
+    return p
+
+
+def _styles(doc, lang_code: str = "zh-TW"):
+    """全域字型。中文與英數必須分開設定，否則中文會落到 Times New Roman。
+
+    順序不能顛倒：``style.font.name`` 會順便建出底層的 ``w:rPr`` / ``w:rFonts`` 節點，
+    先設它，下一行的 ``rPr.rFonts`` 才不會是 None（實測會丟 AttributeError）。
+    這裡仍用 get_or_add 保險，避免日後有人調換順序。
+    """
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    style = doc.styles["Normal"]
+    style.font.name = "Calibri"          # 拉丁字元
+    style.font.size = Pt(10)
+    rpr = style.element.get_or_add_rPr()
+    rfonts = rpr.get_or_add_rFonts()
+    # 東亞字型依語言選：日文用微軟正黑體會缺字，德英文則根本用不到這個設定。
+    east_asia = {"ja": "Yu Gothic", "zh-TW": "微軟正黑體"}.get(lang_code, "微軟正黑體")
+    rfonts.set(qn("w:eastAsia"), east_asia)
+
+
+def _h1(doc, text: str):
+    p = _para(doc, text, size=20, bold=True, space_after=2)
+    return p
+
+
+def _h2(doc, text: str):
+    p = _para(doc, text, size=14, bold=True, space_before=18, space_after=6)
+    _bottom_border(p)
+    return p
+
+
+def _h3(doc, text: str, badge: str = ""):
+    p = _para(doc, "", size=10, space_before=10, space_after=2)
+    _run(p, text, size=11, bold=True)
+    if badge:
+        _run(p, "　" + BADGE.get(badge, badge), size=8,
+             color=SRC_COLOR.get(badge, C_GREY), bold=True)
+    return p
+
+
+def _overline(doc, text: str):
+    return _para(doc, text.upper(), size=8, bold=True, color=C_MUTED,
+                 space_before=8, space_after=2)
+
+
+def _bullets(doc, items, ordered: bool = False):
+    from docx.shared import Pt
+    for i, x in enumerate(items, 1):
+        p = doc.add_paragraph()
+        pf = p.paragraph_format
+        pf.left_indent = Pt(14)
+        pf.space_after = Pt(2)
+        pf.line_spacing = 1.3
+        _run(p, ("%d. " % i) if ordered else "• ", size=10, color=C_FAINT)
+        _run(p, str(x), size=10)
+
+
+def _table(doc, cols: List[str], rows: List[List[str]], widths=None):
+    from docx.shared import Pt
+    t = doc.add_table(rows=1, cols=len(cols))
+    t.style = "Table Grid"
+    _clear_borders(t)
+    hdr = t.rows[0]
+    for i, c in enumerate(cols):
+        cell = hdr.cells[i]
+        cell.text = ""
+        _run(cell.paragraphs[0], str(c).upper(), size=8, bold=True, color=C_MUTED)
+        _shade(cell, "F1F3F4")
+    for ri, row in enumerate(rows):
+        cells = t.add_row().cells
+        for i in range(len(cols)):
+            cells[i].text = ""
+            _run(cells[i].paragraphs[0],
+                 str(row[i]) if i < len(row) else "", size=9)
+            if ri % 2 == 1:
+                _shade(cells[i], C_ROW_ALT)
+    if widths:
+        from docx.shared import Inches
+        for ri in t.rows:
+            for i, w in enumerate(widths):
+                if i < len(ri.cells):
+                    ri.cells[i].width = Inches(w)
+    _para(doc, "", space_after=2)
+    return t
+
+
+def _clear_borders(table):
+    """Table Grid 會畫滿格線，與設計語言不符；只留標題列底線。"""
+    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement
+    tblPr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement("w:%s" % edge)
+        if edge in ("insideH", "bottom", "top"):
+            el.set(qn("w:val"), "single")
+            el.set(qn("w:sz"), "4")
+            el.set(qn("w:color"), C_LINE)
+        else:
+            el.set(qn("w:val"), "none")
+            el.set(qn("w:sz"), "0")
+        borders.append(el)
+    tblPr.append(borders)
+
+
+def _quote(doc, ev):
+    from docx.shared import Pt
+    p = doc.add_paragraph()
+    pf = p.paragraph_format
+    pf.left_indent = Pt(14)
+    pf.space_after = Pt(2)
+    _run(p, ev.line_ref, size=8, bold=True, color="1A73E8", mono=True)
+    _run(p, "　%s：%s" % (ev.speaker, ev.quote), size=9, color=C_MUTED)
+    if not getattr(ev, "verified", True):
+        _run(p, "　[引文未能對回原文]", size=8, color=C_AMBER, bold=True)
+
+
+# --------------------------------------------------------------------------
+def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
+          with_appendix: bool = True) -> str:
+    _require_docx()
+    import docx
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Inches
+
+    d = docx.Document()
+    _styles(d, getattr(doc_model.meta, "output_lang", "zh-TW"))
+    for s in d.sections:
+        s.left_margin = s.right_margin = Inches(0.9)
+        s.top_margin = s.bottom_margin = Inches(0.8)
+
+    m = doc_model.meta
+    ds = completeness.compute(doc_model)
+
+    _h1(d, m.title or "User Requirements Document")
+    _para(d, completeness.summary_line(ds), size=9, color=C_MUTED, space_after=10)
+
+    from core import lang as _lang
+    meta_rows = [["URD ID", m.urd_id], ["Requestor", m.requestor_name],
+                 ["Location", m.location], ["Date", m.date],
+                 ["Version", m.version], ["Status", m.status],
+                 ["Source Transcript", m.transcript_file or "—"]]
+    if getattr(m, "source_lang", ""):
+        meta_rows.append(["Transcript Language", _lang.label_of(m.source_lang)])
+    _table(d, ["Field", "Value"], meta_rows, widths=[1.8, 4.6])
+
+    for spec in SECTIONS:
+        if spec.key == "appendix" and not with_appendix:
+            continue
+        _h2(d, spec.title)
+        if spec.kind == "requirement_list":
+            _req_list(d, doc_model)
+        elif spec.kind == "requirement_detail":
+            _req_detail(d, doc_model, with_evidence)
+        else:
+            for fs in spec.fields:
+                f = doc_model.field(fs.key)
+                if f.is_empty() and fs.optional:
+                    continue
+                _h3(d, fs.label, f.source)
+                if f.is_empty():
+                    _para(d, "未取得", italic=True, color=C_FAINT)
+                elif fs.kind == "list":
+                    _bullets(d, f.value)
+                elif fs.kind == "table":
+                    _table(d, fs.columns or [], f.value)
+                elif fs.kind == "mermaid":
+                    _para(d, str(f.value), size=8, color=C_MUTED)
+                else:
+                    _para(d, str(f.value))
+                if with_evidence:
+                    for e in f.evidence:
+                        _quote(d, e)
+        _notes(d, doc_model, spec.key)
+
+    _para(d, "", space_before=16)
+    foot = _para(d, "", space_after=0)
+    _bottom_border(foot)
+    _para(d, "由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，請於採用前確認。"
+          % m.date, size=8, color=C_FAINT)
+
+    d.save(path)
+    return path
+
+
+def _notes(d, doc_model: URDDocument, target: str):
+    """人工補充。中性灰底、左側細邊條，刻意不用綠 / 琥珀 ——
+    那兩色在本產品代表 Extracted / Inferred，混用會讓來源分類失去意義。"""
+    items = [nt for nt in doc_model.notes_for(target) if (nt.text or "").strip()]
+    for nt in items:
+        stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
+        t = d.add_table(rows=1, cols=1)
+        cell = t.rows[0].cells[0]
+        _shade(cell, "FAFBFC")
+        p = cell.paragraphs[0]
+        _run(p, "補充說明（人工）", size=8, bold=True, color="5F6368")
+        if stamp:
+            _run(p, "　" + stamp, size=8, color="9AA0A6")
+        _run(cell.add_paragraph(), nt.text, size=10)
+        _clear_borders(t)
+
+
+def _req_list(d, doc_model: URDDocument):
+    if not doc_model.requirements:
+        _para(d, "尚未產生需求", italic=True, color=C_FAINT)
+        return
+    rows = [[r.id, r.item, r.description, r.priority,
+             r.expected_completion_date or "—"] for r in doc_model.requirements]
+    _table(d, ["ID", "Item", "Description (User Story)", "Priority", "Expected"],
+           rows, widths=[0.7, 1.3, 3.0, 0.9, 0.8])
+
+
+def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
+    for r in doc_model.requirements:
+        p = _para(d, "", space_before=12, space_after=2)
+        _run(p, r.id, size=9, bold=True, color="1A73E8", mono=True)
+        _run(p, "　%s" % r.item, size=12, bold=True)
+        _run(p, "　%s" % r.priority, size=8, bold=True,
+             color=_prio_color(r))
+        _run(p, "　%s" % BADGE.get(r.source, ""), size=8, bold=True,
+             color=SRC_COLOR.get(r.source, C_GREY))
+        _bottom_border(p)
+
+        _overline(d, "Scenario Description")
+        _para(d, r.scenario_description or "未取得",
+              italic=not r.scenario_description,
+              color=C_TEXT if r.scenario_description else C_FAINT)
+
+        for title, items, ordered in (("Actors", r.actors, False),
+                                      ("Preconditions", r.preconditions, False),
+                                      ("Main Flow", r.main_flow, True),
+                                      ("Exception Flow", r.exception_flow, False),
+                                      ("Acceptance Criteria", r.acceptance_criteria, False),
+                                      ("Data Fields", r.data_fields, False),
+                                      ("Dependencies", r.dependencies, False)):
+            if not items:
+                continue
+            _overline(d, title)
+            _bullets(d, items, ordered)
+
+        if r.flow_mermaid:
+            _overline(d, "Flow (Mermaid)")
+            _para(d, r.flow_mermaid, size=8, color=C_MUTED)
+
+        if with_evidence:
+            for e in r.evidence:
+                _quote(d, e)
+
+        _notes(d, doc_model, "req:%s" % r.id)

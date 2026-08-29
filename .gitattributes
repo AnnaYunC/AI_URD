@@ -1,0 +1,15 @@
+# 版控裡一律存 LF。開發機的 core.autocrlf=true 會在 checkout 時轉成 CRLF，
+# 不加這個檔的話，同一份檔案在不同人機器上的行尾會不一致，
+# 每次 commit 都變成整檔 diff，真正的改動就淹沒在噪音裡。
+* text=auto eol=lf
+
+# .bat 例外：cmd.exe 對 LF-only 的批次檔在某些情況下會解析錯行。
+*.bat text eol=crlf
+
+# 二進位，不要做任何行尾轉換
+*.png binary
+*.jpg binary
+*.pdf binary
+*.docx binary
+*.doc  binary
+*.ico  binary

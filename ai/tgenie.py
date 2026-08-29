@@ -1,0 +1,794 @@
+"""t-Genie（公司 Web AI）供應者 —— Playwright 實作。
+
+沿用你既有 template 的連線常數與登入管理概念，但有三處刻意改掉，理由寫在下面，
+若你堅持原作法，改回來的位置都已隔離在 ``TGenieConfig`` 與 ``_open_context``：
+
+1. **session 不寫進 .env**。原 template 用 ``set_key(ENV_PATH, "TGENIE_STORAGE_STATE", ...)``
+   把整包 storage_state JSON 塞進 .env。storage_state 是數 KB、含引號與換行的 JSON，
+   dotenv 的 escape 規則會在 cookie 內含 `=`、`#`、換行時解析失敗，而且 .env 通常
+   會進版控或被誤複製。這裡改成兩層：
+   - 主要：``launch_persistent_context(user_data_dir=<app_dir>/.browser_profile)``
+     —— SSO 常依賴 localStorage / IndexedDB / device trust，persistent profile 才留得住。
+   - 備援：``storage_state`` 獨立存成 ``.tgenie_state.json``（僅 cookie 層級）。
+
+2. **不沿用日常 Chrome 的預設 profile**。Chrome 開著時 user_data_dir 被 SingletonLock
+   佔用，Playwright 會直接失敗。獨立 profile 目錄是唯一可靠作法，代價是首次要手動登入一次。
+
+3. **完成判定不用固定 sleep**。條件是「送出鈕回到可用 / 停止生成鈕消失」**且**
+   「最後一則回覆的文字連續 N 次輪詢不變」。只靠其中一個都會截斷長回覆。
+
+selector 全部外置於 ``config/tgenie_profile.json``，公司前端改版時不必動程式。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Callable, List, Optional
+
+from core.project import (browser_profile_dir, resource_path, user_config_dir,
+                          user_dir)
+from .provider import AIProvider, ProviderError
+
+# 設定：個人覆寫優先，沒有就用隨程式散佈的預設值
+BASE_CONFIG_PATH = resource_path("config", "tgenie_profile.json")
+USER_CONFIG_PATH = os.path.join(user_config_dir(), "tgenie_profile.json")
+CONFIG_PATH = USER_CONFIG_PATH if os.path.exists(USER_CONFIG_PATH) else BASE_CONFIG_PATH
+
+# 登入 session 必須是每位使用者獨立的，不能放在 exe 旁邊
+PROFILE_DIR = browser_profile_dir()
+STATE_FILE = os.path.join(user_dir(), ".tgenie_state.json")
+
+
+@dataclass
+class TGenieConfig:
+    url: str = "https://tgenie3.tgenie.mlp.tw.ent.tsmc.com/"
+    browser_channel: str = "chrome"
+    headless: bool = False
+    use_persistent_profile: bool = True
+
+    input_box: str = 'textarea[name="chat-input-textarea"]'
+    send_button: str = ""                     # 留空則用 Enter 送出
+    assistant_message: str = ".assistant-message"
+    last_response: str = ".assistant-message:last-of-type .prose"
+    # 停止生成鈕。**這是完成判定最可靠的訊號**，留空會退化成只靠文字穩定，
+    # 而模型在開始輸出前的思考期間文字同樣「連續不變」—— 換成 Opus 之後思考
+    # 時間變長，driver 會在還沒開始講話時就判定講完了。
+    stop_button: str = "[data-tooltip-id='stop-tooltip']"
+    new_chat_button: str = ""                 # 留空則以重新導向 url 開新對話
+    login_ready: str = 'textarea[name="chat-input-textarea"]'
+
+    login_timeout_sec: int = 600
+    response_timeout_sec: int = 300
+    stable_polls: int = 3                     # 文字連續幾次不變視為完成
+    poll_interval_ms: int = 800
+    max_retries: int = 2
+    retry_delay_sec: int = 3
+    max_prompt_chars: int = 20000
+
+    # --- 模型選擇 ---
+    # 預設模型是 Flash 等級（輕量快速），適合問答但不適合長逐字稿 + 嚴格 JSON 契約
+    # + 逐字精確引文這種吃能力的任務。找不到指定的模型時沿用預設，絕不中斷。
+    preferred_model: str = ""
+    model_button_keywords: tuple = ("gemini", "claude", "gpt", "model")
+    model_button_max_width: int = 400          # 模型鈕比一般按鈕窄，用來排除誤判
+
+    # --- 對話清理 ---
+    # 只刪標題含 conversation_marker 的對話。座標偏移外置成設定，
+    # t-Genie 改版時只要量一次新的數值，不必動程式。
+    conversation_marker: str = "[URD Studio]"
+    conversation_title: str = "div[data-tooltip-id^='conversation-name']"
+    conversation_row: str = "div[class*='group']"
+    delete_menu: str = "div.z-20.w-40"
+    delete_menu_item_ratio: float = 0.75       # Delete 在選單高度的哪個比例位置
+    menu_dx_from_right: int = 14               # ⋮ 距離行右緣的距離
+    confirm_dx_from_right: int = 62            # 確認鍵 ✓ 距離行右緣的距離
+    # 選單定位不到時的備援落點（相對於 ⋮ 的位移）。實測 t-Genie 偶爾不會渲染
+    # div.z-20.w-40，硬要求它出現就會像 8/28 那樣整批刪不掉。
+    delete_menu_fallback_dx: int = -70
+    delete_menu_fallback_dy: int = 70
+    auto_delete_conversations: bool = False
+    # 側欄預設收合，收合時對話列不在 DOM 裡，任何定位都會命中 0 個。
+    # 那顆鈕是 <div class="sidebar-bt-lg">，不是 button，而且一直在 DOM 裡。
+    sidebar_toggle_button: str = ".sidebar-bt-lg, .sidebar-bt-sm"
+
+    @staticmethod
+    def _overlay(cfg: "TGenieConfig", path: str) -> None:
+        if not path or not os.path.exists(path):
+            return
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            raise ProviderError("讀取 %s 失敗：%s" % (path, e))
+        for k, v in (data or {}).items():
+            if hasattr(cfg, k):
+                setattr(cfg, k, v)
+
+    @staticmethod
+    def load(path: str = "") -> "TGenieConfig":
+        """三層疊加：dataclass 預設 → 隨程式散佈的預設 → 個人覆寫。
+
+        **不是「有個人檔就整份取代」。** 那樣的話使用者機器上留著的舊版覆寫檔
+        會把新版程式加的鍵（stop_button / preferred_model）蓋成空字串，
+        而且完全不會報錯 —— 只會讓整條 pipeline 安靜地跑在預設模型上。
+        """
+        cfg = TGenieConfig()
+        TGenieConfig._overlay(cfg, BASE_CONFIG_PATH)
+        TGenieConfig._overlay(cfg, path or USER_CONFIG_PATH)
+        return cfg
+
+    def save(self, path: str = USER_CONFIG_PATH):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.__dict__, f, ensure_ascii=False, indent=2)
+
+
+class TGenieProvider(AIProvider):
+    """Playwright sync API 必須在建立它的同一執行緒使用。
+
+    engine 已保證整條 pipeline 在單一 worker thread 內執行（start / send / close
+    都在 ``PipelineWorker.run()`` 裡），請勿把同一個 instance 跨執行緒共用。
+    """
+    name = "t-Genie"
+
+    def __init__(self, config: Optional[TGenieConfig] = None,
+                 on_log: Optional[Callable[[str, str], None]] = None,
+                 headless: Optional[bool] = None):
+        self.cfg = config or TGenieConfig.load()
+        if headless is not None:
+            self.cfg.headless = headless
+        self.on_log = on_log or (lambda level, msg: None)
+        self._pw = None
+        self._browser = None
+        self._context = None
+        self._page = None
+        # 實際使用中的模型名稱，寫進 log 與 runs/，事後比對報告時才知道差異來源
+        self.model_in_use = ""
+        # 這則對話還沒送過東西 —— 決定要不要在提示詞前面加上標記行
+        self._fresh = True
+
+    # ------------------------------------------------------------------
+    def _log(self, level: str, msg: str):
+        try:
+            self.on_log(level, msg)
+        except Exception:                                     # noqa: BLE001
+            pass
+
+    # -- 連線 ------------------------------------------------------------
+    def start(self) -> None:
+        if self._page is not None:
+            return
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            raise ProviderError(
+                "缺少 playwright。請執行：pip install playwright，"
+                "並確認公司環境已安裝 Chrome（channel=chrome 不需另外下載瀏覽器）。")
+
+        self._pw = sync_playwright().start()
+        self._open_context()
+        self._page.set_default_timeout(30000)
+        self._log("info", "開啟 t-Genie：%s" % self.cfg.url)
+        self._page.goto(self.cfg.url, wait_until="domcontentloaded")
+        self._ensure_logged_in()
+        self.model_in_use = self._select_model()
+        if self.model_in_use:
+            self._log("info", "AI 模型：%s" % self.model_in_use)
+
+    def _open_context(self):
+        # chromium_sandbox=True 是關鍵：Playwright 預設是 False，會加上 --no-sandbox，
+        # Chrome 就會在頁面最上方掛一條「您使用的是不受支援的命令列旗標」黃色提示列。
+        # 那條列不影響自動化，但使用者看到會以為程式壞了。開啟沙箱即可消除，
+        # 同時安全性也比較好（我們用的是使用者自己的 Chrome，本來就該啟用沙箱）。
+        #
+        # ignore_default_args 移除 --enable-automation，避免另一條
+        # 「Chrome 正受到自動測試軟體控制」的提示列。
+        launch = dict(channel=self.cfg.browser_channel, headless=self.cfg.headless,
+                      chromium_sandbox=True,
+                      ignore_default_args=["--enable-automation"],
+                      args=["--disable-blink-features=AutomationControlled",
+                            "--no-default-browser-check",
+                            "--no-first-run"])
+        if self.cfg.use_persistent_profile:
+            os.makedirs(PROFILE_DIR, exist_ok=True)
+            try:
+                self._context = self._pw.chromium.launch_persistent_context(
+                    user_data_dir=PROFILE_DIR, **launch)
+            except Exception as e:                            # noqa: BLE001
+                raise ProviderError(
+                    "無法開啟瀏覽器 profile（%s）。\n"
+                    "常見原因：上一個工作階段的 Chrome 還沒關閉，profile 目錄被 SingletonLock 佔用。\n"
+                    "請關閉由本程式開啟的 Chrome 視窗後重試；必要時刪除 %s。" % (e, PROFILE_DIR))
+            self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
+        else:
+            self._browser = self._pw.chromium.launch(**launch)
+            state = STATE_FILE if os.path.exists(STATE_FILE) else None
+            self._context = self._browser.new_context(storage_state=state)
+            self._page = self._context.new_page()
+
+    def _is_logged_in(self) -> bool:
+        try:
+            return self._page.locator(self.cfg.login_ready).first.is_visible(timeout=2000)
+        except Exception:                                     # noqa: BLE001
+            return False
+
+    def _ensure_logged_in(self):
+        if self._is_logged_in():
+            self._log("info", "已登入，沿用既有 session")
+            return
+        if self.cfg.headless:
+            raise ProviderError(
+                "尚未登入且目前為 headless 模式，無法完成 SSO。\n"
+                "請先以有畫面的模式執行一次並手動登入，之後 session 會保存在 %s。" % PROFILE_DIR)
+        self._log("warn", "尚未登入，請在開啟的瀏覽器視窗完成 SSO（最長等待 %d 秒）"
+                  % self.cfg.login_timeout_sec)
+        deadline = time.time() + self.cfg.login_timeout_sec
+        while time.time() < deadline:
+            if self._is_logged_in():
+                self._log("info", "登入完成")
+                self._save_state()
+                return
+            self._page.wait_for_timeout(2000)
+        raise ProviderError("等待登入逾時，請確認 SSO 是否正常後重試。")
+
+    def _save_state(self):
+        try:
+            self._context.storage_state(path=STATE_FILE)
+        except Exception:                                     # noqa: BLE001
+            pass
+
+    # -- 送出 ------------------------------------------------------------
+    def send(self, prompt: str, tag: str = "", new_conversation: bool = True) -> str:
+        if self._page is None:
+            self.start()
+        if len(prompt) > self.cfg.max_prompt_chars:
+            raise ProviderError(
+                "提示詞長度 %d 超過上限 %d，請調小 core.transcript.CHUNK_CHARS。"
+                % (len(prompt), self.cfg.max_prompt_chars))
+
+        last_err = None
+        for attempt in range(self.cfg.max_retries + 1):
+            try:
+                if new_conversation or attempt > 0:
+                    self._new_conversation()
+                return self._send_once(prompt, tag)
+            except ProviderError:
+                raise
+            except Exception as e:                            # noqa: BLE001
+                last_err = e
+                self._log("warn", "%s 送出失敗（第 %d 次）：%s" % (tag or "call", attempt + 1, e))
+                time.sleep(self.cfg.retry_delay_sec)
+        raise ProviderError("t-Genie 送出連續失敗：%s" % last_err)
+
+    def _new_conversation(self):
+        if self.cfg.new_chat_button:
+            try:
+                self._page.locator(self.cfg.new_chat_button).first.click(timeout=5000)
+                self._page.wait_for_timeout(500)
+                return
+            except Exception:                                 # noqa: BLE001
+                self._log("warn", "找不到新對話按鈕，改以重新載入頁面開啟新對話")
+        self._page.goto(self.cfg.url, wait_until="domcontentloaded")
+        self._page.wait_for_selector(self.cfg.input_box, timeout=30000)
+        self._fresh = True
+        self._ensure_model()
+
+    def _ensure_model(self) -> str:
+        """確認目前仍在指定的模型上，不是就重選。
+
+        **開新對話會整頁重新載入，模型被重設回預設值。** 這是實測抓到的缺陷：
+        若只在 start() 選一次，一次分析中就只有第一則訊息用到指定的模型，
+        其餘七到十次呼叫全部跑在預設的 Flash 上，而且從外部完全看不出來。
+
+        先比對目前按鈕上的文字，已經正確就不動，成本很低。
+        """
+        want = (self.cfg.preferred_model or "").strip()
+        if not want:
+            return self.model_in_use
+        btn = self._find_model_button()
+        if btn is not None:
+            try:
+                current = btn.inner_text().strip().splitlines()[0]
+                if want.lower() in current.lower():
+                    self.model_in_use = current
+                    return current
+            except Exception:                             # noqa: BLE001
+                pass
+        self.model_in_use = self._select_model()
+        return self.model_in_use
+
+    def _send_once(self, prompt: str, tag: str = "") -> str:
+        page = self._page
+        page.wait_for_selector(self.cfg.input_box, timeout=30000)
+        before = page.locator(self.cfg.assistant_message).count()
+
+        box = page.locator(self.cfg.input_box).first
+        box.click()
+        # 標記加上階段 tag：t-Genie 拿第一行當對話標題，側欄就能一眼看出
+        # 哪個對話對應哪個步驟，除錯時省下逐一點開的時間。也是 --cleanup
+        # 精準定位的依據 —— 只刪標題「開頭為」這個標記的對話。
+        if self.cfg.conversation_marker and self._fresh:
+            head = ("%s %s" % (self.cfg.conversation_marker, tag)) if tag \
+                else self.cfg.conversation_marker
+            prompt = "%s\n%s" % (head, prompt)
+            self._fresh = False
+        # fill() 一次寫入並觸發 input 事件；type() 對數千字的提示詞會慢到不可用，
+        # 且換行會被前端當成送出。
+        box.fill(prompt)
+        page.wait_for_timeout(150)
+
+        if self.cfg.send_button:
+            page.locator(self.cfg.send_button).first.click()
+        else:
+            box.press("Enter")
+
+        # 等待新的一則回覆節點出現
+        deadline = time.time() + self.cfg.response_timeout_sec
+        while time.time() < deadline:
+            if page.locator(self.cfg.assistant_message).count() > before:
+                break
+            page.wait_for_timeout(self.cfg.poll_interval_ms)
+        else:
+            raise TimeoutError("等待回覆出現逾時")
+
+        return self._wait_stable(deadline, tag)
+
+    def _read_last(self) -> str:
+        """最後一則回覆的純文字。讀不到就回空字串，不要讓輪詢因此中斷。"""
+        try:
+            return self._page.locator(self.cfg.last_response).last.inner_text()
+        except Exception:                                     # noqa: BLE001
+            return ""
+
+    def _wait_stable(self, deadline: float, tag: str = "") -> str:
+        """等待回覆生成完畢。**兩個條件同時成立才算完成。**
+
+        1. 停止生成鈕消失 —— 最可靠的訊號，有它就代表還在生成。
+        2. 回覆文字連續 N 次不變 —— 鈕消失的瞬間，最後一段串流可能還在渲染。
+
+        缺一不可。只靠文字穩定的話，模型在開始輸出前的思考期間文字同樣
+        「連續不變」，於是還沒開始講話就被判定講完了 —— 實測換成 Opus 之後
+        思考時間變長，回傳的只有「Reasoning... Let me identify...」那幾行，
+        真正的 JSON 根本還沒生成。Flash 幾乎立刻串流，所以從未暴露這個問題。
+        """
+        stable = 0
+        last = ""
+        seen_stop = False
+
+        while time.time() < deadline:
+            self._page.wait_for_timeout(self.cfg.poll_interval_ms)
+            # 用 count() 而非 is_visible()：停止鈕在生成結束後是從 DOM 移除的，
+            # 對已消失的元素呼叫 is_visible() 會拋例外而不是回 False。
+            generating = False
+            if self.cfg.stop_button:
+                try:
+                    generating = self._page.locator(self.cfg.stop_button).count() > 0
+                except Exception:                             # noqa: BLE001
+                    generating = False
+
+            if generating:
+                seen_stop = True
+                stable = 0
+                last = self._read_last()
+                continue
+
+            text = self._read_last()
+
+            # 文字還是空的就不要開始倒數 —— 空白狀態也是「連續不變」
+            if not text.strip():
+                stable = 0
+                continue
+
+            if text == last:
+                stable += 1
+                if stable >= self.cfg.stable_polls:
+                    break
+            else:
+                stable = 0
+                last = text
+        else:
+            raise TimeoutError("等待回覆穩定逾時（%d 秒）" % self.cfg.response_timeout_sec)
+
+        if self.cfg.stop_button and not seen_stop:
+            # 從頭到尾沒看到停止鈕，代表 selector 失效或前端改版。
+            # 完成判定退化成只靠文字穩定，可靠度下降，必須讓使用者知道。
+            self._log("warn", "%s：未偵測到停止生成鈕，完成判定僅依文字穩定，"
+                              "長回覆可能被截斷（請檢查 stop_button selector）"
+                      % (tag or "回覆"))
+        return last
+
+    # -- 收尾 ------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # 模型選擇
+    # ------------------------------------------------------------------
+    def _find_model_button(self):
+        """找出模型切換鈕。
+
+        t-Genie 沒給它穩定的 id 或 data-*，只能靠特徵：
+        文字含模型名（gemini / claude / gpt）且寬度明顯小於一般容器。
+        模型清單用 locator 掃描是安全的 —— 不像側欄的 ⋮ 會因為掃描而消失。
+        """
+        btns = self._page.locator("button")
+        for i in range(btns.count()):
+            try:
+                b = btns.nth(i)
+                if not b.is_visible(timeout=500):
+                    continue
+                box = b.bounding_box()
+                if not box or box["width"] >= self.cfg.model_button_max_width:
+                    continue
+                txt = b.inner_text().lower()
+                if any(k in txt for k in self.cfg.model_button_keywords):
+                    return b
+            except Exception:                             # noqa: BLE001
+                continue
+        return None
+
+    def _select_model(self) -> str:
+        """切換到 preferred_model，回傳最終使用中的模型名稱。
+
+        **找不到指定的模型時沿用預設，絕不中斷**：模型清單會隨時間變動，
+        寫死名稱又沒有退路的話，哪天下架就整條 pipeline 掛掉。
+        使用的模型會寫進 log 與 runs/，事後比較兩份報告時才知道差異來自哪裡。
+        """
+        btn = self._find_model_button()
+        if btn is None:
+            self._log("warn", "找不到模型切換鈕，沿用預設模型")
+            return ""
+        try:
+            current = btn.inner_text().strip().splitlines()[0]
+        except Exception:                                 # noqa: BLE001
+            current = ""
+
+        want = (self.cfg.preferred_model or "").strip()
+        if not want or want.lower() in current.lower():
+            return current
+
+        page = self._page
+        try:
+            box = btn.bounding_box()
+            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            page.wait_for_timeout(1000)
+
+            options = page.locator("button, div[role='option'], div[role='menuitem']")
+            for i in range(options.count()):
+                try:
+                    opt = options.nth(i)
+                    if not opt.is_visible(timeout=300):
+                        continue
+                    if want.lower() not in opt.inner_text().lower():
+                        continue
+                    ob = opt.bounding_box()
+                    page.mouse.click(ob["x"] + ob["width"] / 2, ob["y"] + ob["height"] / 2)
+                    page.wait_for_timeout(1000)
+                    now = ""
+                    nb = self._find_model_button()
+                    if nb is not None:
+                        now = nb.inner_text().strip().splitlines()[0]
+                    self._log("info", "已切換模型：%s -> %s" % (current or "?", now or want))
+                    return now or want
+                except Exception:                         # noqa: BLE001
+                    continue
+            raise LookupError("清單中沒有「%s」" % want)
+        except Exception as e:                            # noqa: BLE001
+            self._log("warn", "無法切換到「%s」，沿用 %s：%s" % (want, current or "預設", e))
+            try:
+                page.keyboard.press("Escape")
+            except Exception:                             # noqa: BLE001
+                pass
+            return current
+
+    # ------------------------------------------------------------------
+    # 對話清理
+    # ------------------------------------------------------------------
+    def _ensure_sidebar(self) -> bool:
+        """確保側欄是展開的。回傳是否成功。
+
+        t-Genie 預設收合側欄，收合時對話列根本不在 DOM 裡 ——
+        先前所有的定位嘗試都掛在這一點上，症狀是「selector 全部命中 0 個」
+        但看不出原因。
+
+        那顆按鈕是**切換**不是展開，不能盲點：本來就展開的話會被關掉。
+        所以先看對話列在不在，不在才點。
+        """
+        if not self.cfg.sidebar_toggle_button:
+            return False
+        try:
+            if self._page.locator(self.cfg.conversation_title).count() > 0:
+                return True                               # 已經展開
+            btn = self._page.locator(self.cfg.sidebar_toggle_button).filter(visible=True)
+            if btn.count() == 0:
+                return False
+            btn.first.click(timeout=3000)
+            self._page.wait_for_timeout(700)              # 側欄有展開動畫
+            return self._page.locator(self.cfg.conversation_title).count() > 0
+        except Exception as e:                            # noqa: BLE001
+            self._log("warn", "展開側欄失敗：%s" % e)
+            return False
+
+    def _marked_rows(self):
+        """側欄中標題**開頭為**本工具標記的對話列。
+
+        用 XPath 的 starts-with 而不是 Playwright 的 has_text（子字串比對）：
+        刪除不可逆，使用者自己的對話若剛好在中間提到這個字串就會被誤刪。
+        我們送出的提示詞第一行一定是標記，所以「開頭」是精準且安全的條件。
+
+        從標題元素往上找最近的 group 容器 —— 那才是整列，hover 事件掛在它身上。
+        不要用 Tailwind 的排版類別（flex flex-col）定位：整頁有幾十個符合，
+        而且巢狀父層也都「包含」標記文字。
+        """
+        marker = (self.cfg.conversation_marker or "").replace("'", "")
+        if not marker:
+            return self._page.locator("xpath=//nonexistent")
+        xpath = ("//div[starts-with(@data-tooltip-id,'conversation-name')"
+                 " and starts-with(normalize-space(.), '%s')]"
+                 "/ancestor::div[contains(@class,'group')][1]" % marker)
+        return self._page.locator("xpath=" + xpath)
+
+    def _delete_one(self, row) -> None:
+        """刪除單一對話列。**全程用滑鼠座標，不要用 locator.click()。**
+
+        這是實測出來的唯一可行方式：⋮ 與確認鍵都是 hover 才渲染的，
+        而 page.evaluate 掃描 DOM、或 Playwright 的 locator.click()
+        （它會先做 actionability 檢查）都會讓滑鼠離開該列，按鈕當場消失。
+        用 page.mouse.move / click 直接操作座標則不會破壞 hover 狀態。
+
+        流程：hover 行 -> 點 ⋮ -> 點選單裡的 Delete -> 點行內的 ✓ 確認。
+        ✓ 在左、✗ 在右，兩顆都很小，位置由 confirm_dx_from_right 決定。
+        """
+        cfg = self.cfg
+        page = self._page
+        row_box = row.bounding_box()
+        title_box = row.locator(cfg.conversation_title).first.bounding_box()
+        if not row_box or not title_box:
+            raise RuntimeError("對話列不可見")
+
+        cy = row_box["y"] + row_box["height"] / 2
+        right = row_box["x"] + row_box["width"]
+
+        page.mouse.move(title_box["x"] + title_box["width"] / 2, cy)
+        page.wait_for_timeout(700)
+
+        page.mouse.click(right - cfg.menu_dx_from_right, cy)
+        page.wait_for_timeout(800)
+
+
+        dot_x = right - cfg.menu_dx_from_right
+        menu = page.locator(cfg.delete_menu)
+        if menu.count() and menu.first.is_visible(timeout=1000):
+            mb = menu.first.bounding_box()
+            page.mouse.click(mb["x"] + mb["width"] / 2,
+                             mb["y"] + mb["height"] * cfg.delete_menu_item_ratio)
+        else:
+            # 選單偶爾不渲染成 div.z-20.w-40。硬要求它出現就會整批刪不掉
+            # （8/28 實測）。退到相對 ⋮ 的固定位移點擊，位置外置成設定。
+            page.mouse.click(dot_x + cfg.delete_menu_fallback_dx,
+                             cy + cfg.delete_menu_fallback_dy)
+        page.wait_for_timeout(800)
+
+        page.mouse.click(right - cfg.confirm_dx_from_right, cy)
+        page.wait_for_timeout(800)
+
+    def cleanup_conversations(self, force: bool = False) -> int:
+        """刪除本次執行建立的對話。
+
+        只刪標題含 conversation_marker 的對話，使用者自己的對話不受影響。
+        **每刪一次都驗證數量真的減少**，沒減少就停 —— 否則 selector 失準時
+        會對著同一列無限點擊。刪除不可逆，寧可少刪也不要亂點。
+
+        清理放在 pipeline 全部結束後：中途失敗時還能直接回 t-Genie 看 AI 回了什麼。
+        """
+        cfg = self.cfg
+        if not (force or cfg.auto_delete_conversations):
+            return 0
+        if not cfg.conversation_marker:
+            return 0
+        if not self._ensure_sidebar():
+            self._log("warn", "側欄未展開，無法清理對話")
+            return 0
+
+        self._page.wait_for_timeout(500)
+        total = self._marked_rows().count()
+        if not total:
+            self._log("info", "沒有需要清理的對話")
+            return 0
+        self._log("info", "找到 %d 個由本工具建立的對話" % total)
+
+        done = 0
+        # 每一輪都重新查詢：刪掉一列之後整個側欄會重排，舊的 locator handle
+        # 會指向錯的元素。上限 total + 5 是防呆，避免 selector 失準時無限點擊。
+        for _ in range(total + 5):
+            rows = self._marked_rows()
+            remaining = rows.count()
+            if remaining == 0:
+                break
+
+            row = rows.first
+            # 再確認一次標題真的以標記開頭。XPath 已經限定過，這裡是第二道保險：
+            # 刪除不可逆，寧可少刪也不要刪錯。
+            title = ""
+            try:
+                title = row.locator(self.cfg.conversation_title).first.inner_text(
+                    timeout=2000).strip()
+            except Exception:                             # noqa: BLE001
+                pass
+            if title and not title.startswith(self.cfg.conversation_marker):
+                self._log("warn", "標題不以標記開頭，停止清理：%s" % title[:40])
+                break
+
+            try:
+                self._delete_one(row)
+            except Exception as e:                        # noqa: BLE001
+                self._log("warn", "刪除失敗，停止清理：%s" % e)
+                break
+
+            after = self._marked_rows().count()
+            if after >= remaining:                        # 沒減少就是沒刪成功
+                self._log("warn", "刪除後數量未減少（%d），停止清理" % after)
+                break
+            done += remaining - after
+        if done:
+            self._log("info", "已清除 %d 個對話" % done)
+        return done
+
+    def probe_cleanup(self) -> str:
+        """只檢查會命中什麼，不實際刪除。
+
+        這是唯一會不可逆刪除使用者資料的功能，
+        在確認「只會動到本程式建立的對話」之前絕對不要啟用。
+        """
+        cfg = self.cfg
+        out = ["對話標記：%s" % (cfg.conversation_marker or "(未設定)")]
+        out.append("側欄展開：%s" % ("是" if self._ensure_sidebar() else "否（以下都會是 0）"))
+        try:
+            total = self._page.locator(cfg.conversation_title).count()
+            marked = self._page.locator(cfg.conversation_title).filter(
+                has_text=cfg.conversation_marker).count()
+            rows = self._marked_rows().count()
+            out.append("側欄對話總數：%d" % total)
+            out.append("標題含標記者：%d" % marked)
+            out.append("可定位的列數：%d  <- 只有這些會被刪除" % rows)
+            if rows:
+                box = self._marked_rows().first.bounding_box()
+                if box:
+                    out.append("第一列：x=%d y=%d %dx%d"
+                               % (box["x"], box["y"], box["width"], box["height"]))
+                    out.append("  ⋮ 預估 x=%d，確認鍵 x=%d"
+                               % (box["x"] + box["width"] - cfg.menu_dx_from_right,
+                                  box["x"] + box["width"] - cfg.confirm_dx_from_right))
+        except Exception as e:                            # noqa: BLE001
+            out.append("定位失敗：%s" % e)
+        out.append("")
+        out.append("標題含標記 > 0 但可定位列數 = 0 -> 行容器的 class 要調整")
+        out.append("兩者相等就可以啟用 auto_delete_conversations")
+        return "\n".join(out)
+
+    def probe_dom(self) -> str:
+        """側欄 DOM 快照。清理失敗時第一個該看的東西。"""
+        out = []
+        try:
+            out.append("側欄展開：%s" % ("是" if self._ensure_sidebar() else "否"))
+            page = self._page
+            out.append("對話總數：%d" % page.locator(self.cfg.conversation_title).count())
+            rows = self._marked_rows()
+            out.append("標題以「%s」開頭：%d"
+                       % (self.cfg.conversation_marker, rows.count()))
+            for i in range(min(rows.count(), 5)):
+                try:
+                    t = rows.nth(i).locator(self.cfg.conversation_title).first.inner_text(
+                        timeout=1500).strip()[:60]
+                    b = rows.nth(i).bounding_box()
+                    out.append("  [%d] %s  @ x=%d y=%d %dx%d"
+                               % (i, t, b["x"], b["y"], b["width"], b["height"]))
+                except Exception:                         # noqa: BLE001
+                    out.append("  [%d] (讀取失敗)" % i)
+        except Exception as e:                            # noqa: BLE001
+            out.append("探測失敗：%s" % e)
+        return "\n".join(out)
+
+    def probe_buttons(self) -> str:
+        """hover 第一列前後的按鈕差異。⋮ 只在 hover 後才渲染，
+        這支就是用來確認它到底有沒有出現、出現在哪。"""
+        out = []
+        try:
+            rows = self._marked_rows()
+            if rows.count() == 0:
+                return "沒有符合的對話列，無法探測"
+            row = rows.first
+            box = row.bounding_box()
+            out.append("hover 前按鈕數：%d" % row.locator("button").count())
+            cy = box["y"] + box["height"] / 2
+            self._page.mouse.move(box["x"] + box["width"] / 2, cy)
+            self._page.wait_for_timeout(700)
+            btns = row.locator("button")
+            out.append("hover 後按鈕數：%d" % btns.count())
+            for i in range(btns.count()):
+                try:
+                    b = btns.nth(i).bounding_box()
+                    if b:
+                        out.append("  btn[%d] x=%d y=%d %dx%d"
+                                   % (i, b["x"], b["y"], b["width"], b["height"]))
+                except Exception:                         # noqa: BLE001
+                    continue
+            out.append("⋮ 預估落點 x=%d（行右緣內縮 %d）"
+                       % (box["x"] + box["width"] - self.cfg.menu_dx_from_right,
+                          self.cfg.menu_dx_from_right))
+        except Exception as e:                            # noqa: BLE001
+            out.append("探測失敗：%s" % e)
+        return "\n".join(out)
+
+    def close(self) -> None:
+        for obj, name in ((self._context, "context"), (self._browser, "browser"),
+                          (self._pw, "playwright")):
+            if obj is None:
+                continue
+            try:
+                obj.stop() if name == "playwright" else obj.close()
+            except Exception:                                 # noqa: BLE001
+                pass
+        self._pw = self._browser = self._context = self._page = None
+
+    # -- 自我檢測 --------------------------------------------------------
+    def self_test(self) -> tuple[bool, str]:
+        """連線自我檢測：逐項回報，方便前端改版時定位是哪一個 selector 失效。
+
+        **順序很重要**：先送一則訊息再檢查 selector。反過來的話畫面上還沒有
+        任何回覆，回覆節點的 selector 必然命中 0 個，看起來像壞掉但其實是好的
+        —— 先前就是這樣誤報了一次。
+
+        清理與 DOM 探測必須在這個函式裡做完，不能等 main.py 呼叫：
+        finally 會先把瀏覽器關掉，那時候任何 locator 都查不到東西。
+        """
+        report: List[str] = []
+        ok = False
+        try:
+            self.start()
+            report.append("[OK] 開啟瀏覽器與登入")
+            report.append("[%s] 使用中的模型：%s"
+                          % ("OK" if self.model_in_use else "--",
+                             self.model_in_use or "無法判斷"))
+
+            reply = self.send("請只回覆 OK 兩個字，不要任何其他內容。", tag="ping")
+            ok = "OK" in reply.upper()
+            report.append("[%s] 往返測試，回覆：%s" % ("OK" if ok else "NG", reply[:80]))
+
+            # 送完才檢查，此時畫面上至少有一則回覆
+            for label, sel in (("輸入框", self.cfg.input_box),
+                               ("回覆節點", self.cfg.assistant_message),
+                               ("最後回覆", self.cfg.last_response)):
+                if not sel:
+                    report.append("[--] %s selector 未設定" % label)
+                    continue
+                try:
+                    cnt = self._page.locator(sel).count()
+                    # 命中 0 個就是壞的，不能因為沒丟例外就算通過
+                    report.append("[%s] %s selector 命中 %d 個"
+                                  % ("OK" if cnt else "NG", label, cnt))
+                    if not cnt:
+                        ok = False
+                except Exception as e:                        # noqa: BLE001
+                    report.append("[NG] %s selector 失效：%s" % (label, e))
+                    ok = False
+
+            if not self.cfg.stop_button:
+                report.append("[--] 未設定停止生成鈕。完成判定只靠「文字連續不變」，"
+                              "模型思考期間可能被誤判為完成而截斷回覆。")
+
+            for title, fn in (("對話清理 selector 檢測", self.probe_cleanup),
+                              ("側欄 DOM 探測", self.probe_dom),
+                              ("按鈕探測（hover 前後差異）", self.probe_buttons)):
+                report.append("")
+                report.append("--- %s ---" % title)
+                try:
+                    report.append(fn())
+                except Exception as e:                        # noqa: BLE001
+                    report.append("探測失敗：%s" % e)
+            return ok, "\n".join(report)
+        except Exception as e:                                # noqa: BLE001
+            report.append("[NG] %s" % e)
+            return False, "\n".join(report)
+        finally:
+            self.close()
