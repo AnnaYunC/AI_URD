@@ -1,0 +1,218 @@
+"""UI 縮放裁切驗收：量測每個畫面在四個縮放級距下有沒有文字被壓扁。
+
+用法（在 urd_studio/ 根目錄）：
+    python tools/uitest_scale.py                  # 1440x900，四個級距全跑
+    python tools/uitest_scale.py --width 1280 --height 800
+
+**不要加 QT_QPA_PLATFORM=offscreen。** 這支腳本刻意走真實平台外掛，理由是
+offscreen plugin 在多數機器上一個字型都沒有（`QFontDatabase().families()` 為空），
+此時 QFontMetrics 會退化成 `height == pixelSize`、每個字的 advance 都等於字級 ——
+所有跟「文字放不放得下」有關的量測全部失真，這一整類 bug 會完全量不到。
+腳本會自己檢查字型庫是不是空的，空的就直接失敗而不是假裝通過。
+
+視窗用**固定尺寸**而不是跟著 scale 一起放大：使用者的螢幕不會因為他把字級
+調大就變大，而「視窗放不下」正是這類 bug 的觸發條件。跟著放大就永遠測不出來。
+
+判定刻意只抓**沒有爭議**的那一種：控制項的高度連一行字都放不下。
+不拿 `minimumSizeHint()` 當基準 —— 自動換行的 QLabel 在版面收斂過程中會短暫
+回報很大的 minimumSizeHint，量到的是收斂時序而不是真的裁切，假警報比真問題多。
+「連一行都放不下」則是確定的：使用者截圖裡的 QLineEdit 只剩 8px，
+而那個字級一行需要 26px。
+"""
+
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+# 必須在 QApplication 之前清掉，否則會沿用外部環境的 offscreen 設定。
+os.environ.pop("QT_QPA_PLATFORM", None)
+
+from PyQt5.QtCore import Qt                                          # noqa: E402
+from PyQt5.QtGui import QFont, QFontDatabase, QFontMetrics           # noqa: E402
+from PyQt5.QtWidgets import (QApplication, QComboBox, QDateEdit,     # noqa: E402
+                             QLabel, QLineEdit, QPushButton, QWidget)
+
+from ai.engine import PipelineWorker                                 # noqa: E402
+from ai.provider import MockProvider                                 # noqa: E402
+from core.schema import Meta                                         # noqa: E402
+from ui import theme as T                                            # noqa: E402
+from ui.app import MainWindow, PAGE_PROCESSING, PAGE_WORKBENCH       # noqa: E402
+
+SAMPLE = os.path.join(ROOT, "samples", "sample_transcript.txt")
+
+# 只量帶文字的控制項。純容器被壓扁不一定是問題（可能本來就該收合），
+# 文字被壓扁則一定是。
+TEXTY = (QLabel, QLineEdit, QComboBox, QDateEdit, QPushButton)
+
+TAB_ANALYSIS, TAB_URD, TAB_TRANSCRIPT, TAB_EXPORT = 0, 1, 2, 3
+URD_SECTIONS = ["background", "overview", "req_list", "req_detail", "roles_scope"]
+
+# 容忍值：1px 是 Qt 在不同 style 下的捨入誤差，不是真的裁切。
+TOL = 1
+
+
+def _text_of(w) -> str:
+    if isinstance(w, QLineEdit):
+        return w.text() or w.placeholderText()
+    if isinstance(w, QComboBox):
+        return w.currentText()
+    for attr in ("text", "currentText"):
+        fn = getattr(w, attr, None)
+        if callable(fn):
+            try:
+                return fn()
+            except TypeError:
+                pass
+    return ""
+
+
+def audit(root, where: str):
+    """回傳 [(where, 類別, objectName, 文字, 實際高, 一行需要的高)]。
+
+    只抓「高度連一行字都放不下」的控制項。自動換行的 QLabel 直接跳過：
+    它需要幾行取決於當下寬度，版面收斂過程中量到的數字不可信。
+    """
+    # grab() 會強迫走完 layout + paint，否則量到的是還沒定案的 geometry。
+    for _ in range(2):
+        QApplication.processEvents()
+        root.grab()
+        QApplication.processEvents()
+
+    out = []
+    for w in root.findChildren(QWidget):
+        if not isinstance(w, TEXTY) or not w.isVisibleTo(root):
+            continue
+        if isinstance(w, QLabel) and w.wordWrap():
+            continue
+        if w.size().isEmpty() or not _text_of(w):
+            continue
+        need = QFontMetrics(w.font()).height()
+        if w.height() + TOL < need:
+            out.append((where, type(w).__name__, w.objectName(),
+                        _text_of(w), w.height(), need))
+    return out
+
+
+def run_pipeline(win):
+    """同步跑完 Mock pipeline，回傳 Project 或 None。"""
+    worker = PipelineWorker(
+        Meta(title="Offer 核准流程數位化", requestor_name="陳彥廷",
+             location="HQ (Hsinchu)", transcript_file="sample_transcript.txt"),
+        win.upload.transcript, MockProvider(delay=0))
+    win.processing.reset()
+    win.stack.setCurrentIndex(PAGE_PROCESSING)
+    worker.step_started.connect(win.processing.on_step_started)
+    worker.step_progress.connect(win.processing.on_step_progress)
+    worker.step_finished.connect(win.processing.on_step_finished)
+    worker.log.connect(win.processing.on_log)
+    worker.counters.connect(win.processing.on_counters)
+    box = {}
+    # 不彈確認對話框：worker 會阻塞等待 set_terms()，不回應就卡死。
+    worker.terms_proposed.connect(worker.set_terms)
+    worker.finished.connect(lambda p: box.__setitem__("p", p))
+    worker.run()
+    QApplication.processEvents()
+    return box.get("p")
+
+
+def sweep(app, scale: float, width: int, height: int):
+    T.apply_scale(scale)
+    f = QFont("Microsoft JhengHei")
+    f.setPixelSize(T.FS_MD)
+    app.setFont(f)
+    app.setStyleSheet(T.qss())
+
+    win = MainWindow("mock")
+    # 佈局照常計算，但不真的畫到使用者桌面上。
+    win.setAttribute(Qt.WA_DontShowOnScreen, True)
+    win.resize(width, height)
+    win.show()
+    QApplication.processEvents()
+
+    bad = list(audit(win, "Upload（空）"))
+
+    win.upload.in_name.setText("陳彥廷")
+    win.upload.in_title.setText("Offer 核准流程數位化")
+    win.upload._load_file(SAMPLE)
+    QApplication.processEvents()
+    bad += audit(win, "Upload（已填）")
+
+    project = run_pipeline(win)
+    QApplication.processEvents()
+    bad += audit(win, "Processing")
+    if project is None:
+        bad.append(("Processing", "pipeline", "", "Mock pipeline 失敗", 0, 0))
+        win.close()
+        return bad
+
+    win.project = project
+    win._load_project()
+    win.stack.setCurrentIndex(PAGE_WORKBENCH)
+    win.tabs.setCurrentIndex(TAB_URD)
+    for key in URD_SECTIONS:
+        win.tab_urd.outline.select(key)
+        QApplication.processEvents()
+        bad += audit(win, "URD/" + key)
+    for index, name in ((TAB_ANALYSIS, "Analysis"), (TAB_TRANSCRIPT, "Transcript"),
+                        (TAB_EXPORT, "Export")):
+        win.tabs.setCurrentIndex(index)
+        QApplication.processEvents()
+        bad += audit(win, name)
+
+    win.close()
+    win.deleteLater()
+    QApplication.processEvents()
+    return bad
+
+
+def main() -> int:
+    width, height = 1440, 900
+    if "--width" in sys.argv:
+        width = int(sys.argv[sys.argv.index("--width") + 1])
+    if "--height" in sys.argv:
+        height = int(sys.argv[sys.argv.index("--height") + 1])
+
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+
+    families = QFontDatabase().families()
+    if not families:
+        print("字型庫是空的（platform=%s）。" % app.platformName())
+        print("這代表 QFontMetrics 全部失真，這支腳本量不到任何東西 ——")
+        print("**不要把這個當成通過**。請在有字型的環境重跑，"
+              "並且不要設 QT_QPA_PLATFORM=offscreen。")
+        return 2
+
+    print("platform=%s  字型 %d 種  視窗 %dx%d"
+          % (app.platformName(), len(families), width, height))
+
+    total = 0
+    for scale in T.SCALE_STEPS:
+        bad = sweep(app, scale, width, height)
+        label = T.SCALE_LABELS.get(scale, str(scale))
+        if not bad:
+            print("\n[OK] 縮放 %.2f（%s）：沒有放不下的控制項" % (scale, label))
+            continue
+        total += len(bad)
+        print("\n[NG] 縮放 %.2f（%s）：%d 處放不下一行字" % (scale, label, len(bad)))
+        seen = set()
+        for where, cls, name, txt, got, need in bad:
+            key = (where, cls, name, txt[:20])
+            if key in seen:
+                continue
+            seen.add(key)
+            print("  %-16s %-10s #%-12s %-22s 高 %d < 一行 %d"
+                  % (where, cls, name, txt[:22], got, need))
+
+    if total:
+        print("\n共 %d 處。Qt 在空間不足時會把 widget 壓到 minimum 以下而不報錯，"
+              "使用者看到的就是輸入框只剩一條線。" % total)
+        return 1
+    print("\n所有縮放級距下，每個控制項都放得下一行字。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

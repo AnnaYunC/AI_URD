@@ -1,0 +1,376 @@
+"""參考附件的驗收：解析 / 個資遮罩 / 來源分流 / 完整度降級 / 匯出標示。
+
+用法（在 urd_studio/ 根目錄）：
+    python tools/uitest_attachment.py
+
+**這一支的第一優先是個資，不是功能。** 附件這條路上真正會出事的不是
+「讀不到檔案」（那會拋錯，看得見），而是「讀到了但沒遮乾淨」——
+一份 SOP 的權責分工表整欄姓名電話直接送進公司 Web AI，不會有任何錯誤訊息。
+所以遮罩的檢查放在最前面，而且用「反向」的方式驗：
+**確認原文的姓名與分機不再出現在輸出裡**，而不是只確認代號有出現。
+
+測試檔案全部在執行時就地生成（含最小但合法的 xlsx / pptx），
+不依賴任何外部檔案，也不會把任何人的真實資料寫進 repo。
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+FAILED = []
+
+
+def check(ok: bool, what: str, detail: str = ""):
+    if ok:
+        print("  OK  %s" % what)
+    else:
+        FAILED.append(what)
+        print("  NG  %s %s" % (what, detail))
+
+
+# --------------------------------------------------------------------------
+# 測試檔案（就地生成）
+# --------------------------------------------------------------------------
+SECRET_NAMES = ["陳彥廷", "林小美", "王大明"]
+SECRET_PHONES = ["2317", "2318", "2319"]
+
+MD_DOC = """# Offer 核准作業辦法
+
+招募專員填寫 Offer 申請單並附上薪資試算表。
+用人主管應於三個工作天內完成核准。
+
+| 姓名 | 員工編號 | 分機 | 角色 | 權責 |
+| --- | --- | --- | --- | --- |
+| 陳彥廷 | A123456 | 2317 | 招募專員 | 填寫申請單 |
+| 林小美 | A123457 | 2318 | HR 薪酬 | 複核薪資級距 |
+| 王大明 | A123458 | 2319 | 用人主管 | 核准 |
+
+薪資相關欄位僅限 HR 薪酬與用人主管檢視。
+核准紀錄應保存五年，供內部稽核查閱。
+"""
+
+CSV_DOC = ("姓名,分機,部門,負責流程\n"
+           "陳彥廷,2317,HR,Offer 核准\n"
+           "林小美,2318,HR,薪資級距維護\n")
+
+
+def _make_xlsx(path: str):
+    """最小但合法的 xlsx：sharedStrings + worksheet + workbook。
+
+    解析器讀的就是這三個部分，所以這份 fixture 走的是真實程式碼路徑，
+    不是為了通過測試而簡化的假資料。
+    """
+    strings = ["姓名", "分機", "負責流程", "陳彥廷", "2317", "Offer 核准",
+               "林小美", "2318", "薪資級距維護"]
+    ss = ('<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/'
+          'spreadsheetml/2006/main" count="%d" uniqueCount="%d">%s</sst>'
+          % (len(strings), len(strings),
+             "".join("<si><t>%s</t></si>" % s for s in strings)))
+    rows = [[0, 1, 2], [3, 4, 5], [6, 7, 8]]
+    body = ""
+    for r, idxs in enumerate(rows, 1):
+        cells = "".join('<c r="%s%d" t="s"><v>%d</v></c>' % (chr(65 + c), r, v)
+                        for c, v in enumerate(idxs))
+        body += '<row r="%d">%s</row>' % (r, cells)
+    sheet = ('<?xml version="1.0"?><worksheet xmlns="http://schemas.'
+             'openxmlformats.org/spreadsheetml/2006/main"><sheetData>%s'
+             "</sheetData></worksheet>" % body)
+    wb = ('<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.'
+          'org/spreadsheetml/2006/main"><sheets><sheet name="權責" sheetId="1"/>'
+          "</sheets></workbook>")
+    ct = ('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+          'package/2006/content-types"><Default Extension="xml" '
+          'ContentType="application/xml"/></Types>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("xl/workbook.xml", wb)
+        z.writestr("xl/sharedStrings.xml", ss)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+
+
+def _make_pptx(path: str):
+    texts = ["Offer 核准流程", "步驟一：填寫申請單", "步驟二：主管核准"]
+    slide = ('<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats'
+             '.org/presentationml/2006/main" xmlns:a="http://schemas.'
+             'openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>%s'
+             "</p:spTree></p:cSld></p:sld>"
+             % "".join("<a:p><a:r><a:t>%s</a:t></a:r></a:p>" % t for t in texts))
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types/>')
+        z.writestr("ppt/slides/slide1.xml", slide)
+
+
+def _make_docx(path: str) -> bool:
+    try:
+        import docx                                           # type: ignore
+    except ImportError:
+        return False
+    d = docx.Document()
+    d.add_paragraph("用人主管應於三個工作天內完成核准。")
+    t = d.add_table(rows=3, cols=3)
+    data = [["姓名", "分機", "權責"], ["陳彥廷", "2317", "填寫申請單"],
+            ["林小美", "2318", "複核薪資"]]
+    for r, row in enumerate(data):
+        for c, v in enumerate(row):
+            t.cell(r, c).text = v
+    d.save(path)
+    return True
+
+
+# --------------------------------------------------------------------------
+def test_masking(tmp):
+    print("[個資遮罩 —— 這一節出事不會有任何錯誤訊息]")
+    from core import attachment as A
+
+    md = os.path.join(tmp, "sop.md")
+    open(md, "w", encoding="utf-8").write(MD_DOC)
+    doc, info = A.parse_file(md, "D1")
+    text = doc.as_text()
+    check(info.tables == 1, "Markdown 表格有被當成表格處理",
+          "當成普通文字的話中文姓名整欄不會被遮")
+    for n in SECRET_NAMES:
+        check(n not in text, "姓名「%s」不再出現在輸出裡" % n)
+    for ph in SECRET_PHONES:
+        check(ph not in text, "分機「%s」不再出現在輸出裡" % ph)
+    check("填寫申請單" in text, "非個資欄位（權責）完整保留",
+          "遮過頭會讓 AI 看不到有用的流程資訊")
+    check("姓名" in info.masked_columns and "分機" in info.masked_columns,
+          "有回報哪幾欄被整欄遮掉")
+    check(all(doc.mask_table.get(t) for t in doc.mask_table),
+          "mask_table 保留還原對照（僅本地）")
+
+    csvp = os.path.join(tmp, "roster.csv")
+    open(csvp, "w", encoding="utf-8").write(CSV_DOC)
+    cdoc, cinfo = A.parse_file(csvp, "D2")
+    ctext = cdoc.as_text()
+    check(all(n not in ctext for n in SECRET_NAMES[:2]), "CSV 的姓名欄有被遮")
+    check("薪資級距維護" in ctext, "CSV 的非個資欄位保留")
+
+    xp = os.path.join(tmp, "duty.xlsx")
+    _make_xlsx(xp)
+    xdoc, xinfo = A.parse_file(xp, "D3")
+    xtext = xdoc.as_text()
+    check(xinfo.tables >= 1, "xlsx 解析出表格")
+    check(all(n not in xtext for n in SECRET_NAMES[:2]), "xlsx 的姓名欄有被遮")
+    check("Offer 核准" in xtext, "xlsx 的非個資欄位保留")
+    check("權責" in xtext, "xlsx 讀得到工作表名稱")
+
+    pp = os.path.join(tmp, "flow.pptx")
+    _make_pptx(pp)
+    pdoc, _ = A.parse_file(pp, "D4")
+    check("步驟二：主管核准" in pdoc.as_text(), "pptx 讀得到文字")
+
+    dp = os.path.join(tmp, "sop.docx")
+    if _make_docx(dp):
+        ddoc, dinfo = A.parse_file(dp, "D5")
+        dtext = ddoc.as_text()
+        check(dinfo.tables == 1, "docx 的表格有被當成表格")
+        check(all(n not in dtext for n in SECRET_NAMES[:2]), "docx 的姓名欄有被遮")
+        check("三個工作天" in dtext, "docx 的段落內容保留")
+    else:
+        print("  --  跳過 docx：這個環境沒有 python-docx")
+
+
+def test_source_routing(tmp):
+    print("\n[來源分流]")
+    from core import evidence as ev, transcript as tr
+    from core.schema import Evidence, resolve_source
+
+    check(resolve_source("T1", "D1-0007") == "D1",
+          "行號優先於 source_id", "AI 常漏填 source_id，行號才是它真的用的東西")
+    check(resolve_source("D2", "L0042") == "D2", "行號沒有前綴時採用 source_id")
+    check(resolve_source("", "") == "T1", "兩者都空時退回逐字稿")
+
+    d = tr.TranscriptDoc(filename="sop.md")
+    d.kind, d.source_id = "document", "D1"
+    d.lines = [tr.Line(ref="D1-0001", text="用人主管應於三個工作天內完成核准")]
+    t = tr.TranscriptDoc(filename="t.txt")
+    t.lines = [tr.Line(ref="L0001", speaker="林PM", text="我們希望一頁填完")]
+
+    items = [Evidence(line_ref="D1-0001", quote="用人主管應於三個工作天內完成核准"),
+             Evidence(line_ref="L0001", quote="我們希望一頁填完"),
+             Evidence(source_id="D9", line_ref="D9-0001", quote="來源不存在")]
+    out, st = ev.verify_all(items, {"T1": t, "D1": d})
+    check(out[0].verified and out[0].source_id == "D1", "文件佐證比對到文件")
+    check(out[1].verified and out[1].speaker == "林PM", "逐字稿佐證仍照舊，speaker 以原文為準")
+    check(not out[2].verified, "來源不存在時判定未驗證",
+          "退回去比對逐字稿會讓來源錯誤的引文看起來像通過")
+    check(st["unverified"] == 1, "統計正確")
+
+
+def test_doc_cannot_want():
+    """**文件不得產出痛點與需求 —— 這一條必須本地把關，不能只寫在提示詞。**
+
+    提示詞已經明文禁止，但 §4.3 整張表都在講「不要假設模型會遵守提示詞」。
+    漏掉的話，AI 從 SOP 推想出來的痛點會在 P2 收斂成一條沒有人要求過的需求，
+    掛著綠色的 Extracted 標籤 —— 比留白有害得多。
+    """
+    print("\n[文件不得產出需求（本地把關，不是只靠提示詞）]")
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core.schema import Meta
+
+    w = PipelineWorker(Meta(), None, MockProvider(delay=0))
+    logs = []
+    w.log.connect(lambda lv, t: logs.append((lv, t)))
+    out = w._strip_doc_wants({
+        "pain_points": [{"text": "核准太慢"}, {"text": "要跑三關"}],
+        "to_be_wants": [{"text": "希望一頁填完"}],
+        "as_is_steps": [{"text": "填申請單"}],
+    }, "sop.md")
+    check(out["pain_points"] == [], "AI 硬產的痛點被本地丟掉")
+    check(out["to_be_wants"] == [], "AI 硬產的需求被本地丟掉")
+    check(out["as_is_steps"], "現況步驟照常保留")
+    check(any(lv == "warn" and "丟棄" in t for lv, t in logs),
+          "違規時有留下 warn",
+          "沒有 log 的話我們永遠不會知道模型開始不聽話")
+
+    prompt = open(os.path.join(ROOT, "ai", "prompts", "p1_extract_doc.md"),
+                  encoding="utf-8").read()
+    check("一律留空陣列" in prompt, "提示詞也有寫（兩層防護，缺一不可）")
+
+
+def test_downgrade():
+    print("\n[完整度降級]")
+    from core import completeness as C
+    from core.schema import Evidence, Meta, Source, URDDocument
+
+    doc = URDDocument.blank(Meta())
+    doc.sources = [Source(id="D1", kind="document", title="sop.md")]
+    f = doc.field("background")
+    f.value, f.source = "現況流程如下", "extracted"
+    f.evidence = [Evidence(line_ref="D1-0003", quote="x")]
+    ds = C.compute(doc)
+    st = ds.by_key["background"]
+    check(st.unconfirmed == 1, "只有文件佐證 -> 計入待訪談確認")
+    check(st.filled == 0, "只有文件佐證 -> **不**計入 filled",
+          "算成 filled 的話一份 SOP 會顯示 6/6，那就是在騙人")
+    check(st.extracted == 1, "來源統計仍計入（那量的是來源誠實度）")
+    check("待訪談確認" in C.summary_line(ds), "摘要行看得到")
+    check(not doc.has_interview(), "沒有逐字稿時 has_interview 為 False")
+
+    old = URDDocument.blank(Meta())          # 舊專案檔沒有 sources
+    check(old.has_interview(), "舊專案檔一律視為有逐字稿（相容）")
+
+
+def test_pipeline_and_export(tmp):
+    print("\n[整條 pipeline 與匯出]")
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import attachment as A, completeness as C, transcript as tr
+    from core.schema import Meta
+    from export import render
+
+    md = os.path.join(tmp, "sop.md")
+    open(md, "w", encoding="utf-8").write(MD_DOC)
+    att, _ = A.parse_file(md, "D1")
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+
+    box = {}
+    w = PipelineWorker(Meta(title="X"), t, MockProvider(delay=0), attachments=[att])
+    steps = []
+    w.step_finished.connect(lambda i, ok, n: steps.append((i, ok, n)))
+    w.terms_proposed.connect(w.set_terms)
+    w.finished.connect(lambda p: box.__setitem__("p", p))
+    w.failed.connect(lambda m: box.__setitem__("e", m))
+    w.run()
+    check("p" in box, "帶附件跑得完整條 pipeline", box.get("e", ""))
+    # 使用者加了參考資料卻在執行畫面看不到它，就無從確認有沒有被讀進去。
+    # 這兩行必須出現在**進度層**（step 的 note），不是只在技術 log。
+    notes = " ".join(n for _i, _ok, n in steps)
+    check("參考資料" in notes, "執行畫面的進度層看得到參考資料",
+          "只寫進技術 log 的話使用者不會打開來看")
+    check("已遮罩" in notes, "執行畫面的進度層看得到遮罩筆數",
+          "這是使用者最需要看到的一行，不能藏在技術細節裡")
+    if "p" not in box:
+        return
+    doc = box["p"].doc
+    check([s.id for s in doc.sources] == ["T1", "D1"], "sources 記錄正確")
+    docev = [e for f in doc.fields.values() for e in f.evidence if e.source_id != "T1"]
+    check(bool(docev), "有文件佐證流進最終文件")
+    check(all(e.verified for e in docev), "文件佐證通過本地比對")
+    ds = C.compute(doc)
+    check(ds.unconfirmed >= 1, "完整度統計有待訪談確認的項目")
+
+    md_out = render.to_markdown(doc)
+    check("未經訪談確認" in md_out, "Markdown 匯出有標示未經訪談確認")
+    check("sop.md" in md_out, "Markdown 佐證署名寫的是來源檔名，不是空白")
+    html = render.to_html(doc)
+    check("未經訪談確認" in html, "HTML 匯出有標示")
+
+    # 只有附件、沒有逐字稿
+    box2 = {}
+    w2 = PipelineWorker(Meta(title="Y"), None, MockProvider(delay=0), attachments=[att])
+    w2.terms_proposed.connect(w2.set_terms)
+    w2.finished.connect(lambda p: box2.__setitem__("p", p))
+    w2.failed.connect(lambda m: box2.__setitem__("e", m))
+    w2.run()
+    check("p" in box2, "沒有逐字稿也跑得完（產出降級為草稿）", box2.get("e", ""))
+    if "p" in box2:
+        d2 = box2["p"].doc
+        check(not d2.has_interview(), "沒有逐字稿時 has_interview 為 False")
+        check([s.id for s in d2.sources] == ["D1"], "sources 只有附件")
+
+        # 沒有訪談來源時，任何宣稱來自 T1 的佐證都不可能是真的。
+        # 當成 interview 會讓畫面顯示 5/6 Sections Filled —— 那正是
+        # §11.6 禁止的「變弱而畫面照舊」。
+        ds2 = C.compute(d2)
+        check(ds2.sections_filled == 0,
+              "只有文件時 Sections Filled 是 0",
+              "算成有填的話一份 SOP 會看起來像完成的 URD")
+        check(ds2.unconfirmed > 0, "只有文件時每一項都計入待訪談確認")
+
+        outline = render.to_outline_markdown(d2)
+        check("這不是 URD" in outline, "訪談大綱開宗明義說自己不是 URD")
+        check("必問（本地計算，不是 AI 推測）" in outline, "大綱分成本地缺口與 AI 建議兩層")
+        check("已從文件掌握的現況" in outline, "大綱附上已掌握的現況供逐項核對")
+        check("附錄：本次使用的來源" in outline, "大綱列出本次來源")
+        gaps_a = render.outline_gaps(d2)
+        gaps_b = render.outline_gaps(d2)
+        check(gaps_a == gaps_b, "缺口清單是決定性的（跑兩次一樣）",
+              "每次都不一樣的話沒有人會信這份大綱")
+        check(bool(gaps_a), "只有文件時算得出缺口")
+
+        # 主產物要預先勾好，不能只講一句話就要使用者自己在六個格式裡找。
+        from ui.w_export import ExportPage
+        page = ExportPage()
+        page.set_project(box2["p"])
+        check(page.checks["outline"].isChecked(),
+              "只有文件時 Export 預設勾選訪談大綱")
+        check("訪談大綱" in page.status.text(), "Export 頁有講清楚主產物是哪一份")
+        page.deleteLater()
+
+
+def main() -> int:
+    tmp = tempfile.mkdtemp(prefix="urd_att_")
+    try:
+        test_masking(tmp)
+        test_source_routing(tmp)
+        test_doc_cannot_want()
+        test_downgrade()
+        test_pipeline_and_export(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print()
+    if FAILED:
+        print("失敗 %d 項：" % len(FAILED))
+        for f in FAILED:
+            print("  -", f)
+        return 1
+    print("參考附件全部通過")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

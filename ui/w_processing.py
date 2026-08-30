@@ -9,9 +9,10 @@ from __future__ import annotations
 from core.i18n import tr
 from PyQt5.QtCore import Qt, QTime, pyqtSignal
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
-                             QPushButton, QVBoxLayout, QWidget)
+                             QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from ai.engine import STEPS
+from core import settings
 from . import theme as T
 from .widgets.common import NumberBadge, card, hline, label, spacer
 
@@ -49,6 +50,10 @@ class ProcessingPage(QWidget):
     open_requested = pyqtSignal()
 
     def __init__(self, parent=None):
+        # 先建立進度層的狀態，_build() 與 reset() 都會用到。
+        self._steps = [{"title": t, "desc": d, "state": "idle", "note": "",
+                        "done": 0, "total": 0} for t, d in STEPS]
+        self._notices = 0
         super().__init__(parent)
         self.rows: list[StepRow] = []
         self._build()
@@ -101,15 +106,50 @@ class ProcessingPage(QWidget):
         rr.addLayout(self.counter_row)
 
         logbox, ll = card(padding=T.S4, spacing=T.S2)
-        ll.addWidget(label("ACTIVITY", "Overline"))
+
+        # ACTIVITY 有兩層，共用同一份事實：
+        #   進度   —— 使用者看的。哪一步、第幾段、做出幾條。全部來自
+        #             step_* signal 與 STEPS 的中文說明，不解析技術訊息。
+        #   技術細節 —— 開發除錯看的。就是原本那份完整 log，一個字都沒少。
+        # 之所以不是「拿掉」或「全留」：使用者是 HR，看到
+        # 「p1_extract 回應格式不合約」只會以為程式壞了；但那正是我們除錯要的。
+        head_row = QHBoxLayout()
+        head_row.setSpacing(T.S2)
+        head_row.addWidget(label("ACTIVITY", "Overline"))
+        head_row.addStretch(1)
+        self.btn_tech = QPushButton("")
+        self.btn_tech.setObjectName("Pill")
+        self.btn_tech.setToolTip(tr("切換「進度」與完整的技術執行紀錄"))
+        self.btn_tech.clicked.connect(self._toggle_tech)
+        head_row.addWidget(self.btn_tech)
+        ll.addLayout(head_row)
+
+        self.view = QStackedWidget()
+        # QStackedWidget 也是 QWidget，會吃到全域的 QWidget{background:bg}，
+        # 在白色卡片裡會顯示成一塊灰底。
+        self.view.setStyleSheet("background: transparent;")
+
+        self.narrative = QPlainTextEdit()
+        self.narrative.setReadOnly(True)
+        self.narrative.setFrameShape(QFrame.NoFrame)
+        self.narrative.setStyleSheet(
+            "QPlainTextEdit { background:transparent; border:none; color:%s;"
+            "font-size:%dpx; }" % (T.TEXT, T.FS_MD))
+        self.view.addWidget(self.narrative)
+
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setFrameShape(QFrame.NoFrame)
         self.log.setStyleSheet(
             "QPlainTextEdit { background:transparent; border:none; color:%s;"
             "font-family:%s; font-size:%dpx; }" % (T.TEXT_2, T.FONT_MONO, T.FS_SM))
-        ll.addWidget(self.log, 1)
+        self.view.addWidget(self.log)
+
+        ll.addWidget(self.view, 1)
         rr.addWidget(logbox, 1)
+
+        self._tech = bool(settings.get("show_tech_log", False))
+        self._apply_tech()
 
         foot = QHBoxLayout(); foot.setSpacing(T.S3)
         self.status = label("", "Muted")
@@ -126,12 +166,55 @@ class ProcessingPage(QWidget):
 
         lay.addWidget(right, 1)
 
+    # -- ACTIVITY 兩層 --------------------------------------------------
+    def _toggle_tech(self):
+        self._tech = not self._tech
+        self._apply_tech()
+        # 存起來：開發時切過去一次就該記住，不必每跑一次再切一次。
+        d = settings.load()
+        d["show_tech_log"] = self._tech
+        settings.save(d)
+
+    def _apply_tech(self):
+        self.view.setCurrentIndex(1 if self._tech else 0)
+        self.btn_tech.setText(tr("看進度") if self._tech else tr("技術細節"))
+
+    def _render_narrative(self):
+        """把步驟狀態畫成人看得懂的進度。
+
+        刻意不顯示時間戳、tag、例外訊息 —— 那些在技術細節那一層。
+        這裡只回答使用者真正想知道的三件事：現在在做什麼、還要多久、有沒有事。
+        """
+        lines = []
+        for st in self._steps:
+            mark = {"active": "▶", "done": "✓", "failed": "✕"}.get(st["state"], "·")
+            text = "%s  %s" % (mark, st["desc"])
+            if st["state"] == "active":
+                text += tr("…")
+                if st["total"]:
+                    text += "（%d / %d）" % (st["done"], st["total"])
+            elif st["state"] == "done" and st["note"]:
+                text += "　%s" % st["note"]
+            lines.append(text)
+        if self._notices:
+            lines.append("")
+            lines.append(tr("提醒 %d 則。這些不會中斷分析，"
+                            "按右上角「技術細節」可以看完整紀錄。") % self._notices)
+        self.narrative.setPlainText("\n".join(lines))
+        bar = self.narrative.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
     # ------------------------------------------------------------------
     def reset(self):
         for r in self.rows:
             r.set_state("idle")
             r.note.setText("")
         self.log.clear()
+        # 進度層的狀態與步驟列表同源，reset 時一起歸零。
+        self._steps = [{"title": t, "desc": d, "state": "idle", "note": "",
+                        "done": 0, "total": 0} for t, d in STEPS]
+        self._notices = 0
+        self._render_narrative()
         for v in self.counters.values():
             v.setText("0")
         self.btn_open.setVisible(False)
@@ -144,13 +227,21 @@ class ProcessingPage(QWidget):
     def on_step_started(self, idx: int, name: str):
         self.rows[idx].set_state("active")
         self.append_log("info", tr("開始：%s") % name)
+        self._steps[idx]["state"] = "active"
+        self._render_narrative()
 
     def on_step_progress(self, idx: int, done: int, total: int):
         if total:
             self.rows[idx].note.setText("%d / %d" % (done, total))
+        self._steps[idx]["done"] = done
+        self._steps[idx]["total"] = total
+        self._render_narrative()
 
     def on_step_finished(self, idx: int, ok: bool, note: str):
         self.rows[idx].set_state("done" if ok else "error", note)
+        self._steps[idx]["state"] = "done" if ok else "failed"
+        self._steps[idx]["note"] = note or ""
+        self._render_narrative()
 
     def on_log(self, level: str, text: str):
         self.append_log(level, text)
@@ -161,6 +252,11 @@ class ProcessingPage(QWidget):
                 self.counters[k].setText(str(v))
 
     def append_log(self, level: str, text: str):
+        # 進度層只算「有幾則提醒」，不轉述技術訊息 ——
+        # 那些訊息是寫給我們看的，逐字丟給使用者只會製造恐慌。
+        if level in ("warn", "error"):
+            self._notices += 1
+            self._render_narrative()
         prefix = {"warn": "WARN ", "error": "ERROR"}.get(level, "     ")
         ts = QTime.currentTime().toString("HH:mm:ss")
         for line in str(text).rstrip().splitlines():

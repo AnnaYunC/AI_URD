@@ -9,6 +9,7 @@ from core.i18n import tr
 from PyQt5.QtCore import Qt, QUrl
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                             QScrollArea,
                              QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
                              QWidget)
 
@@ -24,6 +25,9 @@ FORMATS = [
     ("pdf", "PDF", tr("列印與歸檔用"), True),
     ("json", "JSON", tr("機器可讀，供下游程式使用"), True),
     ("md", "Markdown", tr("純文字格式，供下游 AI 產出 PRD 使用"), True),
+    # 訪談大綱是**獨立的產出**，不是 URD 的附錄。沒有訪談逐字稿時它才是主產物：
+    # 那種情況下工具產不出 URD，能交付的就是「已從文件摸清什麼 ＋ 還要問什麼」。
+    ("outline", tr("訪談大綱"), tr("必須向使用者確認的缺口清單，可直接帶去訪談"), True),
 ]
 
 OPTIONS = [
@@ -93,7 +97,20 @@ class ExportPage(QWidget):
         self.status = label("", "Faint")
         self.status.setWordWrap(True)
         ll.addWidget(self.status)
-        lay.addWidget(left)
+
+        # **左欄要包捲動區**，理由與 Upload 頁一模一樣：字級調到「特大」時，
+        # FORMAT + OPTIONS 兩張卡片需要的高度會超過視窗，Qt 就把每一列
+        # 壓到 minimum 以下且不報錯。實測加上第六種格式（訪談大綱）之後，
+        # 縮放 1.3 就會踩到 —— 六個格式名稱全部從 26px 被壓成 20px。
+        # tools/uitest_scale.py 就是在守這件事。
+        left_scroll = QScrollArea()
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        left_scroll.setFixedWidth(T.sp(320))
+        left.setFixedWidth(T.sp(320) - T.sp(14))     # 留捲軸寬度，免得橫向溢出
+        left_scroll.setWidget(left)
+        lay.addWidget(left_scroll)
 
         # ---- 右：預覽 ----
         right, rl = card(padding=0, spacing=0)
@@ -124,6 +141,20 @@ class ExportPage(QWidget):
         self.project = project
         self._refresh_preview()
         self._refresh_btn()
+        # 只有參考資料的時候，主產物是訪談大綱而不是 URD。這裡不強制改勾選
+        # （使用者仍然可能想要那份草稿），但**必須講出來** —— 讓人拿著一份
+        # 標滿「未經訪談確認」的檔案去見主管，比不給還糟。
+        doc = project.doc if project else None
+        if doc is not None and not doc.has_interview():
+            # 主產物要預先勾好。只講一句話而不勾，等於要使用者自己在
+            # 六個格式裡找出哪一個才是他真正該拿的 —— 那是我們的判斷，
+            # 不該推給他。其他格式維持原本的預設，他仍然拿得到草稿。
+            self.checks["outline"].setChecked(True)
+            self.status.setText(
+                tr("本次沒有訪談逐字稿：URD 只是草稿，"
+                   "真正可以帶去用的是已勾選的「訪談大綱」。"))
+        else:
+            self.status.setText("")
 
     def _kw(self) -> dict:
         return {"with_evidence": self.opts["evidence"].isChecked(),
@@ -178,6 +209,10 @@ class ExportPage(QWidget):
                 _write(p, render.to_markdown(
                     doc, with_handoff=self.opts["handoff"].isChecked(), **self._kw()))
                 written.append(p)
+            if self.checks["outline"].isChecked():
+                p = os.path.join(d, base + "_outline.md")
+                _write(p, render.to_outline_markdown(doc))
+                written.append(p)
             if self.checks["json"].isChecked():
                 p = os.path.join(d, base + ".json")
                 _write(p, doc.to_json())
@@ -198,15 +233,18 @@ class ExportPage(QWidget):
         self.status.setText(tr("已輸出 %d 個檔案至 %s") % (len(written), d))
 
     def export_strategy(self):
+        """Analysis 分頁的「匯出訪談大綱」。與 FORMATS 裡的 outline 是**同一份**
+        產物，刻意共用 `to_outline_markdown()` —— 兩個入口產出不同內容的話，
+        使用者會不知道該信哪一份。"""
         if not self.project:
             return
         p, _ = QFileDialog.getSaveFileName(
-            self, tr("匯出追問清單"),
-            os.path.join(workspace_dir(), "%s_followup.md" % self.project.doc.meta.urd_id),
+            self, tr("匯出訪談大綱"),
+            os.path.join(workspace_dir(), "%s_outline.md" % self.project.doc.meta.urd_id),
             "Markdown (*.md)")
         if p:
-            _write(p, render.to_strategy_markdown(self.project.doc))
-            self.status.setText(tr("追問清單已輸出：%s") % p)
+            _write(p, render.to_outline_markdown(self.project.doc))
+            self.status.setText(tr("訪談大綱已輸出：%s") % p)
 
 
 def _write(path: str, text: str):

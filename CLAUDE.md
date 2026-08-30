@@ -2,7 +2,12 @@
 
 **動任何程式之前，先完整讀 [`AI_CONTEXT_URD_Studio.md`](AI_CONTEXT_URD_Studio.md)。**
 那份是這個專案的權威文件：架構鐵則、資料模型、AI pipeline、t-Genie driver、
-UI 規格、已修的坑、以及待辦。這裡只放「立刻就必須知道」的三件事。
+UI 規格、已修的坑、以及待辦。
+
+**接手的話從它的 §0.1「現在走到哪裡」開始讀** —— 那一節寫了現在能做什麼、
+哪些已驗證、哪些只是「已實作未驗證」、以及下一步是什麼。
+
+這裡只放「立刻就必須知道」的四件事。
 
 ---
 
@@ -34,21 +39,53 @@ UI 規格、已修的坑、以及待辦。這裡只放「立刻就必須知道�
 第二類。混用這兩種說法會讓使用者帶著錯誤的信心進公司環境，
 浪費的是他往返兩地的時間。
 
-## 3. 改完一定要跑的四件事
+## 3. 改完一定要跑的驗收
+
+前三行**每次都要跑**，後面幾行看你動到什麼：
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py
+python tools/selfcheck.py                                # 目前 218 / 218
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
-QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI 才需要
+
+QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
+python tools/uitest_scale.py                             # 動到版面／間距／字級
+QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py   # 動到人工補充（Note）
+python tools/uitest_flow.py                              # 動到 core/mermaid.py 或流程圖
+python tools/uitest_attachment.py                        # 動到 pii / attachment / 遮罩規則
 ```
 
-第三步不能省：`compileall` 抓不到 NameError 與漏掉的 import。
-動到人工補充（Note）相關程式時，另外跑 `python tools/uitest_notes.py`。
+第三行不能省：`compileall` 抓不到 NameError 與漏掉的 import。
+
+**`uitest_scale.py` 千萬不要加 `QT_QPA_PLATFORM=offscreen`。** 它刻意走真實
+平台外掛 —— offscreen 在多數機器上一個字型都沒有，QFontMetrics 會全部失真，
+「文字放不放得下」這一整類 bug 就完全量不到。
+
+這幾支工具防的都是**不會拋錯**的失敗：圖與文字不同步、個資沒遮乾淨、
+文字被壓扁、文件被當成需求。程式一切正常、畫面看起來也正常，
+所以只能靠工具攔。**它們不是可選的。**
 
 **每加一項功能，同時在 `tools/selfcheck.py` 加一條標記。這一步不是可選的。**
 標記要挑「這項功能存在就一定會有」的字串（函式名、關鍵常數），
 不要挑檔案裡到處都是的通用字，也不要挑會被改寫的註解或訊息文字。
+
+## 4. 輸入邊界：一份 URD = 一次執行 = 一組自足的證據集
+
+新增輸入或功能之前先看這條（完整判準在 `AI_CONTEXT_URD_Studio.md` §11）：
+
+> 所有輸入在該次執行內被完整讀入並落盤，
+> **不跨執行保留、不建索引、不檢索**。
+
+讓工具變成系統的不是入口數量，是**跨次執行的狀態累積**。
+所以「音檔匯入」「參考附件」⭕（單次讀入），
+「文件庫」「RAG 檢索」「跨 URD 比對」❌（那是 3.0 之後的事）。
+`config/glossary.json` 是唯一例外，因為它是決定性的查表、不參與生成。
+
+另外兩條同樣不可繞過：
+**即時錄音已決定不做**（§11.4）；
+**附件只能當 evidence 來源，不能當 prompt context** —— 後者無法本地驗證，
+等於在追溯鏈上開洞（§11.5）。而**沒有訪談時產出必須降級**為
+「URD 草稿 ＋ 訪談大綱」，不可以讓畫面看起來和有訪談時一樣（§11.6）。
 
 ---
 

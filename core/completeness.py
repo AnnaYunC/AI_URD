@@ -26,6 +26,11 @@ class SectionStat:
     inferred: int = 0
     missing: int = 0
     confirmed: int = 0
+    # 只有參考文件佐證、沒有任何訪談佐證的項目。**不計入 filled。**
+    # 文件告訴你「流程現在長什麼樣」，不告訴你「誰需要改成什麼」——
+    # 把它算成完成，一份 SOP 跑出來就會顯示 6/6 Sections Filled，
+    # 那正是 §11.6 禁止的「變弱而畫面照舊」。
+    unconfirmed: int = 0
 
     @property
     def ratio(self) -> float:
@@ -43,6 +48,7 @@ class DocStat:
     inferred: int = 0
     missing: int = 0
     confirmed: int = 0
+    unconfirmed: int = 0
     total_items: int = 0
 
     @property
@@ -58,13 +64,25 @@ class DocStat:
         return {s.key: s for s in self.sections}
 
 
-def _bump(st: SectionStat, source: str, status: str):
+def _bump(st: SectionStat, source: str, status: str, doc_only: bool = False):
+    """`doc_only` 代表這一項的佐證全部來自參考文件，沒有任何訪談佐證。
+
+    這種項目照樣計入 extracted / inferred（那兩個數字量的是「來源誠實度」），
+    但**不計入 filled** —— 完整度量的是「這份 URD 完成了沒有」，
+    而沒有人確認過的現況記載不等於需求。
+    """
     if source == SRC_EXTRACTED:
         st.extracted += 1
-        st.filled += 1
+        if doc_only:
+            st.unconfirmed += 1
+        else:
+            st.filled += 1
     elif source == SRC_INFERRED:
         st.inferred += 1
-        st.filled += 1
+        if doc_only:
+            st.unconfirmed += 1
+        else:
+            st.filled += 1
     else:
         st.missing += 1
     if status in (ST_CONFIRMED, ST_EDITED):
@@ -86,7 +104,7 @@ def _section_stat(doc: URDDocument, spec: SectionSpec) -> SectionStat:
                 src = r.source if ok else SRC_MISSING
             else:
                 src = r.source if r.item.strip() else SRC_MISSING
-            _bump(st, src, r.status)
+            _bump(st, src, r.status, doc.is_document_only(r.evidence))
         return st
 
     for fs in spec.fields:
@@ -97,7 +115,7 @@ def _section_stat(doc: URDDocument, spec: SectionSpec) -> SectionStat:
         if f is None or f.is_empty():
             _bump(st, SRC_MISSING, "")
         else:
-            _bump(st, f.source, f.status)
+            _bump(st, f.source, f.status, doc.is_document_only(f.evidence))
 
     # optional 欄位仍計入 extracted/inferred 統計，但不影響 total/filled
     for fs in spec.fields:
@@ -125,6 +143,7 @@ def compute(doc: URDDocument) -> DocStat:
         ds.inferred += st.inferred
         ds.missing += st.missing
         ds.confirmed += st.confirmed
+        ds.unconfirmed += st.unconfirmed
     ds.total_items = ds.extracted + ds.inferred + ds.missing
     ds.sections = [s for s in ds.sections]
     return ds
@@ -132,5 +151,8 @@ def compute(doc: URDDocument) -> DocStat:
 
 def summary_line(ds: DocStat) -> str:
     n_total = sum(1 for s in ds.sections if s.total > 0)
-    return "%d/%d Sections Filled     %d Extracted · %d Inferred · %d Missing" % (
+    line = "%d/%d Sections Filled     %d Extracted · %d Inferred · %d Missing" % (
         ds.sections_filled, n_total, ds.extracted, ds.inferred, ds.missing)
+    if ds.unconfirmed:
+        line += " · %d 待訪談確認" % ds.unconfirmed
+    return line

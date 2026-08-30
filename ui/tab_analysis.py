@@ -80,7 +80,7 @@ class AnalysisTab(QWidget):
         # ---- Strategy ----
         head = QHBoxLayout()
         head.addWidget(label("INTERVIEW STRATEGY", "Overline"), 1)
-        btn = QPushButton(tr("匯出追問清單"))
+        btn = QPushButton(tr("匯出訪談大綱"))
         btn.setObjectName("Pill")
         btn.clicked.connect(self.export_strategy.emit)
         head.addWidget(btn)

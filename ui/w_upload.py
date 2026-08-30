@@ -7,10 +7,10 @@ import os
 from core.i18n import tr
 from PyQt5.QtCore import QDate, Qt, pyqtSignal
 from PyQt5.QtWidgets import (QComboBox, QDateEdit, QFileDialog, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
-                             QWidget)
+                             QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+                             QVBoxLayout, QWidget)
 
-from core import lang, transcript as tscript
+from core import attachment as att, lang, transcript as tscript
 from core.glossary import Glossary
 from core.project import resource_path, user_config_dir
 from core.schema import LOCATIONS, Meta
@@ -78,12 +78,16 @@ class DropZone(QFrame):
 
 
 class UploadPage(QWidget):
-    start_requested = pyqtSignal(object, object)      # Meta, TranscriptDoc
+    # Meta, TranscriptDoc|None, list[TranscriptDoc]
+    # 逐字稿可以是 None：只有參考資料時產出降級為草稿（§11.6）。
+    start_requested = pyqtSignal(object, object, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.transcript: tscript.TranscriptDoc | None = None
         self.path = ""
+        # 參考附件。[(TranscriptDoc, AttachmentInfo)]，順序即 D1、D2…
+        self.attachments: list = []
         self._lang_touched = False      # 使用者手動改過就不再自動覆蓋
         self._build()
 
@@ -190,6 +194,34 @@ class UploadPage(QWidget):
         bl.addWidget(hline())
         bl.addWidget(spacer(T.S1))
 
+        # ---- 參考資料（選填）----
+        # 刻意放在 TRANSCRIPT 之後而不是之前：訪談逐字稿是主要輸入，
+        # 附件是補充。版面順序就是在講這件事。
+        ref_head = QHBoxLayout(); ref_head.setSpacing(T.S2)
+        ref_head.addWidget(label("REFERENCE (OPTIONAL)", "Overline"))
+        ref_head.addStretch(1)
+        self.btn_add_ref = QPushButton(tr("加入參考資料"))
+        self.btn_add_ref.setObjectName("Pill")
+        self.btn_add_ref.setToolTip(
+            tr("舊 SOP、表單、流程說明。支援 %s") % "、".join(att.ACCEPT))
+        self.btn_add_ref.clicked.connect(self._pick_refs)
+        ref_head.addWidget(self.btn_add_ref)
+        bl.addLayout(ref_head)
+
+        self.ref_hint = label(
+            tr("參考資料只會被當成佐證來源，不會單獨產生需求。"
+               "只有文件佐證的欄位會標示「未經訪談確認」。"), "Faint")
+        self.ref_hint.setWordWrap(True)
+        bl.addWidget(self.ref_hint)
+
+        self.ref_box = QVBoxLayout()
+        self.ref_box.setSpacing(T.S2)
+        bl.addLayout(self.ref_box)
+
+        bl.addWidget(spacer(T.S2))
+        bl.addWidget(hline())
+        bl.addWidget(spacer(T.S1))
+
         foot = QHBoxLayout()
         foot.setSpacing(T.S3)
         self.estimate = label(tr("尚未選擇逐字稿"), "Faint")
@@ -202,7 +234,18 @@ class UploadPage(QWidget):
         bl.addLayout(foot)
 
         cl.addWidget(box)
-        outer.addWidget(center)
+
+        # **這層捲動區不能省。** 沒有它的話，使用者把字級調到「大」以上時，
+        # 卡片需要的高度會超過視窗，而 Qt 在空間不足時會把子 widget 一路壓到
+        # minimum 以下且**不拋任何錯誤** —— 實測 1440x900 視窗、縮放 1.3 時
+        # QLineEdit 只剩 8px（一行字需要 26px），畫面上就是輸入框變成一條線、
+        # 文字被切掉上下半截。tools/uitest_scale.py 就是為了守住這件事。
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(center)
+        outer.addWidget(scroll)
 
     # ------------------------------------------------------------------
     def _load_file(self, path: str):
@@ -245,6 +288,77 @@ class UploadPage(QWidget):
             self.in_lang.setCurrentIndex(idx)
         self._refresh()
 
+    # -- 參考附件 -------------------------------------------------------
+    def _pick_refs(self):
+        pattern = " ".join("*%s" % e for e in att.ACCEPT)
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, tr("選擇參考資料"), "", "Reference (%s)" % pattern)
+        for p in paths or []:
+            self._add_ref(p)
+
+    def _add_ref(self, path: str):
+        if any(getattr(i, "path", "") == path for _d, i in self.attachments):
+            return
+        sid = "D%d" % (len(self.attachments) + 1)
+        try:
+            doc, info = att.parse_file(path, sid, mask_pii=True)
+        except Exception as e:                                  # noqa: BLE001
+            self._add_ref_row(os.path.basename(path), str(e), error=True)
+            return
+        info.path = path
+        self.attachments.append((doc, info))
+        bits = [info.summary()]
+        if info.masked_columns:
+            bits.append(tr("整欄遮罩：%s") % "、".join(info.masked_columns))
+        self._add_ref_row(info.filename, "　·　".join(bits), sid=sid)
+        self._refresh()
+
+    def _add_ref_row(self, name: str, meta: str, error: bool = False, sid: str = ""):
+        row = QFrame()
+        row.setObjectName("RefRow")
+        row.setStyleSheet(
+            "QFrame#RefRow { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QFrame#RefRow QLabel { background: transparent; border: none; }"
+            % (T.SURFACE_ALT, T.RED if error else T.BORDER, T.R_INPUT))
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
+        rl.setSpacing(T.S3)
+        col = QVBoxLayout(); col.setSpacing(2)
+        title = label(("%s　%s" % (sid, name)) if sid else name, "Body")
+        col.addWidget(title)
+        m = label(meta, "Faint")
+        m.setWordWrap(True)
+        col.addWidget(m)
+        rl.addLayout(col, 1)
+        btn = QPushButton(tr("移除"))
+        btn.setObjectName("Ghost")
+        btn.clicked.connect(lambda: self._remove_ref(row, name))
+        rl.addWidget(btn, 0, Qt.AlignTop)
+        self.ref_box.addWidget(row)
+
+    def _remove_ref(self, row, name: str):
+        self.attachments = [(d, i) for d, i in self.attachments if i.filename != name]
+        row.setParent(None)
+        # 移除後重新編號，否則 D1、D3 這種跳號會讓 log 與佐證對不起來。
+        for n, (d, i) in enumerate(self.attachments, 1):
+            sid = "D%d" % n
+            for ln in d.lines:
+                ln.ref = "%s-%s" % (sid, ln.ref.split("-", 1)[-1])
+            d.source_id = i.source_id = sid
+        self._rebuild_ref_rows()
+        self._refresh()
+
+    def _rebuild_ref_rows(self):
+        while self.ref_box.count():
+            it = self.ref_box.takeAt(0)
+            if it.widget():
+                it.widget().setParent(None)
+        for d, i in self.attachments:
+            bits = [i.summary()]
+            if i.masked_columns:
+                bits.append(tr("整欄遮罩：%s") % "、".join(i.masked_columns))
+            self._add_ref_row(i.filename, "　·　".join(bits), sid=i.source_id)
+
     def _clear_file(self):
         self.transcript = None
         self.path = ""
@@ -254,8 +368,17 @@ class UploadPage(QWidget):
         self._refresh()
 
     def _refresh(self):
-        ok = bool(self.transcript) and bool(self.in_name.text().strip())
-        self.btn_start.setEnabled(ok)
+        has_input = bool(self.transcript) or bool(self.attachments)
+        self.btn_start.setEnabled(has_input and bool(self.in_name.text().strip()))
+        if self.transcript is None and self.attachments:
+            # 只有文件的時候**一定要先講清楚產出是什麼**，不能讓人按下去
+            # 才發現拿到的不是 URD。這就是 §11.6 的「宣稱強度跟著輸入變」。
+            self.btn_start.setText(tr("產生 URD 草稿"))
+            self.estimate.setText(
+                tr("沒有訪談逐字稿：產出會是「URD 草稿 ＋ 訪談大綱」，"
+                   "所有欄位標示「未經訪談確認」且不計入完整度。"))
+        else:
+            self.btn_start.setText("Start Analysis")
 
     def _start(self):
         meta = Meta(
@@ -267,4 +390,5 @@ class UploadPage(QWidget):
             output_lang=self.in_lang.currentData() or lang.DEFAULT,
             source_lang=self.transcript.language if self.transcript else "",
         )
-        self.start_requested.emit(meta, self.transcript)
+        self.start_requested.emit(meta, self.transcript,
+                                  [d for d, _i in self.attachments])

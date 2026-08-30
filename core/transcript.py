@@ -16,6 +16,8 @@ import struct
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional, Tuple
 
+from . import pii
+
 CHUNK_CHARS = 3500
 CHUNK_OVERLAP = 0.10
 
@@ -61,6 +63,11 @@ class TranscriptDoc:
     mask_table: Dict[str, str] = field(default_factory=dict)   # 代號 -> 原文（僅本地）
     corrections: List[dict] = field(default_factory=list)      # 專有名詞校正紀錄
     language: str = ""                                        # 偵測到的語言代碼
+    # 參考附件也用這個結構（見 core/attachment.py）。整條追溯鏈只依賴
+    # 「一份 AI 沒改過的、有行號的文字」，換一套結構就要把 evidence 驗證、
+    # Transcript 落點、chunk 切分全部再寫一次 —— 兩套驗證邏輯遲早會不一致。
+    kind: str = "interview"                                   # interview | document
+    source_id: str = "T1"
 
     def line(self, ref: str) -> Optional[Line]:
         return next((l for l in self.lines if l.ref == ref), None)
@@ -263,6 +270,10 @@ def _parse_plain(raw: str) -> List[Tuple[str, str, str]]:
     return rows
 
 
+# Teams / Stream 的 VTT voice span：<v Speaker Name>內容</v>
+_VTT_VOICE_RE = re.compile(r"^<v\s+([^>]+)>(.*)$", re.S)
+
+
 def _parse_vtt(raw: str) -> List[Tuple[str, str, str]]:
     rows: List[Tuple[str, str, str]] = []
     ts = ""
@@ -272,6 +283,16 @@ def _parse_vtt(raw: str) -> List[Tuple[str, str, str]]:
             continue
         if _TS_LINE_RE.match(s):
             ts = s.split("-->")[0].strip().split(".")[0]
+            continue
+        # Teams / Stream 匯出的 VTT 把發言者放在 voice span 裡：
+        #   <v Karen Chen>我們需要一套新系統</v>
+        # 先把它取出來再剝標籤 —— 順序反過來的話發言者會被整個吃掉，
+        # 而且**不會報錯**：doc.speakers 只會剩 1 個，之後每一則 evidence
+        # 都缺 speaker，追溯鏈當場少一半。公司用 Teams 逐字稿，這條路徑會走到。
+        vm = _VTT_VOICE_RE.match(s)
+        if vm:
+            spk, rest = vm.group(1).strip(), vm.group(2)
+            rows.append((spk, re.sub(r"<[^>]+>", "", rest).strip(), ts))
             continue
         s = re.sub(r"<[^>]+>", "", s)
         m = _BRACKET_SPEAKER_RE.match(s) or _SPEAKER_RE.match(s)
@@ -492,13 +513,10 @@ def _normalize(text: str) -> str:
 # --------------------------------------------------------------------------
 # PII 遮罩
 # --------------------------------------------------------------------------
-MASK_RULES = [
-    ("ID", re.compile(r"\b[A-Z][12]\d{8}\b")),                      # 身分證
-    ("EMP", re.compile(r"\b[A-Za-z]{0,2}\d{6,8}\b")),               # 工號
-    ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b")),
-    ("PHONE", re.compile(r"\b09\d{2}[- ]?\d{3}[- ]?\d{3}\b")),
-    ("MONEY", re.compile(r"(?:NT\$|\$|USD ?)\s?[\d,]{4,}")),
-]
+# 規則本體移到 core/pii.py：參考附件要用同一份，而且附件多了「依欄位標題
+# 整欄遮罩」那一層（一份 SOP 附錄常常直接是人員名冊）。這裡保留同名匯入，
+# 逐字稿這條路徑的行為完全不變。
+MASK_RULES = pii.MASK_RULES
 
 
 def apply_mask(doc: TranscriptDoc) -> TranscriptDoc:

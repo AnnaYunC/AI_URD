@@ -21,10 +21,13 @@ from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView
                              QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from core import completeness
+from core import mermaid as MM
 from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          SectionSpec, URDDocument, ST_CONFIRMED, ST_EDITED,
-                         SRC_MISSING, PRIORITIES)
+                         SRC_KIND_INTERVIEW, SRC_MISSING, PRIORITIES,
+                         resolve_source)
 from . import theme as T
+from .widgets.flow_canvas import FlowView
 from .widgets.common import (ClickableFrame, Pill, ProgressDot, card, hline, label,
                              body_text, spacer)
 from .widgets.note_card import NotesSection
@@ -149,14 +152,46 @@ class OutlineRail(QWidget):
 # ==========================================================================
 # Field card
 # ==========================================================================
+def _evidence_kind(doc, ev) -> str:
+    """一則佐證來自哪一種來源。查不到就當逐字稿 —— 舊專案檔沒有 sources。"""
+    if doc is None:
+        return SRC_KIND_INTERVIEW
+    sc = doc.source(resolve_source(getattr(ev, "source_id", ""), ev.line_ref))
+    return sc.kind if sc else SRC_KIND_INTERVIEW
+
+
+def _source_title(doc, ev) -> str:
+    if doc is None:
+        return ""
+    sc = doc.source(resolve_source(getattr(ev, "source_id", ""), ev.line_ref))
+    return sc.title if sc else ""
+
+
+def flow_preview(text: str):
+    """唯讀的流程圖預覽。解析不了回 None，呼叫端要退回顯示原始碼。
+
+    高度給一個範圍而不是固定值：`FlowView` 在唯讀模式下會自己 fit，
+    給死高度的話瘦長的圖會被塞進扁扁的框裡，看起來像壞掉。
+    """
+    flow = MM.parse(text)
+    if flow is None or not flow.nodes:
+        return None
+    MM.auto_layout(flow)
+    view = FlowView(flow, interactive=False)
+    view.setMinimumHeight(T.sp(200))
+    view.setMaximumHeight(T.sp(430))
+    return view
+
+
 class FieldCard(QFrame):
     focused = pyqtSignal(object)          # list[Evidence]
     changed = pyqtSignal()
 
-    def __init__(self, spec: FieldSpec, fld: Field, parent=None):
+    def __init__(self, spec: FieldSpec, fld: Field, parent=None, doc=None):
         super().__init__(parent)
         self.spec = spec
         self.fld = fld
+        self.doc = doc
         self.editing = False
         self.setObjectName("Card")
         self._lay = QVBoxLayout(self)
@@ -182,6 +217,13 @@ class FieldCard(QFrame):
         row.addStretch(1)
         self.pill_src = Pill.source(self.fld.source)
         row.addWidget(self.pill_src)
+        # 只有文件佐證的欄位必須看得出來。文件說明「流程現在長什麼樣」，
+        # 不代表有人要求要改成這樣 —— 這是 §11.5 的核心，不能只寫在文件裡。
+        if self.doc is not None and self.doc.is_document_only(self.fld.evidence):
+            warn = Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT)
+            warn.setToolTip(tr("這一欄的佐證全部來自參考文件，沒有任何訪談佐證。"
+                               "文件記載的是現況，不等於有人提出的需求，請務必向使用者確認。"))
+            row.addWidget(warn)
         self.lb_conf = QLabel(self._conf_text())
         self.lb_conf.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
         row.addWidget(self.lb_conf)
@@ -230,14 +272,12 @@ class FieldCard(QFrame):
         return body_text(str(self.fld.value or ""))
 
     def _mermaid_widget(self) -> QWidget:
-        if self.editing:
-            ed = QTextEdit()
-            ed.setPlainText(str(self.fld.value or ""))
-            ed.setStyleSheet("font-family:%s; font-size:%dpx;" % (T.FONT_MONO, T.FS_SM))
-            ed.setMinimumHeight(T.sp(150))
-            ed.textChanged.connect(lambda: self._set_value(ed.toPlainText()))
-            self._editor = ed
-            return ed
+        # 沒有 inline 編輯模式：mermaid 欄位的 Edit 直接開流程圖編輯器
+        # （見 `_toggle_edit`），所以這裡只負責「畫出來」。
+        view = flow_preview(str(self.fld.value or ""))
+        if view is not None:
+            return view
+        # 解析不了就照原文顯示 —— 使用者至少看得到內容，而不是一片空白。
         lb = QLabel(str(self.fld.value or ""))
         lb.setWordWrap(False)
         lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -349,6 +389,11 @@ class FieldCard(QFrame):
         self.changed.emit()
 
     def _toggle_edit(self):
+        if self.spec.kind == "mermaid":
+            # 流程圖不走 inline 編輯：畫布需要的空間遠大於一張卡片，
+            # 而且工具列放在卡片裡會把整個章節擠爆。
+            self._edit_flow()
+            return
         self.editing = not self.editing
         self._build_body()
         self._refresh_foot()
@@ -356,6 +401,19 @@ class FieldCard(QFrame):
         self.pill_src.setText(T.SOURCE_COLORS.get(self.fld.source, T.SOURCE_COLORS["missing"])[2])
         if not self.editing:
             self.changed.emit()
+
+    def _edit_flow(self):
+        from .widgets.flow_editor import edit_flow
+        out = edit_flow(str(self.fld.value or ""), title=self.spec.label,
+                        parent=self.window())
+        if out is None:                      # 取消：一個字都不能動
+            return
+        self._set_value(out)
+        self._build_body()
+        self._refresh_foot()
+        self._apply_border()
+        self.pill_src.setText(
+            T.SOURCE_COLORS.get(self.fld.source, T.SOURCE_COLORS["missing"])[2])
 
     def _confirm(self):
         self.fld.status = ST_CONFIRMED
@@ -528,14 +586,19 @@ class RequirementDetailCard(QFrame):
         lay.addLayout(cols)
 
         if req.flow_mermaid:
-            lay.addWidget(label("FLOW (MERMAID)", "Overline"))
-            mm = QLabel(req.flow_mermaid)
-            mm.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            mm.setStyleSheet(
-                "background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
-                "font-family:%s; font-size:%dpx; color:%s;"
-                % (T.SURFACE_ALT, T.DIVIDER, T.R_INPUT, T.S3, T.FONT_MONO, T.FS_SM, T.TEXT_2))
-            lay.addWidget(mm)
+            lay.addWidget(label("FLOW", "Overline"))
+            view = flow_preview(req.flow_mermaid)
+            if view is not None:
+                lay.addWidget(view)
+            else:
+                mm = QLabel(req.flow_mermaid)
+                mm.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                mm.setStyleSheet(
+                    "background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
+                    "font-family:%s; font-size:%dpx; color:%s;"
+                    % (T.SURFACE_ALT, T.DIVIDER, T.R_INPUT, T.S3,
+                       T.FONT_MONO, T.FS_SM, T.TEXT_2))
+                lay.addWidget(mm)
 
         foot = QHBoxLayout(); foot.setSpacing(T.S2)
         for txt in ("Confirm", "Edit"):
@@ -614,6 +677,10 @@ class EvidencePanel(QWidget):
         self.area.setWidget(self.holder)
         lay.addWidget(self.area, 1)
 
+    def set_document(self, doc):
+        """佐證的來源種類要查 doc.sources 才知道，所以面板要拿得到 doc。"""
+        self.doc = doc
+
     def show_evidence(self, items: List[Evidence]):
         while self.vl.count() > 1:
             it = self.vl.takeAt(0)
@@ -626,24 +693,32 @@ class EvidencePanel(QWidget):
         self.hint.setVisible(False)
         for ev in items:
             ok = getattr(ev, "verified", True)
+            kind = _evidence_kind(getattr(self, "doc", None), ev)
+            kfg, kbg, klabel = T.EVIDENCE_KIND_COLORS.get(
+                kind, T.EVIDENCE_KIND_COLORS["interview"])
             f = ClickableFrame()
             f.setObjectName("EvCard")
-            # 未通過本地比對的引文用琥珀色左邊條，與已驗證的藍色區隔
+            # 左邊條有三種：藍＝逐字稿、靛＝參考文件、琥珀＝對不回原文。
+            # 「對不回原文」優先，那是可信度問題，比來源種類更該先看到。
+            bar = T.AMBER_ACCENT if not ok else kfg
             f.setStyleSheet(
                 "QFrame#EvCard { background:%s; border:1px solid %s; border-left:2px solid %s;"
                 "border-radius:%dpx; }"
                 "QFrame#EvCard QLabel { background: transparent; border: none; }"
-                % (T.SURFACE, T.BORDER, T.PRIMARY if ok else T.AMBER_ACCENT, T.R_INPUT))
+                % (T.SURFACE, T.BORDER, bar, T.R_INPUT))
             l = QVBoxLayout(f)
             l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
             l.setSpacing(T.S2)
             head = QHBoxLayout(); head.setSpacing(T.S2)
             ref = QLabel(ev.line_ref)
             ref.setStyleSheet("font-family:%s; font-size:%dpx; color:%s; font-weight:700;"
-                              % (T.FONT_MONO, T.FS_XS, T.PRIMARY if ok else T.AMBER))
-            sp = QLabel(ev.speaker)
+                              % (T.FONT_MONO, T.FS_XS, T.AMBER if not ok else kfg))
+            sp = QLabel(ev.speaker or (_source_title(getattr(self, "doc", None), ev)
+                                       if kind == "document" else ""))
             sp.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_XS, T.TEXT_2))
             head.addWidget(ref); head.addWidget(sp); head.addStretch(1)
+            if kind == "document":
+                head.addWidget(Pill(klabel, kfg, kbg))
             if not ok:
                 warn = Pill(tr("未對回原文"), T.AMBER, T.AMBER_SOFT)
                 warn.setToolTip(tr("這段引文無法在逐字稿中找到，可能是 AI 改寫或拼接，請自行核對"))
@@ -704,6 +779,7 @@ class URDTab(QWidget):
     # ------------------------------------------------------------------
     def set_document(self, doc: URDDocument):
         self.doc = doc
+        self.evidence.set_document(doc)
         self.refresh_stats()
         self.show_section(self.current)
 
@@ -758,7 +834,7 @@ class URDTab(QWidget):
                 self.editor_lay.addWidget(self._notes("req:%s" % req.id))
         else:
             for fs in spec.fields:
-                fc = FieldCard(fs, self.doc.field(fs.key))
+                fc = FieldCard(fs, self.doc.field(fs.key), doc=self.doc)
                 fc.focused.connect(self.evidence.show_evidence)
                 fc.changed.connect(self._on_changed)
                 self.editor_lay.addWidget(fc)

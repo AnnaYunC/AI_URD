@@ -30,6 +30,7 @@ from export import render
 from ui import theme
 from ui.app import MainWindow, PAGE_PROCESSING, PAGE_WORKBENCH
 from ui.w_terms import TermsDialog
+from ui.widgets.flow_editor import FlowEditorDialog
 
 OUT = os.path.join(ROOT, "shots")
 SAMPLE = os.path.join(ROOT, "samples", "sample_transcript.txt")
@@ -176,6 +177,18 @@ def main() -> int:
     dlg.show()
     shot(dlg, "13_terms_dialog")
     dlg.close()
+
+    # --- 流程圖編輯器（M4）---
+    # 離屏環境沒有字型，這張看的是版面：工具列有沒有被擠掉、畫布佔多少、
+    # 底部按鈕在不在。節點形狀（方框 / 菱形 / 圓角）不靠文字也看得出來。
+    flow_text = result["p"].doc.field("as_is_flow").value
+    fdlg = FlowEditorDialog(str(flow_text or ""), title="As-Is Flow Diagram")
+    fdlg.resize(int(1000 * scale), int(680 * scale))
+    fdlg.show()
+    QApplication.processEvents()
+    fdlg.view.fit()
+    shot(fdlg, "14_flow_editor")
+    fdlg.close()
 
     # --- 匯出實檔，方便直接檢查 Markdown 與 HTML 的排版 ---
     doc = result["p"].doc

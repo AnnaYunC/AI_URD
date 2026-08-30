@@ -20,7 +20,8 @@ from PyQt5.QtCore import QObject, pyqtSignal
 
 from core import (completeness, evidence as evcheck, glossary as gloss,
                   lang, priority, project as proj, schema, transcript as tr)
-from core.schema import (Analysis, Evidence, Field, Meta, Requirement,
+from core.schema import (SRC_KIND_DOCUMENT, SRC_KIND_INTERVIEW, Source,
+                         Analysis, Evidence, Field, Meta, Requirement,
                          StrategyItem, Suggestion, URDDocument)
 from . import contract
 from .provider import AIProvider, ProviderError
@@ -194,10 +195,22 @@ class PipelineWorker(QObject):
     finished = pyqtSignal(object)                  # core.project.Project
     failed = pyqtSignal(str)
 
-    def __init__(self, meta: Meta, doc_transcript: tr.TranscriptDoc, provider: AIProvider):
+    def __init__(self, meta: Meta, doc_transcript: Optional[tr.TranscriptDoc],
+                 provider: AIProvider,
+                 attachments: Optional[List[tr.TranscriptDoc]] = None):
         super().__init__()
         self.meta = meta
+        # 逐字稿可以是 None：使用者手上只有 SOP 沒有訪談時，產出會降級為
+        # 「URD 草稿 + 訪談大綱」（§11.6），但流程本身照跑。
         self.transcript = doc_transcript
+        self.attachments: List[tr.TranscriptDoc] = list(attachments or [])
+        # 所有正典文字，供 evidence 驗證按 source_id 分流。
+        self.docs: Dict[str, tr.TranscriptDoc] = {}
+        if doc_transcript is not None:
+            doc_transcript.source_id = doc_transcript.source_id or "T1"
+            self.docs[doc_transcript.source_id] = doc_transcript
+        for att in self.attachments:
+            self.docs[att.source_id] = att
         self.provider = provider
         self._cancel = False
         self.run_dir = ""
@@ -268,22 +281,55 @@ class PipelineWorker(QObject):
             self.log.emit("info", "執行目錄：%s" % self.run_dir)
             self.provider.start()
             doc = URDDocument.blank(self.meta)
+            # 記下這一次用到的所有輸入。UI 與匯出都靠它判斷哪些內容
+            # 只有文件佐證（要標「未經訪談確認」），以及整份是不是只是草稿。
+            if self.transcript is not None:
+                doc.sources.append(Source(id=self.transcript.source_id,
+                                          kind=SRC_KIND_INTERVIEW,
+                                          title=self.transcript.filename))
+            for att in self.attachments:
+                doc.sources.append(Source(id=att.source_id, kind=SRC_KIND_DOCUMENT,
+                                          title=att.filename))
 
             # ---- 0 Preprocess ----
             self.step_started.emit(ST_PRE, STEPS[ST_PRE][0])
-            chunks = self.transcript.chunks()
+            chunks = self.transcript.chunks() if self.transcript else []
             self.log.emit("info", "逐字稿 %d 行 / %d 字，切為 %d 段（語言：%s，輸出：%s）"
-                          % (len(self.transcript.lines), self.transcript.char_count,
-                             len(chunks), lang.label_of(self.transcript.language),
+                          % (len(self.transcript.lines) if self.transcript else 0,
+                             self.transcript.char_count if self.transcript else 0,
+                             len(chunks),
+                             lang.label_of(self.transcript.language if self.transcript else ""),
                              self.output_lang.label))
-            if self.transcript.masked:
+            if self.transcript is not None and self.transcript.masked:
                 self.log.emit("info", "已遮罩個資 %d 處" % len(self.transcript.mask_table))
-            self.step_finished.emit(ST_PRE, True, "%d 段" % len(chunks))
+            for att in self.attachments:
+                self.log.emit("info", "參考附件 %s：%d 行%s"
+                              % (att.filename, len(att.lines),
+                                 ("，已遮罩 %d 處" % len(att.mask_table))
+                                 if att.mask_table else ""))
+            if self.transcript is None:
+                self.log.emit(
+                    "warn", "沒有訪談逐字稿，本次產出為「URD 草稿＋訪談大綱」："
+                            "只有文件佐證的欄位會標示「待訪談確認」，不計入完整度。")
+            # 步驟的 note 會同時出現在左側步驟列與「進度」層。附件的資訊
+            # **必須出現在這裡**，不能只寫進技術 log —— 使用者加了參考資料卻
+            # 在整個執行畫面看不到它，就無從確認到底有沒有被讀進去，
+            # 而「已遮罩 N 處」正是他最需要看到的一行。
+            pre_note = "%d 段" % len(chunks)
+            if self.attachments:
+                n_mask = sum(len(a.mask_table) for a in self.attachments)
+                pre_note += "　＋ 參考資料 %d 份" % len(self.attachments)
+                if n_mask:
+                    pre_note += "（已遮罩 %d 處）" % n_mask
+            self.step_finished.emit(ST_PRE, True, pre_note)
 
             # ---- 0.5 Terms（AI 提案 -> 本地守門 -> 使用者確認 -> 本地套用）----
             self.step_started.emit(ST_TERMS, STEPS[ST_TERMS][0])
-            n_applied = self._run_terms()
-            chunks = self.transcript.chunks()          # 文字已變動，重新切分
+            # 沒有逐字稿就沒有語音誤植的問題，整步跳過。附件是打字產物，
+            # 不會有「秤重台 -> 陳仲台」這種同音錯字。
+            n_applied = self._run_terms() if self.transcript is not None else 0
+            if self.transcript is not None:
+                chunks = self.transcript.chunks()      # 文字已變動，重新切分
             self.step_finished.emit(ST_TERMS, True,
                                     "%d 處校正" % n_applied if n_applied else "無需校正")
 
@@ -304,13 +350,39 @@ class PipelineWorker(QObject):
                     self.counters.emit(dict(self._counts))
                 else:
                     self.log.emit("warn", "第 %d 段擷取失敗，已略過" % (i + 1))
-            self.step_progress.emit(ST_EXTRACT, len(chunks), len(chunks))
+            # ---- 1b Extract（參考附件）----
+            # 附件走另一份提示詞：文件沒有痛點也沒有需求，硬要它擠出來
+            # 會產生一條沒有人要求過的需求（§11.5）。
+            doc_chunks = [(att, ck) for att in self.attachments
+                          for ck in att.chunks()]
+            for j, (att, ck) in enumerate(doc_chunks):
+                self.step_progress.emit(ST_EXTRACT, len(chunks) + j,
+                                        len(chunks) + len(doc_chunks))
+                p = load_prompt("p1_extract_doc", chunk=ck.as_text(),
+                                chunk_no=j + 1, chunk_total=len(doc_chunks),
+                                first_ref=ck.first_ref, last_ref=ck.last_ref,
+                                source_id=att.source_id, doc_title=att.filename,
+                                output_lang=self.output_lang.prompt_name)
+                d = self._call(p, "p1_extract_doc_%s_%02d" % (att.source_id, j))
+                if d:
+                    facts.append(self._strip_doc_wants(d, att.filename))
+                else:
+                    self.log.emit("warn", "附件 %s 第 %d 段擷取失敗，已略過"
+                                  % (att.filename, j + 1))
+            total_chunks = len(chunks) + len(doc_chunks)
+            self.step_progress.emit(ST_EXTRACT, total_chunks, total_chunks)
             ev_stats = self._verify_facts(facts)
             self.log.emit("info", evcheck.summarize(ev_stats))
             if ev_stats.get(evcheck.VERIFIED_FAILED):
                 self.log.emit("warn", "有 %d 則引文無法對回逐字稿，已標記為未驗證"
                               % ev_stats[evcheck.VERIFIED_FAILED])
-            self.step_finished.emit(ST_EXTRACT, bool(facts), "%d/%d 段成功" % (len(facts), len(chunks)))
+            ex_note = "%d/%d 段成功" % (len(facts), total_chunks)
+            if doc_chunks:
+                # 分開講逐字稿與參考資料，否則「2/2 段成功」看不出來
+                # 那個 2 裡面有沒有他剛剛附上的 SOP。
+                ex_note = "逐字稿 %d 段　＋ 參考資料 %d 段　·　%d/%d 成功" % (
+                    len(chunks), len(doc_chunks), len(facts), total_chunks)
+            self.step_finished.emit(ST_EXTRACT, bool(facts), ex_note)
             if not facts:
                 raise RuntimeError("所有片段都擷取失敗，請檢查 AI 連線設定")
             # 緊湊格式：indent=1 在英文逐字稿上會多出 15-20% 的空白，
@@ -333,7 +405,7 @@ class PipelineWorker(QObject):
                 req.priority, req.priority_rank = _norm_priority(req.priority)
                 doc.requirements.append(req)
             for r in doc.requirements:
-                r.evidence, _ = evcheck.verify_list(r.evidence, self.transcript)
+                r.evidence, _ = evcheck.verify_all(r.evidence, self.docs)
             self._counts["requirements"] = len(doc.requirements)
             self.counters.emit(dict(self._counts))
             self.step_finished.emit(ST_CONSOLIDATE, bool(doc.requirements), "%d 條需求" % len(doc.requirements))
@@ -491,6 +563,30 @@ class PipelineWorker(QObject):
                           % (n_new, self.glossary_path))
         return len(base) + len(applied)
 
+    # 文件不能產生的兩種事實。提示詞已經明文禁止，但**提示詞不是保證** ——
+    # §4.3 整張表都在講「不要假設模型會遵守提示詞」。這兩個 key 一旦漏過去，
+    # 就會在 P2 收斂成一條沒有人要求過的需求，而且掛著綠色的 Extracted 標籤，
+    # 比留白有害得多。丟掉兩個 key 是純本地運算，沒有理由交給 AI 自律（鐵則 6）。
+    DOC_FORBIDDEN = ("pain_points", "to_be_wants")
+
+    def _strip_doc_wants(self, data: dict, title: str) -> dict:
+        """把附件擷取結果裡的痛點與需求丟掉，並記錄 AI 有沒有違規。"""
+        if not isinstance(data, dict):
+            return data
+        dropped = 0
+        for key in self.DOC_FORBIDDEN:
+            items = data.get(key)
+            if isinstance(items, list) and items:
+                dropped += len(items)
+            data[key] = []
+        if dropped:
+            # 一定要 log：這是我們唯一會發現「模型開始不聽話」的管道，
+            # §4.3 那張表就是這樣一條一條累積出來的。
+            self.log.emit("warn",
+                          "附件 %s：AI 產出了 %d 條痛點／需求，已依規則丟棄"
+                          "（文件記載的是現況，不是有人提出的需求）" % (title, dropped))
+        return data
+
     def _verify_facts(self, facts: List[dict]) -> dict:
         """就地驗證 P1 產出的所有 evidence，並修正可修正的 line_ref。
 
@@ -509,7 +605,7 @@ class PipelineWorker(QObject):
                     if not isinstance(it, dict) or "evidence" not in it:
                         continue
                     evs = _ev(it["evidence"])
-                    evs, st = evcheck.verify_list(evs, self.transcript)
+                    evs, st = evcheck.verify_all(evs, self.docs)
                     for k, v in st.items():
                         total[k] = total.get(k, 0) + v
                     it["evidence"] = [
@@ -534,7 +630,7 @@ class PipelineWorker(QObject):
                 self.log.emit("warn", "%s 的 source 值不合法（%s），已修正為 %s"
                               % (k, str(raw_src)[:40], f.source))
             f.confidence = _norm_conf(item.get("confidence"))
-            f.evidence, _ = evcheck.verify_list(_ev(item.get("evidence")), self.transcript)
+            f.evidence, _ = evcheck.verify_all(_ev(item.get("evidence")), self.docs)
             f.status = schema.ST_AI_DRAFT
             if not f.is_empty():
                 n += 1

@@ -73,6 +73,11 @@ class MockProvider(AIProvider):
             return "OK"
         if tag == "p0_terms":
             return _wrap(mockdata.TERMS)
+        if tag.startswith("p1_extract_doc"):
+            # 文件的擷取結果刻意不含 pain_points / to_be_wants ——
+            # 示範模式也要示範「文件產不出需求」這件事，
+            # 不然離屏驗收永遠看不到「待訪談確認」的樣子。
+            return _wrap(mockdata.DOC_FACTS[n % len(mockdata.DOC_FACTS)])
         if tag.startswith("p1_extract"):
             return _wrap(mockdata.FACTS[n % len(mockdata.FACTS)])
         if tag == "p2_consolidate":

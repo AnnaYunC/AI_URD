@@ -1,0 +1,381 @@
+"""Mermaid flowchart 的解析、序列化與自動排版。
+
+**這個模組存在的理由是「只有一份真相」。** 流程圖有圖形編輯器之後，
+最容易犯的錯是讓「圖」和「Mermaid 文字」變成兩份各自可寫的資料 ——
+兩者一旦不同步，匯出的內容就會跟畫面上看到的不一樣，而且不會有任何錯誤訊息。
+
+所以這裡的約定是：
+
+* **canonical 永遠是 `Field.value` 裡的那串 Mermaid 文字。**
+  圖形編輯器是它的一個視圖，每次改動都立刻 `dumps()` 回字串。
+* 節點座標是 Mermaid 語法表達不了的東西，寫在 `%% urd-layout:` 註解裡
+  隨字串一起走。`%%` 是 Mermaid 規範的註解，其他渲染器（GitHub、mermaid.js）
+  會忽略它，所以匯出的 Markdown 仍然是標準 Mermaid。
+* `export/` 完全不需要知道有編輯器這件事，也不必新增 schema 欄位，
+  舊的 `.urdproj` 直接相容。
+
+`parse()` 看不懂就回 `None`，**呼叫端必須退回純文字編輯**。
+AI 產出的 Mermaid 偶爾會用到這裡不支援的語法（subgraph、classDef），
+那時候寧可讓使用者用文字改，也不能把看不懂的內容吃掉 —— 那是資料遺失。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+# 支援的方向。其餘（TB/BT/RL）一律正規化到這兩種，排版只需要處理兩個方向。
+DIR_LR = "LR"
+DIR_TD = "TD"
+
+# 節點形狀。名稱用途語意而非幾何：使用者選的是「這是一個判斷」，
+# 不是「這是一個菱形」。
+SHAPE_STEP = "step"          # [文字]   矩形，一般步驟
+SHAPE_DECISION = "decision"  # {文字}   菱形，判斷
+SHAPE_TERMINAL = "terminal"  # ([文字]) 圓角，起訖點
+
+_SHAPE_WRAP = {
+    SHAPE_STEP: ("[", "]"),
+    SHAPE_DECISION: ("{", "}"),
+    SHAPE_TERMINAL: ("([", "])"),
+}
+
+_LAYOUT_PREFIX = "%% urd-layout:"
+
+_HEADER_RE = re.compile(r"^\s*(?:flowchart|graph)\s+([A-Za-z]{2})\s*$", re.I)
+_LAYOUT_RE = re.compile(r"^\s*%%\s*urd-layout:\s*(.*)$", re.I)
+_COMMENT_RE = re.compile(r"^\s*%%")
+_IGNORABLE_RE = re.compile(r"^\s*(classDef|class|style|linkStyle|click)\b", re.I)
+# subgraph / end 目前不支援。碰到就整份放棄，交回文字編輯。
+_UNSUPPORTED_RE = re.compile(r"^\s*(subgraph|end)\b", re.I)
+
+_ID = r"[A-Za-z_][\w\-]*"
+
+# A[文字] / B{文字} / C([文字]) / D（只有 id）
+_NODE_DECL_RE = re.compile(
+    r"^(%s)\s*(\(\[.*?\]\)|\[\[.*?\]\]|\[\(.*?\)\]|\[.*?\]|\{.*?\}|\(\(.*?\)\)|\(.*?\))?$" % _ID)
+
+# 連線：A -- 標籤 --> B  /  A -->|標籤| B  /  A --> B  /  A -.-> B  /  A === B
+_LINK_RE = re.compile(
+    r"^(?P<src>.+?)\s*"
+    r"(?:--\s*(?P<lab1>[^-|>]+?)\s*)?"
+    r"(?P<arrow>-{2,3}>|-\.->|={2,3}>|-{3}|===)"
+    r"(?:\|(?P<lab2>[^|]*)\|)?"
+    r"\s*(?P<dst>.+)$")
+
+
+@dataclass
+class Node:
+    id: str
+    text: str = ""
+    shape: str = SHAPE_STEP
+    x: float = 0.0
+    y: float = 0.0
+    placed: bool = False          # False = 還沒有座標，需要自動排版
+
+
+@dataclass
+class Edge:
+    src: str
+    dst: str
+    label: str = ""
+
+
+@dataclass
+class Flow:
+    direction: str = DIR_LR
+    nodes: List[Node] = field(default_factory=list)
+    edges: List[Edge] = field(default_factory=list)
+
+    def node(self, nid: str) -> Optional[Node]:
+        return next((n for n in self.nodes if n.id == nid), None)
+
+    def ensure(self, nid: str) -> Node:
+        n = self.node(nid)
+        if n is None:
+            n = Node(id=nid, text=nid)
+            self.nodes.append(n)
+        return n
+
+    def new_id(self) -> str:
+        """給新節點一個不會撞到的 id。"""
+        used = {n.id for n in self.nodes}
+        i = 1
+        while ("N%d" % i) in used:
+            i += 1
+        return "N%d" % i
+
+    def remove_node(self, nid: str):
+        self.nodes = [n for n in self.nodes if n.id != nid]
+        self.edges = [e for e in self.edges if e.src != nid and e.dst != nid]
+
+    def remove_edge(self, src: str, dst: str):
+        for i, e in enumerate(self.edges):
+            if e.src == src and e.dst == dst:
+                del self.edges[i]
+                return
+
+    def has_edge(self, src: str, dst: str) -> bool:
+        return any(e.src == src and e.dst == dst for e in self.edges)
+
+
+# --------------------------------------------------------------------------
+# 解析
+# --------------------------------------------------------------------------
+def _unwrap(raw: str) -> Tuple[str, str]:
+    """把 `[文字]` 這種包裝拆成 (形狀, 文字)。"""
+    raw = raw.strip()
+    for shape, (o, c) in (
+            (SHAPE_TERMINAL, ("([", "])")),
+            (SHAPE_DECISION, ("{", "}")),
+            (SHAPE_STEP, ("[[", "]]")),
+            (SHAPE_STEP, ("[(", ")]")),
+            (SHAPE_TERMINAL, ("((", "))")),
+            (SHAPE_STEP, ("[", "]")),
+            (SHAPE_TERMINAL, ("(", ")")),
+    ):
+        if raw.startswith(o) and raw.endswith(c) and len(raw) >= len(o) + len(c):
+            text = raw[len(o):-len(c)].strip()
+            if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+                text = text[1:-1]
+            return shape, text
+    return SHAPE_STEP, raw
+
+
+def _parse_endpoint(flow: Flow, chunk: str) -> Optional[str]:
+    """解析連線的一端。可能同時帶著節點宣告（`A[文字]`）。"""
+    m = _NODE_DECL_RE.match(chunk.strip())
+    if not m:
+        return None
+    nid, body = m.group(1), m.group(2)
+    n = flow.ensure(nid)
+    if body:
+        n.shape, n.text = _unwrap(body)
+    elif not n.text:
+        n.text = nid
+    return nid
+
+
+def parse(text: str) -> Optional[Flow]:
+    """把 Mermaid 文字轉成 Flow。看不懂就回 None（呼叫端退回文字編輯）。"""
+    if not str(text or "").strip():
+        return Flow()
+
+    lines = str(text).splitlines()
+    flow = Flow()
+    layout: Dict[str, Tuple[float, float]] = {}
+    seen_header = False
+
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+
+        m = _LAYOUT_RE.match(line)
+        if m:
+            layout.update(_parse_layout(m.group(1)))
+            continue
+        if _COMMENT_RE.match(line):
+            continue
+        if not seen_header:
+            h = _HEADER_RE.match(line)
+            if h:
+                flow.direction = _norm_direction(h.group(1))
+                seen_header = True
+                continue
+            # 第一行不是 flowchart/graph 就不是我們認得的圖
+            return None
+        if _UNSUPPORTED_RE.match(line) or _IGNORABLE_RE.match(line):
+            # style / classDef 可以忽略；subgraph 會改變語意，不能忽略。
+            if _UNSUPPORTED_RE.match(line):
+                return None
+            continue
+
+        link = _LINK_RE.match(line)
+        if link:
+            src = _parse_endpoint(flow, link.group("src"))
+            dst = _parse_endpoint(flow, link.group("dst"))
+            if not src or not dst:
+                return None
+            label = (link.group("lab1") or link.group("lab2") or "").strip()
+            if not flow.has_edge(src, dst):
+                flow.edges.append(Edge(src=src, dst=dst, label=label))
+            continue
+
+        if _parse_endpoint(flow, line):
+            continue
+        return None
+
+    if not seen_header:
+        return None
+
+    for n in flow.nodes:
+        if n.id in layout:
+            n.x, n.y = layout[n.id]
+            n.placed = True
+    return flow
+
+
+def _norm_direction(d: str) -> str:
+    d = (d or "").upper()
+    return DIR_TD if d in ("TD", "TB", "BT") else DIR_LR
+
+
+def _parse_layout(blob: str) -> Dict[str, Tuple[float, float]]:
+    out: Dict[str, Tuple[float, float]] = {}
+    for part in blob.replace(";", " ").split():
+        if "=" not in part:
+            continue
+        nid, _, xy = part.partition("=")
+        try:
+            xs, _, ys = xy.partition(",")
+            out[nid.strip()] = (float(xs), float(ys))
+        except ValueError:
+            continue
+    return out
+
+
+# --------------------------------------------------------------------------
+# 序列化
+# --------------------------------------------------------------------------
+def _quote(text: str) -> str:
+    """節點文字含有括號時要加引號，否則 Mermaid 會解析錯。"""
+    t = str(text or "")
+    if any(ch in t for ch in "[]{}()|\"<>"):
+        return '"%s"' % t.replace('"', "'")
+    return t
+
+
+def dumps(flow: Flow, with_layout: bool = True) -> str:
+    """序列化回 Mermaid。座標寫在 `%%` 註解，其他渲染器會忽略。"""
+    out = ["flowchart %s" % (flow.direction or DIR_LR)]
+    for n in flow.nodes:
+        o, c = _SHAPE_WRAP.get(n.shape, _SHAPE_WRAP[SHAPE_STEP])
+        out.append("  %s%s%s%s" % (n.id, o, _quote(n.text or n.id), c))
+    for e in flow.edges:
+        if e.label:
+            out.append("  %s -- %s --> %s" % (e.src, e.label, e.dst))
+        else:
+            out.append("  %s --> %s" % (e.src, e.dst))
+    if with_layout:
+        placed = [n for n in flow.nodes if n.placed]
+        if placed:
+            out.append("%s %s" % (_LAYOUT_PREFIX, " ".join(
+                "%s=%g,%g" % (n.id, round(n.x, 1), round(n.y, 1)) for n in placed)))
+    return "\n".join(out)
+
+
+def strip_layout(text: str) -> str:
+    """拿掉座標註解。給「要給人看的 Mermaid」用（例如 Markdown 匯出）。"""
+    return "\n".join(l for l in str(text or "").splitlines()
+                     if not _LAYOUT_RE.match(l.strip()))
+
+
+# --------------------------------------------------------------------------
+# 自動排版
+# --------------------------------------------------------------------------
+NODE_W, NODE_H = 168, 56
+GAP_MAIN, GAP_CROSS = 92, 40
+
+# 超過這個層數就折行。實測 AI 產出的 as-is 流程常常是 9–12 個節點的長鏈，
+# 不折行會排成 2000px 寬的一直線，在卡片裡完全看不完 ——
+# 折成格狀之後同樣的內容在 700px 寬就看得完整。
+WRAP_RANKS = 4
+
+
+def rank_nodes(flow: Flow) -> Dict[str, int]:
+    """分層：每個節點排在「所有前驅之後」。
+
+    流程圖幾乎一定有回邊（`D -- 否 --> B` 那種重做的迴圈），
+    直接算最長路徑會無限遞迴，所以先用 DFS 找出回邊並在分層時忽略它們 ——
+    回邊在畫面上仍然會畫出來，只是不參與決定層級。
+    """
+    adj: Dict[str, List[str]] = {n.id: [] for n in flow.nodes}
+    for e in flow.edges:
+        if e.src in adj and e.dst in adj:
+            adj[e.src].append(e.dst)
+
+    back: set = set()
+    state: Dict[str, int] = {n.id: 0 for n in flow.nodes}      # 0 未訪 1 訪問中 2 完成
+
+    def dfs(u: str):
+        state[u] = 1
+        for v in adj[u]:
+            if state[v] == 1:
+                back.add((u, v))
+            elif state[v] == 0:
+                dfs(v)
+        state[u] = 2
+
+    for n in flow.nodes:
+        if state[n.id] == 0:
+            dfs(n.id)
+
+    rank = {n.id: 0 for n in flow.nodes}
+    # 節點數不多（實測 8–12），用鬆弛法比拓樸排序好寫也夠快。
+    for _ in range(len(flow.nodes) + 1):
+        changed = False
+        for e in flow.edges:
+            if (e.src, e.dst) in back or e.src not in rank or e.dst not in rank:
+                continue
+            if rank[e.dst] < rank[e.src] + 1:
+                rank[e.dst] = rank[e.src] + 1
+                changed = True
+        if not changed:
+            break
+    return rank
+
+
+def auto_layout(flow: Flow, force: bool = False) -> Flow:
+    """給沒有座標的節點排版。`force=True` 則全部重排。
+
+    只動 `placed=False` 的節點：使用者手動拖過的位置不該因為
+    多加了一個節點就被打亂 —— 那會讓人不敢碰編輯器。
+    """
+    todo = flow.nodes if force else [n for n in flow.nodes if not n.placed]
+    if not todo:
+        return flow
+
+    rank = rank_nodes(flow)
+    buckets: Dict[int, List[Node]] = {}
+    for n in flow.nodes:
+        buckets.setdefault(rank.get(n.id, 0), []).append(n)
+
+    horizontal = (flow.direction or DIR_LR) == DIR_LR
+    # 每一「帶」（折行後的一列）要留多高，取決於該帶內最寬的分支。
+    band_span = {}
+    for r in sorted(buckets):
+        band = r // WRAP_RANKS
+        band_span[band] = max(band_span.get(band, 1), len(buckets[r]))
+    band_off, acc = {}, 0.0
+    step_cross = (NODE_H + GAP_CROSS) if horizontal else (NODE_W + GAP_CROSS)
+    for band in sorted(band_span):
+        band_off[band] = acc
+        acc += band_span[band] * step_cross + GAP_MAIN
+
+    for r in sorted(buckets):
+        col = buckets[r]
+        span = len(col)
+        band, slot = r // WRAP_RANKS, r % WRAP_RANKS
+        # 蛇行：偶數帶由左而右，奇數帶由右而左。折行處的連線因此變成
+        # 短距離的垂直跳接，而不是橫跨整張圖的長對角線。
+        if band % 2:
+            slot = WRAP_RANKS - 1 - slot
+        for i, n in enumerate(col):
+            if n not in todo:
+                continue
+            main = slot * ((NODE_W + GAP_MAIN) if horizontal else (NODE_H + GAP_MAIN))
+            cross = band_off[band] + (i - (span - 1) / 2.0) * step_cross
+            n.x, n.y = (main, cross) if horizontal else (cross, main)
+            n.placed = True
+    return flow
+
+
+def normalize(text: str) -> Optional[str]:
+    """parse → auto_layout → dumps。看不懂回 None。"""
+    flow = parse(text)
+    if flow is None:
+        return None
+    auto_layout(flow)
+    return dumps(flow)

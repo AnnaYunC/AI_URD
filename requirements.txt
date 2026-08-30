@@ -12,6 +12,14 @@ python-docx>=1.1.0          # 讀 .docx 逐字稿；DOCX 匯出
 # 版本下限訂 1.44：1.40-1.43 的 launch_persistent_context(channel=...) 行為有過調整。
 playwright>=1.44.0
 
+# --- 參考附件的 PDF（選用）---
+# 純 Python、無二進位相依、PyInstaller 收得乾淨。xlsx / pptx 刻意不裝
+# openpyxl / python-pptx —— 我們只要文字，那就是解 zip 讀 XML 的等級，
+# 自己寫（core/attachment.py）比多背兩個套件划算。PDF 不同：文字抽取
+# 需要字型與編碼表，不是解 zip 能解決的。沒裝的話 PDF 附件會給明確提示，
+# 其他格式完全不受影響。
+pypdf>=4.0.0
+
 # --- 舊版 .doc 逐字稿（選用）---
 # .doc 是二進位 OLE 複合文件。olefile 讓我們不依賴 Word 就能解出文字，
 # 同時用來辨識「受公司 IRM（Azure RMS）保護的加密檔」——它的外層魔術位元組

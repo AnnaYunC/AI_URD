@@ -51,6 +51,40 @@ def body_text(text: str) -> QLabel:
     return lb
 
 
+class ElidedLabel(QLabel):
+    """寬度不夠時把自己的文字截成「…」，而不是把旁邊的元件擠出畫面。
+
+    QLabel 的最小寬度就是完整文字的寬度，放進 QHBoxLayout 之後，
+    文字一長就會把同一列右邊的東西推出視窗外 —— 而且**不會有任何錯誤**，
+    使用者只會發現按鈕不見了。實測：縮放 1.5、視窗 1440 寬時，
+    TopBar 的 Save 與 New 完全按不到。
+
+    水平策略設 Ignored 是關鍵：Preferred 仍然會拿完整文字寬度當下限，
+    版面照樣擠不下。截斷後全文放進 tooltip，資訊不會消失。
+    """
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._full = text
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+    def setText(self, text: str):
+        self._full = text or ""
+        self.setToolTip(self._full)
+        super().setText(self._elided())
+
+    def fullText(self) -> str:
+        return self._full
+
+    def _elided(self) -> str:
+        return QFontMetrics(self.font()).elidedText(
+            self._full, Qt.ElideRight, max(0, self.width()))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        super().setText(self._elided())
+
+
 def spacer(h: int = 0) -> QWidget:
     w = QWidget()
     if h:

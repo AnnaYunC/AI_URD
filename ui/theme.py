@@ -43,6 +43,19 @@ SOURCE_COLORS = {
     "inferred": (AMBER, AMBER_SOFT, "Inferred"),
     "missing": (GREY, GREY_SOFT, "Missing"),
 }
+
+# 佐證來源的顏色。刻意**不**共用 SOURCE_COLORS：那組講的是「AI 怎麼得到這個值」
+# （抄的還是推的），這組講的是「這個值有沒有人確認過」。兩件事不同，
+# 混用會讓「Extracted + 只有文件佐證」看起來像已經有人背書。
+#
+# 靛色（不是綠也不是琥珀）：綠色代表「已對回原文」，琥珀代表「請多看一眼」，
+# 文件佐證兩者都不是 —— 它確實對得回原文，但對回的是一份文件不是一個人。
+INDIGO = "#3F51B5"
+INDIGO_SOFT = "#E8EAF6"
+EVIDENCE_KIND_COLORS = {
+    "interview": (PRIMARY, PRIMARY_SOFT, "逐字稿"),
+    "document": (INDIGO, INDIGO_SOFT, "參考文件"),
+}
 SEVERITY_COLORS = {
     "high": (RED, RED_SOFT, "High"),
     "medium": (AMBER, AMBER_SOFT, "Medium"),
@@ -190,6 +203,11 @@ QPushButton#Pill {
     border-radius: %(r_pill)dpx; padding: 4px 12px; font-size: %(fs_sm)dpx; color: %(text2)s;
 }
 QPushButton#Pill:hover { background: %(grey_soft)s; }
+/* 可勾選的 Pill 用來表示「模式開著」（流程圖編輯器的「連線」「原始碼」）。
+   模式看不出開關狀態的話，使用者會以為按鈕沒反應。 */
+QPushButton#Pill:checked {
+    color: %(primary)s; border-color: %(ring)s; background: %(primary_soft)s; font-weight: 600;
+}
 QPushButton#PillPrimary {
     border-radius: %(r_pill)dpx; padding: 4px 12px; font-size: %(fs_sm)dpx;
     color: %(primary)s; border-color: %(ring)s; background: %(primary_soft)s; font-weight: 600;

@@ -26,7 +26,7 @@ from .w_export import ExportPage
 from .w_processing import ProcessingPage
 from .w_terms import TermsDialog
 from .w_upload import UploadPage
-from .widgets.common import hline, label
+from .widgets.common import ElidedLabel, hline, label
 
 PAGE_UPLOAD, PAGE_PROCESSING, PAGE_WORKBENCH = 0, 1, 2
 
@@ -48,10 +48,13 @@ class TopBar(QFrame):
         lay.addWidget(brand)
         d = QFrame(); d.setObjectName("VDivider"); d.setFixedWidth(1); d.setFixedHeight(T.sp(20))
         lay.addWidget(d)
-        self.title = QLabel("")
+        self.title = ElidedLabel("")
         self.title.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_MD))
         lay.addWidget(self.title)
         lay.addStretch(1)
+        # provider 刻意**不用** ElidedLabel：那是「示範模式」的警示，
+        # 被截成空字串等於警示消失。可截斷的是專案標題（重複資訊，
+        # 下方 SummaryBar 也有），不是警示。
         self.provider = QLabel("")
         self.provider.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
         lay.addWidget(self.provider)
@@ -194,13 +197,14 @@ class MainWindow(QMainWindow):
         return tabs
 
     # -- pipeline --------------------------------------------------------
-    def start_pipeline(self, meta: Meta, transcript: TranscriptDoc):
+    def start_pipeline(self, meta: Meta, transcript, attachments=None):
         self.processing.reset()
         self._goto(PAGE_PROCESSING)
 
         provider = build_provider(self.provider_kind)
         self.thread = QThread(self)
-        self.worker = PipelineWorker(meta, transcript, provider)
+        self.worker = PipelineWorker(meta, transcript, provider,
+                                     attachments=attachments or [])
         self.worker.moveToThread(self.thread)
 
         self.thread.started.connect(self.worker.run)

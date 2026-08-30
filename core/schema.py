@@ -78,6 +78,10 @@ class Evidence:
     verified 由 core/evidence.py 在本地比對後寫入，不是 AI 自述。
     False 代表引文無法對回逐字稿原文，UI 與匯出都必須標示出來。
     """
+    # 哪一份來源。預設 "T1"（訪談逐字稿）讓既有的 .urdproj 直接相容。
+    # line_ref 自帶來源前綴（附件是 "D1-0042"），所以 AI 漏填 source_id 時
+    # 還救得回來 —— §4.3 那張表說明了為什麼不能假設它會照填。
+    source_id: str = "T1"
     line_ref: str = ""
     speaker: str = ""
     quote: str = ""
@@ -85,12 +89,66 @@ class Evidence:
 
     @staticmethod
     def from_dict(d: dict) -> "Evidence":
+        ref = str(d.get("line_ref", ""))
         return Evidence(
-            line_ref=str(d.get("line_ref", "")),
+            source_id=resolve_source(str(d.get("source_id", "")), ref),
+            line_ref=ref,
             speaker=str(d.get("speaker", "")),
             quote=str(d.get("quote", "")),
             verified=bool(d.get("verified", True)),
         )
+
+
+SRC_KIND_INTERVIEW = "interview"
+SRC_KIND_DOCUMENT = "document"
+
+
+@dataclass
+class Source:
+    """一份輸入。訪談逐字稿是 T1，參考附件是 D1、D2…
+
+    **只有 `interview` 能單獨支撐一條需求。** 文件告訴你「流程現在長什麼樣」，
+    不告訴你「誰需要改成什麼」—— 那是兩個不同的認知範疇（見 §11.5）。
+    只有文件佐證的 Requirement 必須在 UI 與匯出標示「未經訪談確認」。
+    """
+    id: str = "T1"
+    kind: str = SRC_KIND_INTERVIEW
+    title: str = ""
+
+    @property
+    def is_interview(self) -> bool:
+        return self.kind == SRC_KIND_INTERVIEW
+
+    @staticmethod
+    def from_dict(d: dict) -> "Source":
+        return Source(id=str(d.get("id", "T1")),
+                      kind=str(d.get("kind", SRC_KIND_INTERVIEW)),
+                      title=str(d.get("title", "")))
+
+
+def source_of_ref(ref: str) -> str:
+    """從行號還原來源 id。`D1-0042` -> `D1`；`L0042` -> `T1`。"""
+    r = str(ref or "")
+    if "-" in r:
+        head = r.split("-", 1)[0].strip()
+        if head:
+            return head
+    return "T1"
+
+
+def resolve_source(source_id: str, line_ref: str) -> str:
+    """決定一則佐證真正屬於哪份來源。**行號優先於 source_id。**
+
+    理由：行號是 AI 真的拿去指某一行的東西，錯了就對不回原文；
+    `source_id` 只是一個附帶欄位，實測 AI 常常漏填或填錯（§4.3）。
+    兩者衝突時信任行號，才不會讓一則其實對得上的佐證被判成孤兒。
+
+    UI、匯出、驗證都必須走這一個函式，各自判斷遲早會不一致。
+    """
+    ref = str(line_ref or "")
+    if "-" in ref:
+        return source_of_ref(ref)
+    return str(source_id or "T1")
 
 
 @dataclass
@@ -378,6 +436,8 @@ class URDDocument:
     # 人工補充，與 AI 產出分離。**不計入完整度統計** —— 那些數字量的是
     # 「AI 產出的品質」，把人工補的算進去會讓分數失去意義。
     notes: List[Note] = field(default_factory=list)
+    # 這一次分析用到的所有輸入。空的代表舊專案檔（只有逐字稿）。
+    sources: List[Source] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
 
     # -- 建構 ------------------------------------------------------------
@@ -425,6 +485,43 @@ class URDDocument:
         self.notes = [nt for nt in self.notes if nt.text.strip()]
         return before - len(self.notes)
 
+    # -- 來源 ------------------------------------------------------------
+    def source(self, sid: str) -> Optional[Source]:
+        return next((s for s in self.sources if s.id == sid), None)
+
+    def has_interview(self) -> bool:
+        """有沒有訪談逐字稿。沒有的話產出必須降級為「草稿 + 訪談大綱」（§11.6）。"""
+        if not self.sources:
+            return True          # 舊專案檔一定是逐字稿產的
+        return any(s.is_interview for s in self.sources)
+
+    def evidence_kinds(self, items: List[Evidence]) -> set:
+        """這組佐證來自哪些種類的來源。
+
+        找不到來源時的退路分兩種，**不能混為一談**：
+
+        * `sources` 是空的 —— 舊的 `.urdproj`，那時候只有逐字稿一種輸入，
+          當成 interview 是對的。
+        * `sources` 有值但對不到 —— 那是一個不存在的來源 id。這種情況
+          **絕對不能當成 interview**：那等於宣稱「有人確認過」，
+          而在只有文件的執行裡，任何 `T1` 佐證本來就不可能是真的。
+          往「需要確認」那一側靠，是這裡唯一安全的方向。
+        """
+        fallback = SRC_KIND_INTERVIEW if not self.sources else SRC_KIND_DOCUMENT
+        out = set()
+        for ev in items or []:
+            sc = self.source(resolve_source(ev.source_id, ev.line_ref))
+            out.add(sc.kind if sc else fallback)
+        return out
+
+    def is_document_only(self, items: List[Evidence]) -> bool:
+        """佐證全部來自文件 —— 需要標「未經訪談確認」。
+
+        空的佐證不算：那是 inferred / missing，已經有自己的標示了。
+        """
+        kinds = self.evidence_kinds(items)
+        return bool(kinds) and kinds == {SRC_KIND_DOCUMENT}
+
     def next_requirement_id(self) -> str:
         n = 1
         used = {r.id for r in self.requirements}
@@ -441,6 +538,7 @@ class URDDocument:
             "requirements": [asdict(r) for r in self.requirements],
             "analysis": asdict(self.analysis),
             "notes": [asdict(nt) for nt in self.notes],
+            "sources": [asdict(sc) for sc in self.sources],
         }
 
     @staticmethod
@@ -450,6 +548,7 @@ class URDDocument:
             doc.fields[k] = Field.from_dict(v)
         doc.requirements = [Requirement.from_dict(r) for r in d.get("requirements", [])]
         doc.notes = [Note.from_dict(nt) for nt in (d.get("notes") or [])]
+        doc.sources = [Source.from_dict(sc) for sc in (d.get("sources") or [])]
         # 舊專案檔沒有 priority_rank，載入時就地補算。不補的話排序會全部塌成 0，
         # 而且不會報錯 —— 正是最難查的那種失效。
         try:

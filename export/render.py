@@ -12,7 +12,9 @@ from __future__ import annotations
 from typing import List
 
 from core import completeness
-from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
+from core import mermaid
+from export import flow_image
+from core.schema import (resolve_source, SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
 
 BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
@@ -57,7 +59,7 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
                 f = doc.field(fs.key)
                 if f.is_empty() and fs.optional:
                     continue
-                L.append("### %s" % fs.label)
+                L.append("### %s%s" % (fs.label, _unconfirmed_mark(doc, f.evidence)))
                 tag = BADGE.get(f.source, "")
                 if f.source in (SRC_INFERRED, SRC_MISSING):
                     L.append("")
@@ -67,7 +69,7 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
                 if with_evidence and f.evidence:
                     L.append("")
                     for e in f.evidence:
-                        L.append("> `%s` %s：%s" % (e.line_ref, e.speaker, e.quote))
+                        L.append("> `%s` %s：%s" % (e.line_ref, _who(doc, e), e.quote))
                 L.append("")
         L.extend(_md_notes(doc, spec.key))
         L.append("")
@@ -108,7 +110,9 @@ def _md_value(fs, f) -> List[str]:
             out.append("| %s |" % " | ".join(cells))
         return out
     if fs.kind == "mermaid":
-        return ["```mermaid", str(f.value), "```"]
+        # Markdown 匯出保留 Mermaid 原始碼（GitHub / Wiki 會自己渲染），
+        # 但要拿掉我們自己的座標註解，讓輸出是乾淨的標準 Mermaid。
+        return ["```mermaid", mermaid.strip_layout(f.value), "```"]
     return [str(f.value)]
 
 
@@ -150,10 +154,10 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
                 out.append(("%d. %s" % (i, x)) if ordered else ("- %s" % x))
             out.append("")
         if r.flow_mermaid:
-            out += ["```mermaid", r.flow_mermaid, "```", ""]
+            out += ["```mermaid", mermaid.strip_layout(r.flow_mermaid), "```", ""]
         if with_evidence and r.evidence:
             for e in r.evidence:
-                out.append("> `%s` %s：%s" % (e.line_ref, e.speaker, e.quote))
+                out.append("> `%s` %s：%s" % (e.line_ref, _who(doc, e), e.quote))
             out.append("")
         out.extend(_md_notes(doc, "req:%s" % r.id))
     return out
@@ -287,12 +291,16 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
                 f = doc.field(fs.key)
                 if f.is_empty() and fs.optional:
                     continue
-                P.append("<h3>%s %s</h3>" % (_h(fs.label), _pill(f.source)))
+                mark = _unconfirmed_mark(doc, f.evidence)
+                P.append("<h3>%s %s%s</h3>" % (
+                    _h(fs.label), _pill(f.source),
+                    ('<span class="pill" style="background:#E8EAF6;color:#3F51B5;">%s</span>'
+                     % _h(mark.strip("（）"))) if mark else ""))
                 P.append(_html_value(fs, f))
                 if with_evidence:
                     for e in f.evidence:
                         P.append("<blockquote><code>%s</code> %s：%s</blockquote>"
-                                 % (_h(e.line_ref), _h(e.speaker), _h(e.quote)))
+                                 % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)))
         P.append(_html_notes(doc, spec.key))
     P.append('<div class="foot">由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，'
              '請於採用前確認。</div>' % _h(m.date))
@@ -315,8 +323,41 @@ def _html_value(fs, f) -> str:
             for row in f.value)
         return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % (head, rows)
     if fs.kind == "mermaid":
-        return "<pre>%s</pre>" % _h(f.value)
+        return _html_flow(f.value)
     return "<p>%s</p>" % _h(f.value).replace("\n", "<br>")
+
+
+def _who(doc: URDDocument, ev) -> str:
+    """佐證要顯示「誰說的」。文件沒有發言者，改寫來源檔名。
+
+    留空的話匯出會變成「`D1-0007` ：內容」那種看起來像壞掉的樣子，
+    而且讀的人無從判斷這句話是人講的還是文件寫的 —— 那正是最需要分辨的事。
+    """
+    if getattr(ev, "speaker", ""):
+        return ev.speaker
+    sc = doc.source(resolve_source(getattr(ev, "source_id", ""), ev.line_ref))
+    if sc is not None and not sc.is_interview:
+        return sc.title or "參考文件"
+    return ""
+
+
+def _unconfirmed_mark(doc: URDDocument, items) -> str:
+    """只有文件佐證的內容必須標出來。匯出的文件會離開這個工具、
+    被主管與廠商看到，標示掉了就等於宣稱有人確認過。"""
+    return "（未經訪談確認）" if doc.is_document_only(items) else ""
+
+
+def _html_flow(text: str) -> str:
+    """HTML 匯出把流程圖畫成內嵌圖片（data URI），畫不出來才退回原始碼。
+
+    內嵌而不是外部檔案：`to_html()` 的定位是「一個可以直接寄出去的單檔」，
+    多一個 .png 就會有人只轉寄 html 然後圖破掉。
+    """
+    uri = flow_image.data_uri(text)
+    if not uri:
+        return "<pre>%s</pre>" % _h(mermaid.strip_layout(text))
+    return ('<figure class="flow"><img src="%s" alt="flow diagram" '
+            'style="max-width:100%%;height:auto;"></figure>' % uri)
 
 
 def _html_notes(doc: URDDocument, target: str) -> str:
@@ -366,30 +407,142 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
             b.append("<h3>%s</h3><%s>%s</%s>" % (
                 _h(title), tag, "".join("<li>%s</li>" % _h(x) for x in items), tag))
         if r.flow_mermaid:
-            b.append("<pre>%s</pre>" % _h(r.flow_mermaid))
+            b.append(_html_flow(r.flow_mermaid))
         if with_evidence:
             for e in r.evidence:
                 b.append("<blockquote><code>%s</code> %s：%s</blockquote>"
-                         % (_h(e.line_ref), _h(e.speaker), _h(e.quote)))
+                         % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)))
         b.append(_html_notes(doc, "req:%s" % r.id))
         b.append("</div>")
         out.append("".join(b))
     return "".join(out)
 
 
-def to_strategy_markdown(doc: URDDocument) -> str:
-    L = ["# 追問清單 — %s" % (doc.meta.title or doc.meta.urd_id), ""]
-    L.append("來源：%s　·　%s　·　%s" % (doc.meta.transcript_file, doc.meta.location, doc.meta.date))
+def outline_gaps(doc: URDDocument) -> List[dict]:
+    """**本地算出**「一定要問的缺口」。不問 AI。
+
+    哪些欄位沒有內容、哪些欄位只有文件佐證，這是純粹的字典查詢 ——
+    交給 AI 的話同一份輸入跑兩次會給出不同的清單，而使用者一旦發現
+    「該問的問題每次都不一樣」，這份大綱就沒有人會用了（鐵則 6）。
+
+    回傳 [{section, field, kind, why}]，kind ∈ missing | unconfirmed。
+    """
+    out: List[dict] = []
+    for spec in SECTIONS:
+        if spec.kind in ("requirement_list", "requirement_detail"):
+            for req in doc.requirements:
+                if doc.is_document_only(req.evidence):
+                    out.append({
+                        "section": spec.title, "field": "%s %s" % (req.id, req.item),
+                        "kind": "unconfirmed",
+                        "why": "這條需求只有參考文件佐證，沒有任何人提出過"})
+            continue
+        for fs in spec.fields:
+            f = doc.fields.get(fs.key)
+            if f is None or f.is_empty():
+                if not fs.optional:
+                    out.append({"section": spec.title, "field": fs.label,
+                                "kind": "missing", "why": "目前完全沒有內容"})
+            elif doc.is_document_only(f.evidence):
+                out.append({"section": spec.title, "field": fs.label,
+                            "kind": "unconfirmed",
+                            "why": "只有參考文件佐證。文件寫的是現行規定，"
+                                   "不代表這是使用者想要的"})
+    return out
+
+
+def to_outline_markdown(doc: URDDocument) -> str:
+    """訪談大綱 —— 沒有訪談時，這才是真正的主產出（§11.6）。
+
+    刻意**不叫**「追問清單」：那個名字聽起來像 URD 的附屬品。
+    只有文件的時候，工具產不出 URD，能交付的就是這一份
+    「已經從文件摸清什麼 ＋ 還必須問人什麼」。
+
+    內容是兩層拼起來的：
+      1. `outline_gaps()` —— 本地算出的缺口，決定性、可重現、一定要問。
+      2. `doc.analysis.strategy` —— AI 給的質性追問題目，補充用。
+    兩層分開列並標明出處，使用者才知道哪些是機器算的、哪些是 AI 建議的。
+    """
+    m = doc.meta
+    has_iv = doc.has_interview()
+    L = ["# 訪談大綱 — %s" % (m.title or m.urd_id), ""]
+    if has_iv:
+        L.append("> 這份清單是 URD 的補充：以下欄位仍需要向使用者確認。")
+    else:
+        L.append("> **這不是 URD。** 本次沒有訪談逐字稿，"
+                 "工具只能從參考文件摸清現況，")
+        L.append("> 以下每一項都**必須向人確認**之後，才會成為需求。")
     L.append("")
-    last = None
-    for s in doc.analysis.strategy:
-        if s.section != last:
-            last = s.section
-            L += ["", "## %s" % s.section, ""]
-        L.append("- [ ] %s" % s.question)
-        if s.rationale:
-            L.append("      _%s_" % s.rationale)
+    L.append("來源：%s　·　%s　·　%s" % (
+        "、".join(s.title for s in doc.sources) or m.transcript_file,
+        m.location, m.date))
+    L.append("")
+
+    gaps = outline_gaps(doc)
+    missing = [g for g in gaps if g["kind"] == "missing"]
+    unconf = [g for g in gaps if g["kind"] == "unconfirmed"]
+
+    L += ["## 一、必問（本地計算，不是 AI 推測）", ""]
+    if not gaps:
+        L += ["_沒有缺口：每個必填欄位都有訪談佐證。_", ""]
+    if unconf:
+        L += ["### 只有文件佐證，需要當事人確認", ""]
+        for g in unconf:
+            L.append("- [ ] **%s** — %s" % (g["field"], g["section"]))
+            L.append("      _%s_" % g["why"])
+        L.append("")
+    if missing:
+        L += ["### 完全沒有資料", ""]
+        for g in missing:
+            L.append("- [ ] **%s** — %s" % (g["field"], g["section"]))
+            L.append("      _%s_" % g["why"])
+        L.append("")
+
+    if doc.analysis.strategy:
+        L += ["## 二、AI 建議追問", ""]
+        last = None
+        for s in doc.analysis.strategy:
+            if s.section != last:
+                last = s.section
+                L += ["### %s" % s.section, ""]
+            L.append("- [ ] %s" % s.question)
+            if s.rationale:
+                L.append("      _%s_" % s.rationale)
+        L.append("")
+
+    if not has_iv:
+        L += ["## 三、已從文件掌握的現況", "",
+              "以下內容來自參考文件，**尚未經任何人確認**，訪談時請逐項核對：", ""]
+        for spec in SECTIONS:
+            if spec.kind in ("requirement_list", "requirement_detail"):
+                continue
+            for fs in spec.fields:
+                f = doc.fields.get(fs.key)
+                if f is None or f.is_empty() or not doc.is_document_only(f.evidence):
+                    continue
+                L.append("- **%s**：%s" % (fs.label, _one_line(f.value)))
+        L.append("")
+
+    if doc.sources:
+        L += ["## 附錄：本次使用的來源", "", "| 代號 | 種類 | 檔名 |", "|---|---|---|"]
+        for s in doc.sources:
+            L.append("| %s | %s | %s |" % (
+                s.id, "訪談逐字稿" if s.is_interview else "參考文件", s.title))
+        L.append("")
     return "\n".join(L) + "\n"
+
+
+def _one_line(value) -> str:
+    """把欄位值壓成一行。大綱是拿去問人的，不需要完整內文。"""
+    if isinstance(value, list):
+        flat = []
+        for v in value:
+            flat.append(" / ".join(str(x) for x in v) if isinstance(v, list) else str(v))
+        text = "；".join(flat)
+    else:
+        text = str(value or "")
+    text = " ".join(text.split())
+    return text if len(text) <= 90 else text[:88] + "…"
 
 
 # ==========================================================================
@@ -427,12 +580,12 @@ def _qtable(cols, rows) -> str:
             'style="margin-top:6px; margin-bottom:6px;"><tr>%s</tr>%s</table>' % (head, body))
 
 
-def _qquote(e) -> str:
+def _qquote(e, doc: URDDocument) -> str:
     return ('<table border="0" cellpadding="6" cellspacing="0" width="100%%">'
             '<tr><td width="3" bgcolor="#1A73E8"></td>'
             '<td bgcolor="#FAFBFC" style="font-size:12px; color:#5F6368;">'
             '<font color="#1A73E8"><b>%s</b></font>　%s：%s</td></tr></table>'
-            % (_h(e.line_ref), _h(e.speaker), _h(e.quote)))
+            % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)))
 
 
 def _qnote(nt) -> str:
@@ -450,6 +603,19 @@ def _qnote(nt) -> str:
 def _qnotes_for(doc: URDDocument, target: str) -> str:
     return "".join(_qnote(nt) for nt in doc.notes_for(target)
                    if (nt.text or "").strip())
+
+
+def _qt_flow(text: str) -> str:
+    """QTextDocument 的流程圖。實測它吃 data URI 的 <img>，所以不必註冊 resource。
+
+    這條路徑同時服務 Export 分頁的 inline 預覽與 PDF 匯出（`pdf_writer` 走的是
+    同一份 `to_qt_preview`），所以兩邊看到的圖一定一致。
+    """
+    uri = flow_image.data_uri(text, width=760)
+    if not uri:
+        return ('<pre style="background-color:#FAFBFC; color:#5F6368; '
+                'font-size:11px;">%s</pre>' % _h(mermaid.strip_layout(text)))
+    return '<p><img src="%s" width="640"></p>' % uri
 
 
 def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
@@ -501,7 +667,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                                              for x in items), tag))
                 if with_evidence:
                     for e in r.evidence:
-                        P.append(_qquote(e))
+                        P.append(_qquote(e, doc))
                 for nt in doc.notes_for("req:%s" % r.id):
                     if (nt.text or "").strip():
                         P.append(_qnote(nt))
@@ -520,14 +686,13 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                 elif fs.kind == "table":
                     P.append(_qtable(fs.columns or [], f.value))
                 elif fs.kind == "mermaid":
-                    P.append('<pre style="background-color:#FAFBFC; color:#5F6368; '
-                             'font-size:11px;">%s</pre>' % _h(f.value))
+                    P.append(_qt_flow(f.value))
                 else:
                     P.append('<p style="font-size:13px;">%s</p>'
                              % _h(f.value).replace("\n", "<br>"))
                 if with_evidence:
                     for e in f.evidence:
-                        P.append(_qquote(e))
+                        P.append(_qquote(e, doc))
         # 章節層級的人工補充，四種輸出格式都要有，缺一種就會讓使用者
         # 以為補充沒存進去。
         P.append(_qnotes_for(doc, spec.key))

@@ -21,6 +21,10 @@ FILENAME = "settings.json"
 DEFAULTS: Dict[str, Any] = {
     "ui_scale": 1.0,          # 1.0 / 1.15 / 1.3 / 1.5
     "ui_lang": "zh-TW",       # 介面語言，見 core/lang.py 的 LANGUAGES
+    # Processing 頁預設顯示「進度」而非技術 log。使用者是 HR，看到
+    # 「p1_extract 回應格式不合約」只會以為程式壞了。開發除錯時切過去一次，
+    # 之後就記住 —— 所以要存成個人偏好，不是每次重開都回到預設。
+    "show_tech_log": False,
 }
 
 

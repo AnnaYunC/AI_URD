@@ -19,7 +19,57 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
  
 ---
  
-## 0.1 開發原則與驗收用語
+## 0.1 現在走到哪裡（2026-08-30 交接快照）
+
+**接手第一件事：跑一次驗收,確認你拿到的是綠的。**
+
+```bash
+cd urd_studio
+python -m compileall -q core ai ui export tools main.py
+python tools/selfcheck.py            # 應該是 218 / 218
+python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
+python tools/uitest_flow.py          # 應該印「流程圖全部通過」
+python tools/uitest_scale.py         # 不要加 QT_QPA_PLATFORM=offscreen
+```
+
+### 這個工具現在能做什麼
+
+| 輸入 | 產出 | 完整度顯示 |
+|---|---|---|
+| 訪談逐字稿 | **URD**，每個欄位可追溯到行號 | 現況（例：5/6 Sections Filled） |
+| 逐字稿 ＋ 參考資料 | **URD**，文件佐證的欄位標「未經訪談確認」 | 那些欄位不計入 filled |
+| **只有參考資料** | **URD 草稿 ＋ 訪談大綱** | **0/6 Sections Filled ＋ N 待訪談確認** |
+
+流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
+四種匯出都內嵌圖片。
+
+### 已驗證 vs 未驗證（**這一段最重要，不要搞混**）
+
+**已在開發機實際跑過**：`--provider mock` 全流程、四個分頁、六種匯出、
+流程圖編輯器、參考附件的七種格式（含使用者機器上的真實 xlsx / pptx / pdf / docx）、
+四個縮放級距、個資遮罩的反向驗證。
+
+**已實作但完全沒被驗證過**：`ai/tgenie.py` 的每一行。開發機連不到 t-Genie，
+所以真實 AI 的行為（提示詞遵守度、selector 是否還有效、模型是否被重設）
+一項都沒驗過。§9「進公司環境的第一次執行順序」寫了該怎麼一步一步驗。
+
+**特別要留意的兩處未驗證**：
+
+1. `p1_extract_doc.md` 要求 AI「痛點與需求一律留空陣列」。
+   本地有 `_strip_doc_wants()` 把關（§4.1b），但**AI 到底聽不聽話還不知道**。
+   第一次真跑完，去 `runs/<ts>/` 看 `p1_extract_doc_*_response.txt`。
+2. Teams 逐字稿的 `<v Speaker>` 解析只在合成樣本上驗過，
+   還沒拿真的 Teams 匯出 `.vtt` 跑過。
+
+### 下一步
+
+**唯一擋住 beta 的是 §10 第 1 項：Windows 打包實測**，而且現在多了 `pypdf`
+這個新相依（已加進 `.spec` 的 hiddenimports，但沒在乾淨機器驗過）。
+那件事只能在公司環境做。其餘待辦見 §10，沒有一項是阻塞的。
+
+---
+
+## 0.2 開發原則與驗收用語
 
 > 這一節（連同 §1 的鐵則）另有一份濃縮版在 `urd_studio/CLAUDE.md`，
 > 隨 repo 散佈，讓直接在 repo 裡開工的代理立刻拿到取捨順序與用語紀律。
@@ -62,9 +112,16 @@ t-Genie 相關的每一項都屬於第二類。混用這兩種說法會讓使用
 python -m compileall -q core ai ui export tools main.py   # 只抓語法
 python tools/selfcheck.py                                  # 改動有沒有落檔 + 跨檔案契約
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
-QT_QPA_PLATFORM=offscreen python tools/shoot.py            # UI 改動後
+QT_QPA_PLATFORM=offscreen python tools/shoot.py            # UI 改動後（14 張）
+python tools/uitest_scale.py                               # 動到版面／間距／字級後
 QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py     # 動到 Note 相關程式後
+python tools/uitest_flow.py                                # 動到 core/mermaid.py 或流程圖 UI 後
+python tools/uitest_attachment.py                          # 動到 pii / attachment / 任何遮罩規則後
 ```
+
+**`uitest_scale.py` 千萬不要加 `QT_QPA_PLATFORM=offscreen`。** 它刻意走真實
+平台外掛，因為 offscreen 在多數機器上一個字型都沒有，QFontMetrics 會全部失真，
+「文字放不放得下」這一整類 bug 就完全量不到（實測踩過，見 §8）。
 
 第三步不能省：`compileall` 抓不到 NameError 與漏掉的 import。
 沒有 playwright 的機器要把 `ai.tgenie` 從那一行拿掉，改用 `compileall` 與
@@ -133,6 +190,9 @@ AST 掃描代替 —— 但要記得那條路徑因此完全沒被驗證過。
 11. **切換版面時用 `setParent(None)` 移除舊 widget，不要只用 `deleteLater()`**。
     deleteLater 要等事件迴圈，中間會出現疊字。
 12. **不引入 PyQtWebEngine**。理由與替代方案見 §7。
+13. **一份 URD = 一次執行 = 一組自足的證據集。** 所有輸入在該次執行內被
+    完整讀入並落盤，**不跨執行保留、不建索引、不檢索**。讓工具變成系統的不是
+    入口數量，是跨次執行的狀態累積。判準與例外見 §11.3。
 ---
  
 ## 2. 檔案地圖
@@ -142,9 +202,12 @@ main.py                 進入點；--provider mock|tgenie，--selftest
 core/
   schema.py             資料模型 + SECTIONS 規格（權威定義，UI 由此驅動渲染）
   transcript.py         txt/vtt/docx 解析、行號、chunk、PII 遮罩
+  attachment.py         參考附件解析（txt/md/csv/docx/xlsx/pptx/pdf）（§11.5）
+  pii.py                遮罩規則。逐字稿與附件共用，附件多一層「依欄位標題整欄遮罩」
   glossary.py           專有名詞校正：詞表、AI 候選詞守門、自我累積
   priority.py           優先級詞彙表與本地 rank 推導
   evidence.py           引文本地驗證（exact / nearby / unverified）
+  mermaid.py            流程圖：Mermaid 解析 / 序列化 / 自動排版（§7.1）
   completeness.py       本地決定性完整度統計
   project.py            .urdproj 讀寫、app_dir / workspace / runs
 ai/
@@ -153,7 +216,8 @@ ai/
   tgenie.py             Playwright 版 t-Genie driver（真實實作）
   mockdata.py           離線假資料，與 samples/sample_transcript.txt 行號對齊
   engine.py             PipelineWorker（QObject + signals），P0–P4 編排
-  prompts/*.md          七份提示詞模板（可獨立改版，不必動程式）
+  prompts/*.md          八份提示詞模板（可獨立改版，不必動程式）
+                        含 p1_extract_doc.md：附件專用，**禁止產出痛點與需求**
 ui/
   theme.py              design tokens + 全域 QSS
   app.py                MainWindow、TopBar、頁面路由、QThread 接線
@@ -168,8 +232,11 @@ ui/
   widgets/common.py     Pill / NumberBadge / ScoreRing / MiniBar / ProgressDot 等
   widgets/priority_editor.py  可編輯的優先級下拉
   widgets/note_card.py  人工補充卡片（NoteCard / NotesSection）
+  widgets/flow_canvas.py  流程圖畫布：NodeItem / EdgeItem / FlowView / 匯出用渲染
+  widgets/flow_editor.py  流程圖編輯器對話框（§7.1）
 export/
-  render.py             to_markdown / to_html / to_qt_preview / to_strategy_markdown
+  render.py             to_markdown / to_html / to_qt_preview / to_outline_markdown
+  flow_image.py         Mermaid → PNG / data URI，失敗一律靜默降級
   docx_writer.py        python-docx 實作
   pdf_writer.py         QTextDocument + QPrinter
 config/
@@ -180,6 +247,9 @@ tools/
   shoot.py              離屏截圖驗收（13 張）
   selfcheck.py          原始碼自我檢查（143 項，含三項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
+  uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
+  uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
+  uitest_attachment.py  附件：遮罩 / 來源分流 / 完整度降級 / 匯出標示
   sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
@@ -206,6 +276,20 @@ Field = {value, source, confidence, evidence[], status}
  
 `Requirement` 也帶同一組屬性。**新增任何欄位都必須沿用這個結構**，否則
 completeness 統計、Evidence 面板、匯出的 Inferred 標記全部會漏掉它。
+
+### 3.6 Source：一則佐證來自哪一份輸入
+
+```python
+Source = {id, kind, title}        # id: T1（訪談）/ D1、D2…（參考附件）
+Evidence.source_id                # 預設 "T1"，舊的 .urdproj 直接相容
+```
+
+行號自帶來源前綴（附件是 `D1-0042`），而 **`resolve_source()` 讓行號優先於
+`source_id`**：行號是 AI 真的拿去指某一行的東西，`source_id` 只是附帶欄位，
+實測它常漏填或填錯（§4.3）。UI、匯出、驗證都必須走這同一個函式。
+
+**`Evidence` 一律用具名參數建構。** `source_id` 是第一個欄位，
+用位置參數會整排錯位（`quote` 變成 `speaker`）而且不拋錯 —— 見 §8。
  
 ### 3.4 優先級：詞彙自由，順序固定
  
@@ -279,7 +363,7 @@ StepRow 是照 `STEPS` 順序建的，錯位不會報錯，只會默默把進度
 |---|---|---|---|---|
 | 0 | `ST_PRE` | Preprocess | 0 | 本地：解析 / 編行號 / PII 遮罩 / 切 chunk |
 | 1 | `ST_TERMS` | Terms | 1 | AI 提案專有名詞校正 → 本地守門 → **使用者確認** → 本地取代 |
-| 2 | `ST_EXTRACT` | Extract | N（chunk 數） | map：每 chunk 擷取 atomic facts，強制帶 `line_ref`；**結束後跑本地 evidence 驗證** |
+| 2 | `ST_EXTRACT` | Extract | N（逐字稿 chunk）＋ M（附件 chunk） | map：每 chunk 擷取 atomic facts，強制帶 `line_ref`。**附件走另一份提示詞** `p1_extract_doc`（見下）。結束後跑本地 evidence 驗證（多來源） |
 | 3 | `ST_CONSOLIDATE` | Consolidate | 1 | reduce：收斂成 Requirement List、給 REQ-ID、MoSCoW |
 | 4 | `ST_DETAIL` | Requirement Detail | ⌈REQ/3⌉ | 每批 3 條展開細節 |
 | 5 | `ST_NARRATIVE` | Narrative | 1 | Background & Objective + Overview（含 as-is / to-be Mermaid） |
@@ -332,6 +416,26 @@ AI 提案候選詞（correct / wrong[] / confidence / reason / line_ref / quote�
 - 校正**不在 Upload 頁做**，統一在此步驟，才能與 AI 提案的新詞一起經過守門。
 - `Glossary.learn()` 回傳 `(新增筆數, 錯誤訊息)`。寫入失敗不中斷 pipeline，
   但必須 log 一則 warn ——否則使用者會以為詞表已記住，下次又要重新確認一次。
+### 4.1b 參考附件（P1b）—— 文件不得產出需求
+
+附件走 `ai/prompts/p1_extract_doc.md`，與逐字稿的提示詞**刻意分開**：
+
+> **這是一份文件，不是一場訪談。** 文件告訴你「流程現在長什麼樣」，
+> 不告訴你「誰覺得哪裡不好、誰想要改成什麼」。
+
+所以那份提示詞明文要求 `pain_points` 與 `to_be_wants` **一律留空陣列**。
+擷取不到痛點是正確結果 —— 硬掰出來的痛點會變成一條沒有人要求過的需求，
+而它會掛著綠色的 `Extracted` 標籤，比留白有害得多。
+
+**但提示詞不是保證。** §4.3 整張表都在講「不要假設模型會遵守提示詞」，
+所以 `engine._strip_doc_wants()` 在本地把這兩個 key 清空，並在 AI 違規時
+log 一則 warn（那是我們唯一會發現「模型開始不聽話」的管道）。
+丟掉兩個 key 是純本地運算，沒有理由交給 AI 自律 —— 這就是鐵則 6。
+**兩層防護缺一不可**，`tools/uitest_attachment.py` 兩層都驗。
+
+驗證與逐字稿走**完全相同**的邏輯（`verify_all` 只是按 `source_id` 分流），
+刻意不為附件另寫一套：兩套驗證邏輯遲早會不一致，而不一致的那天沒有人會發現。
+
 ### 4.2 Evidence 本地驗證（`core/evidence.py`）
  
 AI 宣稱某句話出自 L0015 這件事**必須在本地驗證**，理由同 completeness：
@@ -569,25 +673,57 @@ Export 高保真預覽、以及用 mermaid.js 把流程圖畫出來。**兩件�
 | 需求 | WebEngine 方案 | 採用的方案 |
 |---|---|---|
 | Export 預覽保真度 | `QWebEngineView` 渲染 `to_html()` | **「在瀏覽器中開啟」按鈕**：`to_html()` 寫暫存檔 + `QDesktopServices.openUrl()`。保真度 100%、零依賴、三行程式（已實作） |
-| Mermaid 流程圖顯示 | 內嵌 mermaid.min.js 唯讀渲染 | **移植前代 `FlowEditorDialog`**（QGraphicsScene）。不只能畫，還能讓人工調整 AI 產出的 to-be 流程 |
- 
-**決定性的理由不是體積，是重複投資。**
-M4 原本就規劃移植前代的流程圖編輯器（泳道 × 階段矩陣、`parse_mermaid()`、
-`render_flow_image()`）。那條路一次解決三件事：URD 分頁把 as-is / to-be 畫出來、
-PDF / DOCX 匯出內嵌流程圖、以及 **AI 產的 Mermaid 可被人工調整後再匯出**——
-最後這點是 mermaid.js 給不了的，它只能唯讀渲染。
- 
-若先裝 WebEngine 解決「看得到圖」，等 M4 移植編輯器時就會有兩套繪圖並存，
-而 WebEngine 那套會變成純負債。
- 
+| Mermaid 流程圖顯示 | 內嵌 mermaid.min.js 唯讀渲染 | **自製 QGraphicsScene 編輯器**（§7.1，已實作）。不只能畫，還能讓人工調整 AI 產出的 to-be 流程 |
+
+**決定性的理由不是體積，是 mermaid.js 只能唯讀。**
+這條路一次解決三件事：URD 分頁把 as-is / to-be 畫出來、
+PDF / DOCX / HTML 匯出內嵌流程圖、以及 **AI 產的 Mermaid 可被人工調整後再匯出** ——
+最後這點是 mermaid.js 給不了的。編輯器已經做完，WebEngine 現在只會是第二套繪圖。
+
+> 註：舊版文件寫「M4 移植前代的 `FlowEditorDialog` / `parse_mermaid()`」。
+> **前代那些程式碼在這個 repo 裡不存在**（2026-08-30 全樹搜尋確認），
+> 所以是從頭寫的。不要再去找那份「要移植的舊程式」。
+
 **代價（若日後真要導入，先確認能接受）**：
 exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分公司防毒會額外掃、
 首次啟動變慢）、放在 UNC 網路路徑時 sandbox 偶爾起不來、mermaid.min.js 必須內嵌
 （公司環境連不到 CDN）。
- 
+
 **唯一該回頭裝的情境**：URD 需要在應用程式內做**互動式 HTML 編輯**
 （富文字編輯器、或嵌入公司 Wiki 的所見即所得）。純顯示、純渲染圖表都不值得。
  
+### 7.1 流程圖編輯器：Mermaid 文字是唯一真相
+
+**這個功能唯一的風險是「圖」與「文字」變成兩份各自可寫的資料。**
+不同步不會拋錯，只會讓匯出的內容跟畫面上看到的不一樣 —— 對一個賣「可追溯」
+的工具來說那是致命傷。所以整個設計圍繞一條約定：
+
+> **canonical 永遠是 `Field.value` 裡的那串 Mermaid 文字。**
+> 圖形編輯器是它的一個視圖，每一次改動都立刻 `dumps()` 回字串。
+
+節點座標是 Mermaid 語法表達不了的東西，寫在 `%% urd-layout: A=0,0 B=260,0`
+註解裡隨字串一起走。`%%` 是 Mermaid 規範的註解，GitHub 與 mermaid.js 都會忽略，
+所以**匯出的 Markdown 仍然是標準 Mermaid**（`strip_layout()` 會再把它拿掉）。
+
+因此：**不必新增 schema 欄位、舊的 `.urdproj` 直接相容、`export/` 的資料流不變。**
+
+實作要點（改動前先看，每一條都有踩過的理由）：
+
+| 主題 | 決定 |
+|---|---|
+| 解析不了時 | `parse()` 回 `None`，**呼叫端一律退回純文字**。AI 偶爾會產 `subgraph`，那時候寧可讓人用文字改，也不能把看不懂的內容吃掉 —— 那是資料遺失 |
+| 分層排版 | 流程圖幾乎一定有回邊（`D -- 否 --> B` 的重做迴圈）。先 DFS 找出回邊並在分層時忽略，否則最長路徑會無限遞迴 |
+| 長鏈折行 | AI 產的 as-is 常是 9–12 個節點的長鏈，不折行會排成 2000px 寬的一直線。`WRAP_RANKS=4` 折成格狀，而且**蛇行**（偶數帶由左而右、奇數帶由右而左），折行處才會是短的垂直跳接而不是橫跨整張圖的對角線 |
+| 已排好的位置 | `auto_layout()` 只動 `placed=False` 的節點。使用者拖過的位置不能因為多加一個節點就被打亂 —— 那會讓人不敢碰編輯器 |
+| 連線繞行 | 直線會穿過第三個節點時改走弧線。判斷用**實際幾何**（`_bow_for`）而不是「是不是回邊」：使用者拖動之後，原本安全的直線也可能開始穿過別人 |
+| 互動方式 | 連線做成**模式**（按「連線」→ 點起點 → 點終點），不做拖曳端點。使用者是 HR，拖端點在觸控板上很難拉準，失敗時又沒有提示 |
+| Undo | 用整份序列化的字串當快照。節點數不多（實測 8–12），比維護命令物件簡單，而且**不可能有漏記錄的操作** |
+| 匯出 | Markdown 保留 Mermaid 原始碼（GitHub 會自己渲染）；HTML / DOCX / PDF 內嵌 PNG。PDF 走 `to_qt_preview`，實測 **QTextDocument 吃 data URI 的 `<img>`**，不必註冊 resource |
+| 降級 | `export/flow_image.py` 的所有失敗都靜默回 None／空字串。`render.py` 會在沒有 GUI 的情境被呼叫（`tools/report.py`），畫不出來就退回原始碼。**降級可以，掉內容不行** |
+
+驗收跑 `python tools/uitest_flow.py`：它會驗每一項編輯操作之後
+「序列化回去再讀出來還是同一張圖」。
+
 ### 順帶：PDF 匯出不要走 Word COM
  
 `pywin32` + `win32com.client` 開 Word 另存 PDF 看似省事，但需要機器真的裝了 Word、
@@ -621,6 +757,13 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 換模型後 `p0_terms` 只收到「Reasoning...」半截內容 | 完成判定只靠文字穩定，模型思考期間文字不變被誤判為結束 | 接上 `stop_button`，雙條件判定（§5.4a） |
 | 指定了 Opus，實際整條 pipeline 跑在預設模型上 | 開新對話會整頁重載，模型被重設 | `_new_conversation()` 結尾呼叫 `_ensure_model()` |
 | 「不必要」被判成「必要」 | 優先級用包含比對，命中了否定詞後面的字 | 命中位置前緊接否定詞就跳過 |
+| 字級調到「大」以上時 Upload 的輸入框只剩一條線、文字被切掉上下半截 | Upload 頁沒有捲動區。卡片需要的高度超過視窗時，**Qt 會把子 widget 壓到 minimum 以下且不拋任何錯誤**（實測 1440x900 / 縮放 1.3 時 QLineEdit 只剩 8px，一行字需要 26px） | `w_upload.py` 包一層 `QScrollArea(widgetResizable=True)`；`tools/uitest_scale.py` 守住 |
+| Export 頁加了第六種格式之後，縮放 1.3 起六個格式名稱全部被壓扁 | 左欄（FORMAT + OPTIONS 兩張卡片）沒有捲動區，與 Upload 頁同一個根因。**加一列就踩到，而且既有的五列一起被壓** | 左欄包 `QScrollArea`。新增任何一列選項之後都要重跑 `tools/uitest_scale.py` |
+| 縮放 1.5 時 TopBar 的 Save / New 完全按不到 | QLabel 的最小寬度就是完整文字寬度，專案標題一長就把同列右邊的按鈕推出視窗外 | `ElidedLabel`（水平策略 `Ignored` + `elidedText`）。**只用在標題，不用在「示範模式」警示** —— 警示被截成空字串等於警示消失 |
+| 離屏截圖驗收完全看不出上面兩個問題 | `QT_QPA_PLATFORM=offscreen` 在多數機器上 `QFontDatabase().families()` 是**空的**，QFontMetrics 退化成 `height == pixelSize`、每個字 advance 都等於字級 —— 所有「放不放得下」的量測全部失真 | `tools/uitest_scale.py` 走真實平台外掛，並在字型庫為空時**直接失敗**而不是假裝通過 |
+| 帶附件跑 pipeline 時 `IndexError: list index out of range` | `split_across_lines()` 的 `for j in range(i, min(i + span, len - 1) + 1)` 讓 j 走到最後一行，下一行 `doc.lines[j + 1]` 就越界。**既有的潛伏 bug**，逐字稿夠長很少踩到，附件常常只有幾行就必踩 | 上界改成 `len - 2`，留一行給 `j + 1` |
+| 佐證顯示成一團亂碼（quote 跑到 speaker 欄） | `Evidence` 新增 `source_id` 當第一個欄位後，`Evidence(ref, speaker, quote, True)` 這種**位置參數**整排錯位，而且完全不拋錯 | 全部改具名參數。dataclass 加欄位時一律先搜尋位置參數的建構點 |
+| Teams 匯出的逐字稿發言者全部落空 | `_parse_vtt()` 先 `re.sub(r"<[^>]+>", "")` 才比對發言者，Teams 的 `<v Karen Chen>` voice span 被整個吃掉。不報錯，只是 `doc.speakers` 剩 1 個、每則 evidence 都缺 speaker | `_VTT_VOICE_RE` 先取出 voice span 的發言者再剝標籤 |
  
 ---
  
@@ -634,6 +777,9 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 |---|---|---|
 | `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（143 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
+| `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**。走真實平台外掛 | 動到版面、間距、字級後 |
+| `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
+| `tools/uitest_attachment.py` | **附件的個資遮罩（反向驗證）** / 來源分流 / 完整度降級 / 匯出標示 | 動到 `core/pii.py`、`core/attachment.py` 或任何遮罩規則後 |
 | `tools/sync_context.py` | 文件單一權威來源，`--check` 可驗是否落後 | 改完 CLAUDE.md |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |
 | `tools/report.py` | 把一次執行壓成可貼上的診斷報告 | 每次真實跑完 pipeline |
@@ -645,13 +791,25 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 - 改完一律 `python3 -m compileall -q .`，再跑 `python3 tools/selfcheck.py`。
   **compileall 只抓語法錯誤，抓不到 NameError 與漏掉的 import**，
   所以還要 `python -c "import ai.engine, ai.tgenie, ui.app"` 真的載入一次。
+- **離屏截圖有一個致命盲點**：offscreen plugin 在多數機器上一個字型都沒有
+  （`QFontDatabase().families()` 為空），此時 QFontMetrics 全部失真，
+  **「文字放不放得下」這一整類 bug 完全量不到**，截圖上也看不出來（字是空白的）。
+  所以動到版面之後，`shoot.py` 之外**一定要再跑 `tools/uitest_scale.py`**，
+  那支刻意不走 offscreen。兩者是互補的，不是二選一。
 - **離屏截圖驗收**：`QT_QPA_PLATFORM=offscreen python3 tools/shoot.py` → `shots/01..13.png`。
-  UI 改動後必須重跑並逐張目視。加了 UI 縮放後也要跑 `--scale 1.3` 確認沒有截斷。
+  UI 改動後必須重跑並逐張目視（14 張，第 14 張是流程圖編輯器）。
+  加了 UI 縮放後也要跑 `--scale 1.3` 確認沒有截斷。
   截圖腳本**必須接 `terms_proposed` signal**，否則 pipeline 會卡在 Terms 關卡。
 - 像素驗證：對可疑區域直接取樣顏色（`PIL.Image.getpixel`），比肉眼可靠——
   §8 第一列的灰色色塊就是這樣才確認的。
-- 測完清 `workspace/`、`runs/`、`__pycache__/`。
+- **每一支 uitest 都有一個「它在守什麼」的理由，改動前先讀它的 docstring**：
+  `uitest_scale` 守「文字放不放得下」、`uitest_flow` 守「圖與文字只有一份真相」、
+  `uitest_attachment` 守「個資有沒有遮乾淨」。這三類 bug 的共同點是
+  **不會拋任何錯誤**，所以只能靠工具攔。
+- 測完清 `workspace/`、`runs/`、`__pycache__/`、`shots/`。
 - Mock 供應者可完整跑通整條 pipeline，不需要網路或 t-Genie。
+  Mock 資料刻意包含「只有文件佐證」的欄位（`nfr_availability`），
+  否則離屏驗收永遠看不到「未經訪談確認」那條路徑長什麼樣。
 ### 新增功能時，同時更新 selfcheck
  
 每加一項功能就在 `tools/selfcheck.py` 的 `CHECKS` 加一行標記字串。
@@ -769,6 +927,14 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | 打包 | `.spec` + `build.bat` |
 | 驗收工具 | selfcheck（含跨檔案契約檢查）/ shoot / report / i18n_scan / bundle / doc_probe |
 | Regenerate | **已決定不做**，按鈕已移除 |
+| **即時錄音（會中）** | **已決定不做**，理由見 §11.4。要做也是 3.0 做 |
+| **產品定位與輸入邊界** | §11。錄音／附件的取捨已定案，含 §1 鐵則 13 |
+| **UI 縮放裁切** | Upload 捲動區 + `ElidedLabel` + `tools/uitest_scale.py`（§8） |
+| **Processing 的 ACTIVITY 雙層** | 預設「進度」給使用者，可切「技術細節」給我們。偏好會記住 |
+| **Teams 逐字稿** | `<v Speaker>` voice span 的發言者（§8）。公司的 ASR 就是 Teams |
+| **流程圖編輯器（M4）** | `core/mermaid.py` + `flow_canvas` + `flow_editor`，四種匯出都內嵌圖（§7.1） |
+| **參考附件** | `core/attachment.py` + `core/pii.py`，7 種格式；來源分流、完整度降級、匯出標示（§11.5、§11.6） |
+| **表格式個資遮罩** | 依欄位標題整欄遮罩。**這是附件功能的前置條件，已完成** |
  
 ### 待辦
  
@@ -793,30 +959,267 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
    - **（本體）補規則**：依 `doc.language` 套用對應國別的 `MASK_RULES`，
      並寫一支遮罩驗收工具，讓 DPO 看得到具體證據而不是口頭保證。
 
-   **決策未定** —— 先擋還是先補需要使用者拍板。在拍板之前，
-   請不要讓任何海外同仁拿到這支程式。
+   **已拍板（2026-08-30）：先不做，現階段測試範圍限台灣。**
+   `MASK_RULES` 的台灣規則對中文逐字稿有效，所以在台灣範圍內不擋。
+   **但這不是「已解決」，是「範圍還沒到」** —— 條件一旦改變就要立刻回頭做：
+   任何一位 ESMC / JASM 同仁要拿到這支程式之前、
+   或是要開放參考附件之前（見下面第 3 項），先補規則或先擋門，二擇一。
 
-3. **日德文翻譯**
+   **表格式個資已處理（2026-08-30）：** `core/pii.py` 的 `HEADER_PII`
+   依欄位標題整欄遮罩（姓名 / 員編 / 分機 / Email / 地址 / 薪資…），
+   `tools/uitest_attachment.py` 用**反向驗證**把關（確認原文的姓名與分機
+   不再出現在輸出裡，而不是只確認代號有出現）。Upload 頁會直接顯示
+   「整欄遮罩：姓名、員工編號、分機」，DPO 看得到具體證據。
+
+   **還沒處理的是國別格式**：`HEADER_PII` 只列中文與英文欄位標題，
+   德日文的「Name」「氏名」沒有列。海外同仁要用之前必須補齊 ——
+   **不要現在偷偷加半套**，補就補完整並同步補進 `uitest_attachment.py`。
+
+3. **附件的剩餘部分**（本體已完成，見 §11.5）
+   - **掃描件 PDF**：整頁是圖時會拋「讀不到任何文字」並請使用者改附可複製
+     文字的版本。要做 OCR 就要背 tesseract，**先確認真的有人需要再說**。
+   - **`subgraph` 之外的 Mermaid**、以及附件內的圖表：目前只取文字。
+   - **訪談大綱的 DOCX / PDF 版本**：目前只有 Markdown。要帶進會議室的話
+     多數人會想要能列印的版本，但那要先確認真的有人這樣用。
+
+4. **Teams 逐字稿實測**（原本的「`Transcriber` 抽象 + 音檔匯入」已大幅縮小）
+   **公司已有 ASR：Teams。** 所以不需要自建 STT、不需要 `Transcriber` 抽象、
+   不需要把 Whisper 模型塞進 exe —— 這一項從「一個模組」縮成「一次驗證」。
+   `<v Speaker>` voice span 的解析已實作（§8），但**只在合成樣本上驗過**；
+   要拿一份真的 Teams 匯出 `.vtt` 跑一次，確認發言者數量與行號都對。
+   Teams 有做講者分離，原本最大的風險（diarization，見 §11.4）因此消失。
+
+5. **日德文翻譯**
    `config/i18n/{ja,de}.json` 是空骨架（94 條）。**現在就可以寄給 JASM / ESMC 同仁填**，
    不必等打包。空著不會壞，會回退顯示繁中。
-4. **Terms 確認關卡的逾時保護**
+6. **Terms 確認關卡的逾時保護**
    worker 無限期阻塞等待使用者。離座太久會導致 SSO 過期。
-5. **詞表管理介面**
+7. **詞表管理介面**
    守門擋得掉子字串、否定詞、常用語，擋不掉「AI 猜錯專有名詞而使用者剛好也沒發現」。
    目前只能手動編輯 JSON。
-6. **多語的剩餘部分**
+8. **多語的剩餘部分**
    Mock 假資料與範例逐字稿仍是中文（英文版 `sample_transcript_en.txt` 已有）。
-7. **流程圖編輯器移植**（M4 核心）
-   讓 AI 產的 to-be Mermaid **回灌成可編輯流程圖**，形成閉環（見 §7）。
-   完成後 DOCX / PDF 才能內嵌流程圖。
-8. **beta 回饋處理**
+9. **流程圖：subgraph 與泳道**
+   `core/mermaid.py` 目前看到 `subgraph` 會回 `None`（退回文字編輯，內容不會掉）。
+   AI 產出的流程若開始出現泳道，這一項就會變成常態阻礙，屆時再補。
+   **不要為了支援它而放寬 `parse()` 的失敗判定** —— 寧可退回文字，
+   也不要把看不懂的語法默默吃掉一半。
+10. **beta 回饋處理**
    請使用者附上 `--report` 的輸出。
-## 11. 一句話給接手者
+## 11. 產品定位與輸入邊界（2.x vs 3.0）
+
+> 這一節回答的是：「使用者不一定每次都有訪談逐字稿，那能不能加錄音、加附件？」
+> **決策已定案，不要重新開放討論**；要推翻請連同這裡的理由一起改掉，
+> 不要只加功能不改文件 —— 這個專案就是因為那樣吃過大虧。
+
+### 11.1 這個工具賣的是什麼
+
+不是「產出 URD」，是**「每一個欄位都能按圖索驥回到某個人在某一刻說的某一句話」**。
+§1 鐵則 5（source 誠實）、鐵則 6（能本地驗的就不問 AI）、鐵則 7（AI 不得改寫逐字稿）、
+以及 `core/evidence.py` 的四級判定，全部只服務這一件事。
+
+所以評估任何新輸入時，唯一該問的問題是：
+
+> **它會不會讓「可追溯」這個承諾變弱，而使用者看不出來？**
+
+「看不出來」是重點。**變弱但講清楚，是誠實的降級；變弱而畫面照舊，是詐欺。**
+下面每一條判定都是這句話推出來的。
+
+### 11.2 2.x 與 3.0 是兩個產品，不是兩個版本
+
+| | **URD Studio 2.x** | **3.0 Agentic** |
+|---|---|---|
+| 工作單元 | 一份既有素材 | 一場對話 |
+| 承諾 | **可追溯性** —— 每個字都有出處 | **覆蓋度** —— 該問的都問到了 |
+| 人的角色 | 人訪談、AI 分析 | AI 訪談、人審 |
+| 失敗長相 | 引文對不上 → 本地驗證抓得到 | 問偏／誘導 → 只有事後才知道 |
+
+**失敗模式不同，這才是它們必須分家的根本理由**，比 UI 差異重要得多。
+2.x 的失敗可以被決定性地檢出，3.0 的不行 —— 混在一起做，
+會讓 2.x 好不容易建立的信任被 3.0 的失敗模式拖下水。
+
+兩代之間**已經有現成的介面**：P4 產出的 `Open Questions / Interview Strategy`。
+2.x 說「你缺這些，去問」，3.0 自己去問。
+**不要把 3.0 的形狀提前塞進 2.x**，也不要因為 3.0 要來了就停止改善這條介面 ——
+那正是 2.x 交給 3.0 的東西。
+
+### 11.3 界線：入口可以多，狀態只能有一份
+
+讓工具變成系統的不是入口數量，是**跨次執行的狀態累積**。因此有 §1 鐵則 13：
+
+> **一份 URD = 一次執行 = 一組自足的證據集。**
+> 所有輸入在該次執行內被完整讀入並落盤，不跨執行保留、不建索引、不檢索。
+
+| 想加的東西 | 判定 |
+|---|---|
+| 音檔匯入（單次轉檔） | ⭕ 換個入口，資料模型不動 |
+| 參考附件（單次讀入、可被引用） | ⭕ 但有前置條件，見 §11.5 |
+| 文件庫／語料庫（上傳過的留著給下次用） | ❌ 這是系統 |
+| RAG 檢索 | ❌ 這是系統，而且無法本地驗證（違反鐵則 6） |
+| 專案清單、需求庫、跨 URD 比對、版本樹 | ❌ 這是系統 |
+
+`config/glossary.json` 是唯一的例外，而它能被容忍**正是因為它是決定性的查表，
+不是知識** —— 它不參與生成，只做本地字串取代（§4.1），同一份輸入跑兩次結果相同。
+**不要拿它當「別的東西也可以累積」的先例。**
+
+### 11.4 錄音：音檔匯入 ⭕、即時錄音 ❌
+
+這是兩件事，必須分開判：
+
+| | 音檔匯入（會後） | 即時錄音（會中） |
+|---|---|---|
+| 對追溯鏈 | 零傷害 —— 產物還是逐字稿 | 同上，但多一整組風險 |
+| 相對現況的價值 | 省掉使用者手動轉檔 | **相對音檔匯入，多零** |
+| 判定 | ⭕ 排在打包與 PII 之後 | ❌ **不做** |
+
+即時錄音只有在「AI 一邊聽一邊決定下一題要問什麼」時才有價值 —— 那就是 3.0。
+單純把轉檔時機從會後移到會中，換來的是音訊裝置權限、當機丟失整場會議、
+以及一個必須常駐的 UI。**這是純負債**，和 §7 拒絕 WebEngine 同一個邏輯：
+別為了一個「更好解法已經在路上」的需求，先付一筆之後會變成廢墟的投資。
+
+音檔匯入則有一個會打穿核心價值的細節，**落地前必須先確認**：
+
+> **`speaker` 是 evidence 的一部分。** 會議室單支麥克風出來的 ASR 逐字稿
+> **沒有講者分離**，`core/transcript.py` 的 `_SPEAKER_RE` 會全部落空 ——
+> Upload 頁的「N 位發言者」顯示 1，而 P1 抓到的每一則 evidence 都缺 speaker。
+> 追溯鏈當場少一半，**而且不會報錯**。
+
+**已確認（2026-08-30）：公司用 Teams，而 Teams 有講者分離。**
+這讓自建 STT 的整個分支不必走 —— 只要能正確吃 Teams 的 `.vtt` 就結束了
+（`<v Speaker>` 的解析見 §8）。下面第 2–4 點保留，是為了萬一哪天
+Teams 這條路走不通時，不必重新推導一次結論。
+
+diarization 是本地 STT 最弱的一環。所以順序是：
+
+1. **先問公司有沒有現成 ASR**（Teams 會議逐字稿、內部語音服務）。
+   有的話什麼都不用寫 —— Teams 匯出的 `.vtt` 已經支援，而且它有講者標記。
+2. 真要自建，**只能本地跑**（例如 faster-whisper + 另外的 diarization）。
+   把整場會議錄音送雲端 STT，是比「逐字稿送 t-Genie」大一個量級的合規事件。
+3. 自建就**做成 side-car 而非塞進 exe**：偵測到模型檔才啟用。
+   模型 200–800MB，而 `URD_Studio.spec` 連 Playwright driver 都還沒在乾淨機器
+   驗過（§10 第 1 項），不要再疊。
+4. 介面照 `AIProvider` 的樣子開一個 `Transcriber` 抽象。
+   **現在就開，實作可以晚做** —— 這樣未來換 ASR 是一行不改。
+
+### 11.5 參考附件：真正有價值，也真正危險
+
+要分兩種，性質完全不同：
+
+- **(a) 沒有訪談，只有一份舊 SOP** —— 這才是使用者真正的痛點。
+- **(b) 有訪談，另外附一份 Excel 欄位清單／流程圖** —— 這是補充。
+
+**危險在於：SOP 告訴你「流程現在長什麼樣」，不告訴你「誰需要改成什麼」。**
+這是兩個不同的認知範疇。讓 AI 從 SOP 直接產 Requirement，你會得到一份
+**看起來完整、每一條都有引文、實際上沒有任何人要求過**的 URD ——
+比空白危險得多，因為它掛著 `Extracted / 信心高` 的綠標。
+本質上就是鐵則 5 被打穿，只是打穿的位置從「欄位」升到「整份文件」。
+
+> **已實作（2026-08-30）。** 下面描述的是實際行為，不是計畫。
+> 資料結構見 §3.6，pipeline 見 §4.1b，驗收跑 `tools/uitest_attachment.py`。
+
+**做法：附件是 evidence 來源，不是 prompt context。**
+把附件內容當背景塞進提示詞是最省事也最錯的做法 —— 那樣產出無法本地驗證，
+等於在追溯鏈上開一個洞（違反鐵則 6）。正確的做法是讓它成為**可被引用、
+可被本地比對**的第二份正典文字。`core/schema.py` 的最小誠實改法：
+
+```python
+@dataclass
+class Source:
+    id: str          # "T1" / "D1"
+    kind: str        # interview | document
+    title: str       # 檔名
+
+@dataclass
+class Evidence:
+    source_id: str = "T1"   # 新增；預設值讓既有 .urdproj 直接相容
+    line_ref: str = ""      # interview: L0142 / document: p4 §3.2
+    speaker: str = ""       # document 恆空
+    quote: str = ""
+    verified: bool = True
+```
+
+關鍵是 **`core/evidence.py` 的驗證邏輯完全不用改** —— 它做的是拿引文比對
+一份「AI 沒改過的正典文字」，SOP 也是正典文字。鐵則 6、7 原封不動成立。
+這正是這個擴充安全、而「塞進 prompt」不安全的原因。
+
+UI 上：`document` 來源用**第三種顏色**（現有只有 Extracted 綠／Inferred 琥珀），
+而且**只有 document evidence 的 Requirement 必須標「未經訪談確認」**。
+
+### 11.6 產出的宣稱強度必須跟著輸入變
+
+這是 §11.5(a) 的答案，也是整節最重要的一條規則：
+
+| 輸入 | 產出叫什麼 | 完整度統計 |
+|---|---|---|
+| 訪談逐字稿（可帶附件） | **URD** | 現況不變 |
+| 只有文件、沒有訪談 | **URD 草稿 ＋ 訪談大綱** | 章節標「待訪談確認」，不計入 filled |
+
+沒有訪談時，工具要**明講**它產不出 URD，改交付一份
+「已從 SOP 摸清 as-is，以下 N 個問題必須問人」的東西。
+這不是降級，是把 P4 的 `Open Questions / Interview Strategy`
+從附屬升級成主產出 —— 而那剛好就是 3.0 的輸入（§11.2）。
+
+**不准做的事：在沒有訪談的情況下，讓畫面看起來和有訪談時一樣。**
+那正是 §11.1 說的「變弱而畫面照舊」。
+
+**已實作的部分（2026-08-30）**：
+
+| 機制 | 位置 |
+|---|---|
+| 只有文件佐證的欄位**不計入 filled**，改記 `unconfirmed` | `core/completeness.py` |
+| 欄位卡片標「未經訪談確認」（靛色，與綠／琥珀區隔） | `ui/tab_urd.py` |
+| 佐證卡片標「參考文件」並顯示來源檔名 | `ui/tab_urd.py`、`ui/theme.py` |
+| Markdown / HTML 匯出標「（未經訪談確認）」，佐證署名寫來源檔名 | `export/render.py` |
+| 只有附件時按鈕改成「產生 URD 草稿」並預先說明產出是什麼 | `ui/w_upload.py` |
+| **訪談大綱**是獨立的匯出格式，不是 URD 的附錄 | `export/render.to_outline_markdown` |
+| Export 頁在沒有訪談時明講「真正可以帶去用的是訪談大綱」 | `ui/w_export.py` |
+
+### 11.6a 訪談大綱：2.x 交給 3.0 的那份東西
+
+沒有訪談時，工具產不出 URD，能交付的是**「已從文件摸清什麼 ＋ 還必須問人什麼」**。
+這份東西刻意不叫「追問清單」（那個名字聽起來像 URD 的附屬品），
+而且它的內容分成**兩層並且標明出處**：
+
+| 層 | 來源 | 為什麼要分開 |
+|---|---|---|
+| 一、必問 | `outline_gaps()` **本地計算** | 哪些欄位空的、哪些只有文件佐證，是純字典查詢。交給 AI 的話同一份輸入跑兩次會給出不同清單，而使用者一旦發現「該問的問題每次都不一樣」，這份大綱就沒有人會用了（鐵則 6） |
+| 二、AI 建議追問 | `analysis.strategy` | 質性的題目，AI 擅長，但要標明是建議 |
+
+**Analysis 分頁的按鈕與 Export 頁的 outline 是同一個函式。** 兩個入口產出不同
+內容的話，使用者不會知道該信哪一份。
+
+順帶修掉一個判斷漏洞：`evidence_kinds()` 在來源對不到時，原本一律退回
+`interview`。**只有文件的執行裡，任何宣稱 `T1` 的佐證都不可能是真的** ——
+退回 interview 會讓畫面顯示 5/6 Sections Filled，正是本節禁止的事。
+現在的規則是：`sources` 空的（舊專案檔）才退回 interview，
+`sources` 有值卻對不到就往「需要確認」那一側靠。修正後同一份 SOP 顯示
+**0/6 Sections Filled · 21 待訪談確認**。
+
+### 11.7 落地順序（與 §10 一致）
+
+1. Windows 打包實測 —— beta 唯一阻塞項，先做完。
+2. PII 硬性擋門 —— **附件功能的硬前置**，理由見 §10 第 2 項。
+3. `Source` 抽象 ＋ 附件 ＋ 產出降級（§11.5、§11.6）—— 三件一起做，缺一不可。
+4. `Transcriber` 抽象；音檔匯入視公司現成 ASR 而定（§11.4）。
+
+---
+
+## 12. 一句話給接手者
  
 守住鐵則（**provider 抽象不可繞過**、**Playwright sync + 單執行緒、不引入
 nest-asyncio**、**source 誠實標註**、**能本地驗證的就不要問 AI**、**AI 不得改寫逐字稿**、
 **objectName 限定樣式 + 子 QLabel 重置**、**不裝 WebEngine**、
-**可寫檔案一律走 `user_dir()`**）；
-改完依序跑 `compileall` → `tools/selfcheck.py` → `tools/shoot.py` 逐張目視驗收，
-並記得把新功能加進 selfcheck 的檢查表；
+**可寫檔案一律走 `user_dir()`**、
+**一份 URD 一次執行、不跨執行累積狀態**、
+**Mermaid 文字是流程圖的唯一真相**、
+**文件不得產出痛點與需求，而且要本地把關不是只寫提示詞**）；
+
+這些鐵則有一個共同點，值得單獨講一次：
+
+> **它們防的都是「不會拋錯」的失敗。** 圖與文字不同步、個資沒遮乾淨、
+> 文件被當成需求、完整度把沒人確認過的東西算成完成 —— 這四件事發生時，
+> 程式一切正常，測試全綠，使用者拿著一份看起來很漂亮的文件去見主管。
+> 這就是為什麼 `tools/` 底下那六支腳本不是可選的。
+
+改完依序跑 §0.2 的驗收順序，並記得把新功能加進 selfcheck 的檢查表；
 下一個里程碑是 §10 的第 1 項（Windows 打包實測），那是 beta 發布的唯一阻塞項

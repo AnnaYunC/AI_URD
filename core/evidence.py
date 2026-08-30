@@ -13,9 +13,9 @@ AI 宣稱某句話出自 L0015，這件事**必須在本地驗證**，理由同 
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from .schema import Evidence
+from .schema import Evidence, resolve_source
 from .transcript import TranscriptDoc
 
 NEARBY_WINDOW = 3
@@ -66,7 +66,9 @@ def split_across_lines(ev: Evidence, doc: TranscriptDoc,
     for i in starts:
         if i is None or i + 1 >= len(doc.lines):
             continue
-        for j in range(i, min(i + span, len(doc.lines) - 1) + 1):
+        # 上界要留一行給 doc.lines[j + 1]。原本寫 len-1 會讓 j 走到最後一行，
+        # 下面取 j+1 就越界 —— 短文件（附件常常只有幾行）一定踩得到。
+        for j in range(i, min(i + span, len(doc.lines) - 2) + 1):
             head = _norm(doc.lines[j].text)
             # 找出 quote 的前綴中，最長能落在這一行的部分
             cut = 0
@@ -79,11 +81,18 @@ def split_across_lines(ev: Evidence, doc: TranscriptDoc,
             tail = q[cut:]
             nxt = _norm(doc.lines[j + 1].text)
             if len(tail) >= 4 and tail in nxt:
+                # **一律用具名參數。** Evidence 加了 source_id 之後，
+                # 位置參數會整排錯位（quote 變成 speaker），而且不會拋錯 ——
+                # 只會讓佐證顯示成一團亂碼。
                 return [
-                    Evidence(doc.lines[j].ref, doc.lines[j].speaker,
-                             ev.quote[:_raw_cut(ev.quote, cut)].strip(), True),
-                    Evidence(doc.lines[j + 1].ref, doc.lines[j + 1].speaker,
-                             ev.quote[_raw_cut(ev.quote, cut):].strip(), True),
+                    Evidence(source_id=doc.source_id, line_ref=doc.lines[j].ref,
+                             speaker=doc.lines[j].speaker,
+                             quote=ev.quote[:_raw_cut(ev.quote, cut)].strip(),
+                             verified=True),
+                    Evidence(source_id=doc.source_id, line_ref=doc.lines[j + 1].ref,
+                             speaker=doc.lines[j + 1].speaker,
+                             quote=ev.quote[_raw_cut(ev.quote, cut):].strip(),
+                             verified=True),
                 ]
     return None
 
@@ -150,6 +159,44 @@ def verify_list(items: List[Evidence], doc: TranscriptDoc) -> Tuple[List[Evidenc
             ev.verified = False
         else:
             ev.verified = True
+        out.append(ev)
+    return out, stats
+
+
+def verify_all(items: List[Evidence],
+               docs: Dict[str, TranscriptDoc]) -> Tuple[List[Evidence], dict]:
+    """多來源版本：把每一則 evidence 送去它自己的那份正典文字比對。
+
+    參考附件跟逐字稿走**完全相同**的驗證邏輯 —— 兩者都是「AI 沒改過的、
+    有行號的文字」，差別只在 speaker 恆空。刻意不為附件另寫一套：
+    兩套驗證邏輯遲早會不一致，而不一致的那一天沒有人會發現。
+
+    來源找不到時（AI 掰了一個不存在的 source_id）判定為未驗證，
+    **不要退回去比對逐字稿** —— 那會讓一則來源錯誤的引文看起來像通過。
+    """
+    stats = {VERIFIED_EXACT: 0, VERIFIED_NEARBY: 0, VERIFIED_FAILED: 0,
+             VERIFIED_SPLIT: 0}
+    by_source: Dict[str, List[Evidence]] = {}
+    orphan: List[Evidence] = []
+    for ev in items or []:
+        sid = resolve_source(ev.source_id, ev.line_ref)
+        ev.source_id = sid
+        if sid in docs:
+            by_source.setdefault(sid, []).append(ev)
+        else:
+            orphan.append(ev)
+
+    out: List[Evidence] = []
+    for sid, group in by_source.items():
+        fixed, st = verify_list(group, docs[sid])
+        for ev in fixed:
+            ev.source_id = sid
+        out.extend(fixed)
+        for k in stats:
+            stats[k] += st.get(k, 0)
+    for ev in orphan:
+        ev.verified = False
+        stats[VERIFIED_FAILED] += 1
         out.append(ev)
     return out, stats
 

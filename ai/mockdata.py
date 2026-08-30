@@ -331,8 +331,17 @@ ROLES_NFR = {
     "nfr_performance": {
         "value": "一般查詢與表單送出應於 5 秒內完成；看板於 200 筆進行中案件下載入時間不超過 3 秒。",
         "source": "inferred", "confidence": "low", "evidence": []},
+    # 這一欄刻意只有文件佐證（D1-）：示範模式必須示範得出「待訪談確認」
+    # 的樣子，否則離屏驗收永遠看不到那條路徑。內容取自 samples/sample_sop.md。
     "nfr_availability": {
-        "value": "", "source": "missing", "confidence": "low", "evidence": []},
+        "value": "核准紀錄應保存五年供內部稽核查閱；薪資欄位僅限 HR 薪酬與用人主管檢視。",
+        "source": "extracted", "confidence": "medium",
+        "evidence": [
+            {"source_id": "D1", "line_ref": "D1-0014", "speaker": "",
+             "quote": "核准紀錄應保存五年，供內部稽核查閱"},
+            {"source_id": "D1", "line_ref": "D1-0008", "speaker": "",
+             "quote": "薪資相關欄位僅限 HR 薪酬與用人主管檢視"},
+        ]},
 }
 
 REVIEW = {
@@ -401,3 +410,40 @@ REVIEW = {
         ["例外核准", "薪資或條件超出既定範圍時所需的額外核准路徑"],
     ],
 }
+
+
+# 參考附件的擷取結果（示範模式）。行號用 D1- 前綴，對應
+# samples/sample_sop.md 的行序；pain_points 與 to_be_wants 刻意留空 ——
+# 文件產不出需求，這一點在示範資料裡也必須是真的。
+DOC_FACTS = [
+    {
+        "pain_points": [],
+        "as_is_steps": [
+            {"text": "招募專員填寫 Offer 申請單並附薪資試算表",
+             "evidence": [{"line_ref": "D1-0004", "speaker": "",
+                           "quote": "招募專員填寫 Offer 申請單並附上薪資試算表"}]},
+            {"text": "用人主管於三個工作天內完成核准",
+             "evidence": [{"line_ref": "D1-0005", "speaker": "",
+                           "quote": "用人主管應於三個工作天內完成核准"}]},
+        ],
+        "to_be_wants": [],
+        "quant": [
+            {"text": "核准時限三個工作天",
+             "evidence": [{"line_ref": "D1-0005", "speaker": "",
+                           "quote": "用人主管應於三個工作天內完成核准"}]},
+        ],
+        "roles": [{"role": "用人主管", "note": "核准者"}],
+        "nfr_signals": [
+            {"category": "security", "text": "薪資資料僅限 HR 薪酬與用人主管檢視",
+             "evidence": [{"line_ref": "D1-0008", "speaker": "",
+                           "quote": "薪資相關欄位僅限 HR 薪酬與用人主管檢視"}]},
+        ],
+        "constraints": [
+            {"text": "超出級距須經處長級以上核准",
+             "evidence": [{"line_ref": "D1-0006", "speaker": "",
+                           "quote": "薪資超出級距者須另經處長級以上核准"}]},
+        ],
+        "decisions": [],
+        "open_questions": [{"text": "文件未載明派遣人員是否適用同一流程"}],
+    },
+]

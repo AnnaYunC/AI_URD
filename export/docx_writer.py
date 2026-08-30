@@ -13,6 +13,7 @@ import os
 from typing import List, Optional
 
 from core import completeness
+from core import mermaid
 from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
 
@@ -214,6 +215,35 @@ def _clear_borders(table):
     tblPr.append(borders)
 
 
+def _flow(doc, text: str):
+    """流程圖插成圖片。畫不出來就退回 Mermaid 原始碼 —— 降級可以，掉內容不行。
+
+    寫成暫存檔再 add_picture：python-docx 也吃 file-like，但暫存檔在
+    圖片壞掉時比較容易查（檔案還在，可以直接開來看）。
+    """
+    from export import flow_image
+
+    raw = flow_image.png_bytes(text)
+    if not raw:
+        _para(doc, mermaid.strip_layout(text), size=8, color=C_MUTED)
+        return
+    import tempfile
+    from docx.shared import Inches
+
+    fd, path = tempfile.mkstemp(suffix=".png")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(raw)
+        doc.add_picture(path, width=Inches(6.2))
+    except Exception:                                       # noqa: BLE001
+        _para(doc, mermaid.strip_layout(text), size=8, color=C_MUTED)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def _quote(doc, ev):
     from docx.shared import Pt
     p = doc.add_paragraph()
@@ -276,7 +306,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
                 elif fs.kind == "table":
                     _table(d, fs.columns or [], f.value)
                 elif fs.kind == "mermaid":
-                    _para(d, str(f.value), size=8, color=C_MUTED)
+                    _flow(d, str(f.value))
                 else:
                     _para(d, str(f.value))
                 if with_evidence:
@@ -350,8 +380,8 @@ def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
             _bullets(d, items, ordered)
 
         if r.flow_mermaid:
-            _overline(d, "Flow (Mermaid)")
-            _para(d, r.flow_mermaid, size=8, color=C_MUTED)
+            _overline(d, "Flow")
+            _flow(d, r.flow_mermaid)
 
         if with_evidence:
             for e in r.evidence:

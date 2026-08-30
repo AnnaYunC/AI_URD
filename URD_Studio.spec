@@ -48,6 +48,7 @@ hiddenimports += [
     "win32com.client",        # 舊版 .doc 轉檔，延遲 import
     "pythoncom",
     "olefile",                # 舊版 .doc / IRM 偵測用，延遲 import
+    "pypdf",                  # 參考附件的 PDF，延遲 import
 ]
 
 a = Analysis(

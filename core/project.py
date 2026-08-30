@@ -172,7 +172,11 @@ class Project:
             "saved_at": datetime.now().isoformat(timespec="seconds"),
             "run_dir": self.run_dir,
             "document": self.doc.to_dict(),
-            "transcript": self.transcript.to_dict(),
+            # 只有參考資料、沒有訪談時 transcript 會是 None（§11.6 的降級模式）。
+            # 存成空的 TranscriptDoc 而不是 null：讀回來的程式碼一律假設它存在，
+            # 改成 None 會在四個分頁各炸一次。
+            "transcript": (self.transcript.to_dict() if self.transcript
+                           else TranscriptDoc().to_dict()),
         }
 
     def save(self, path: Optional[str] = None) -> str:

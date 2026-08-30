@@ -6,13 +6,14 @@
 以字串比對逐項驗證。逐條 diff 套用時只要有一輪的錨點沒對上就會被靜默跳過，
 而多數缺漏不會拋錯，只會讓功能默默失效 —— 這支腳本就是為了抓那種情況。
 
-最後三項是**跨檔案契約檢查**：字串比對驗不出「兩個檔案的約定是否一致」。
+最後四項是**跨檔案契約檢查**：字串比對驗不出「兩個檔案的約定是否一致」。
 
 注意：這支驗的是「原始碼有沒有改到」，驗不到打包後的 dist 是否收齊 ——
 那件事目前靠公司環境的實測把關。
 """
 
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -179,12 +180,105 @@ CHECKS = [
     ("ui/widgets/note_card.py", "textChanged.connect(self._live_save)", "即時儲存已接線"),
     ("tools/uitest_notes.py", "拆掉 widget 之後文字仍在", "補充狀態管理的離屏測試"),
 
+    # --- UI 縮放裁切（實測：縮放 1.3 時 QLineEdit 只剩 8px）---
+    ("tools/uitest_scale.py", "def audit", "縮放裁切驗收工具"),
+    ("tools/uitest_scale.py", "QFontDatabase", "字型庫為空時要失敗而不是假裝通過"),
+    ("ui/w_upload.py", "scroll.setWidget(center)", "Upload 頁捲動區"),
+    ("ui/w_export.py", "left_scroll.setWidget(left)", "Export 左欄捲動區"),
+    ("ui/widgets/common.py", "class ElidedLabel", "過長文字截斷而非擠掉按鈕"),
+    ("ui/app.py", "self.title = ElidedLabel", "TopBar 標題可截斷"),
+
+    # --- Processing 的 ACTIVITY 雙層 ---
+    ("ui/w_processing.py", "def _render_narrative", "進度層渲染"),
+    ("ui/w_processing.py", "def _toggle_tech", "進度 / 技術細節切換"),
+    ("ui/w_processing.py", "self._render_narrative()", "進度層有被呼叫"),
+    ("core/settings.py", "show_tech_log", "技術細節偏好會記住"),
+
+    # --- Teams 逐字稿 ---
+    ("core/transcript.py", "_VTT_VOICE_RE", "Teams VTT 發言者標籤"),
+
+    # --- 流程圖編輯器（M4）---
+    # 這一組的重點全部圍繞「只有一份真相」：圖是 Mermaid 文字的視圖，
+    # 不是第二份資料。漏掉任何一條，圖與文字就會開始各走各的。
+    ("core/mermaid.py", "def parse", "Mermaid 解析"),
+    ("core/mermaid.py", "def dumps", "序列化回 Mermaid"),
+    ("core/mermaid.py", "_LAYOUT_PREFIX", "座標寫在 %% 註解裡隨字串走"),
+    ("core/mermaid.py", "def strip_layout", "匯出時可去掉座標註解"),
+    ("core/mermaid.py", "def auto_layout", "自動排版"),
+    ("core/mermaid.py", "WRAP_RANKS", "長鏈折行"),
+    ("core/mermaid.py", "back.add((u, v))", "回邊不參與分層（否則無限遞迴）"),
+    ("ui/widgets/flow_canvas.py", "def render_flow_image", "匯出用的圖片渲染"),
+    ("ui/widgets/flow_canvas.py", "def _bow_for", "連線會繞開中間的節點"),
+    ("ui/widgets/flow_editor.py", "class FlowEditorDialog", "流程圖編輯器"),
+    ("ui/widgets/flow_editor.py", "def _show_source", "原始碼逃生門"),
+    ("ui/widgets/flow_editor.py", "self._parse_failed", "看不懂時保留原文"),
+    ("ui/tab_urd.py", "def flow_preview", "卡片裡的唯讀流程圖"),
+    ("ui/tab_urd.py", "def _edit_flow", "Edit 開流程圖編輯器"),
+    ("export/flow_image.py", "def data_uri", "匯出用的 data URI"),
+    ("export/render.py", "def _html_flow", "HTML 內嵌流程圖"),
+    ("export/render.py", "def _qt_flow", "Qt 預覽與 PDF 的流程圖"),
+    ("export/render.py", "mermaid.strip_layout", "Markdown 匯出是乾淨的 Mermaid"),
+    ("export/docx_writer.py", "def _flow", "DOCX 內嵌流程圖"),
+    ("tools/uitest_flow.py", "def test_roundtrip", "流程圖往返驗收"),
+
+    # --- 參考附件（§11.5）---
+    # 這一組的第一優先是個資：附件真正會出事的不是「讀不到檔案」（會拋錯），
+    # 而是「讀到了但沒遮乾淨」—— 整欄姓名電話送進公司 Web AI，毫無錯誤訊息。
+    ("core/pii.py", "HEADER_PII", "依欄位標題整欄遮罩"),
+    ("core/pii.py", "def mask_rows", "表格遮罩"),
+    ("core/pii.py", "class Masker", "遮罩狀態與還原對照"),
+    ("core/attachment.py", "def parse_file", "附件解析"),
+    ("core/attachment.py", "_MD_SEP", "Markdown 表格走表格遮罩"),
+    ("core/attachment.py", "def _from_xlsx", "xlsx 不依賴 openpyxl"),
+    ("core/attachment.py", "def _from_pptx", "pptx 不依賴 python-pptx"),
+    ("core/attachment.py", "def _from_pdf", "PDF 解析"),
+    ("core/schema.py", "class Source", "來源資料結構"),
+    ("core/schema.py", "def resolve_source", "行號優先於 source_id"),
+    ("core/schema.py", "def is_document_only", "只有文件佐證的判定"),
+    ("core/schema.py", "def has_interview", "有沒有訪談決定產出強度"),
+    ("core/evidence.py", "def verify_all", "多來源引文驗證"),
+    ("core/evidence.py", "len(doc.lines) - 2", "跨行拆解的上界要留一行"),
+    ("core/completeness.py", "unconfirmed", "文件佐證不計入 filled"),
+    ("ai/prompts/p1_extract_doc.md", "這是一份文件，不是一場訪談", "附件專用提示詞"),
+    ("ai/prompts/p1_extract_doc.md", "一律留空陣列", "文件不得產出痛點與需求"),
+    ("ai/engine.py", "p1_extract_doc", "engine 走附件提示詞"),
+    ("ai/engine.py", "DOC_FORBIDDEN", "文件不得產出痛點與需求（本地把關）"),
+    ("ai/engine.py", "self._strip_doc_wants", "本地把關真的有被呼叫"),
+    ("ai/engine.py", "evcheck.verify_all", "engine 改用多來源驗證"),
+    ("ai/engine.py", "SRC_KIND_DOCUMENT", "engine 記錄來源種類"),
+    ("ui/w_upload.py", "def _pick_refs", "Upload 頁可加參考資料"),
+    ("ui/w_upload.py", "產生 URD 草稿", "沒有逐字稿時按鈕會改字"),
+    ("ui/theme.py", "EVIDENCE_KIND_COLORS", "佐證來源的第三種顏色"),
+    ("ui/tab_urd.py", "未經訪談確認", "只有文件佐證的欄位有標示"),
+    ("export/render.py", "def _unconfirmed_mark", "匯出標示未經訪談確認"),
+    ("export/render.py", "def outline_gaps", "訪談大綱的缺口本地計算"),
+    ("export/render.py", "def to_outline_markdown", "訪談大綱是獨立產出"),
+    ("export/render.py", "這不是 URD", "沒有訪談時大綱開宗明義講清楚"),
+    ("ui/w_export.py", "to_outline_markdown", "兩個入口共用同一份大綱"),
+    ("ui/w_export.py", "真正可以帶去用的是", "Export 頁會講清楚主產物是哪一份"),
+    ("core/schema.py", "if not self.sources else SRC_KIND_DOCUMENT",
+     "來源對不到時往「需要確認」靠，不是往 interview 靠"),
+    ("export/render.py", "def _who", "文件佐證署名寫來源檔名"),
+    ("tools/uitest_attachment.py", "不再出現在輸出裡", "遮罩用反向驗證"),
+    ("ai/engine.py", "＋ 參考資料 %d 份", "執行畫面的進度層看得到附件"),
+
     # --- 交接文件的單一權威來源 ---
     ("CLAUDE.md", "可用性 > UI/UX > 功能完整性", "repo 內的代理入口"),
     ("CLAUDE.md", "已實作，未驗證", "驗收用語紀律"),
     ("tools/sync_context.py", "LOCAL-ONLY", "文件同步工具"),
     ("AI_CONTEXT_URD_Studio.md", "進公司環境的第一次執行順序", "首次執行順序已記錄"),
     ("AI_CONTEXT_URD_Studio.md", "未遮罩的個資就已經送出去了", "PII 寫成合規曝險而非缺功能"),
+
+    # --- 產品定位與輸入邊界（§11）---
+    # 這幾條驗的是「界線有沒有寫下來」。加輸入／加功能的代理最可能踩壞的
+    # 就是這條界線，而踩壞了不會有任何錯誤訊息 —— 只會慢慢長成一個系統。
+    ("CLAUDE.md", "一份 URD = 一次執行 = 一組自足的證據集", "輸入邊界寫進代理入口"),
+    ("AI_CONTEXT_URD_Studio.md", "13. **一份 URD = 一次執行 = 一組自足的證據集。**", "鐵則 13"),
+    ("AI_CONTEXT_URD_Studio.md", "## 11. 產品定位與輸入邊界", "定位章節存在"),
+    ("AI_CONTEXT_URD_Studio.md", "變弱但講清楚，是誠實的降級", "評估新輸入的唯一準則"),
+    ("AI_CONTEXT_URD_Studio.md", "附件是 evidence 來源，不是 prompt context", "附件的正確接法"),
+    ("AI_CONTEXT_URD_Studio.md", "URD 草稿 ＋ 訪談大綱", "無訪談時產出必須降級"),
+    ("AI_CONTEXT_URD_Studio.md", "即時錄音（會中）", "即時錄音已決定不做"),
 ]
 
 
@@ -272,10 +366,37 @@ def _contract_schema_smoke():
         return ["schema 冒煙測試失敗：%s" % e]
 
 
+def _contract_doc_sync():
+    """AI_CONTEXT_URD_Studio.md 必須與外層 CLAUDE.md 同步。
+
+    上面的 CHECKS 只驗「AI_CONTEXT 裡有沒有那句話」，驗不出它是否落後於
+    權威來源。文件一落後，下一個接手的代理就會照著舊界線做事 ——
+    而那正是這支腳本存在的理由。
+
+    外層不存在（在公司環境 clone 下來）時視為通過：
+    那邊 AI_CONTEXT 本身就是權威版本。
+    """
+    outer = os.path.join(os.path.dirname(ROOT), "CLAUDE.md")
+    if not os.path.exists(outer):
+        return []
+    with open(outer, encoding="utf-8", newline="") as f:
+        want = re.sub(r"<!-- LOCAL-ONLY:START.*?<!-- LOCAL-ONLY:END -->\n*",
+                      "", f.read(), flags=re.S)
+    dst = os.path.join(ROOT, "AI_CONTEXT_URD_Studio.md")
+    have = ""
+    if os.path.exists(dst):
+        with open(dst, encoding="utf-8", newline="") as f:
+            have = f.read()
+    if have != want:
+        return ["AI_CONTEXT 落後於外層 CLAUDE.md，請跑 python tools/sync_context.py"]
+    return []
+
+
 CONTRACTS = [
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),
     ("schema 冒煙測試", _contract_schema_smoke),
+    ("交接文件同步", _contract_doc_sync),
 ]
 
 
