@@ -432,8 +432,12 @@ class RequirementTable(QFrame):
         再顯示成 AI 草稿，否則下次審核時分不出哪些已經確認過。
         """
         ed = PriorityEditor(req.priority)
-        # 首次進來時 rank 可能還是 0（舊專案檔），順手補上。
-        req.priority, req.priority_rank = ed.value(), ed.rank()
+        # **只補 rank，不要動 label。** rank 是純衍生值，補它沒有語意變化；
+        # 但把 "Must Have" 就地改寫成「必要」是在改使用者的資料，而且發生在
+        # 繪製路徑上、沒有 emit changed —— 使用者只是「看」一眼需求清單，
+        # 文件內容就變了，存不存檔全看他有沒有因為別的原因存檔。
+        if not req.priority_rank:
+            req.priority_rank = ed.rank()
 
         def _on(label: str, rank: int, r=req):
             r.priority, r.priority_rank = label, rank
@@ -712,6 +716,10 @@ class URDTab(QWidget):
         self.outline.update_stats(ds)
 
     def _clear_editor(self):
+        # 離開章節前清掉沒打字的空白補充：使用者點了「新增補充」又反悔的話，
+        # 那筆空 Note 會一路留在 .urdproj 裡，還會讓清單顯示「1 則補充」。
+        if self.doc:
+            self.doc.prune_empty_notes()
         while self.editor_lay.count():
             it = self.editor_lay.takeAt(0)
             if it.widget():

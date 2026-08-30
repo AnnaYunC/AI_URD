@@ -146,7 +146,7 @@ python -c "import ai.engine, ai.tgenie, ui.app, export.docx_writer, export.pdf_w
 
 `compileall` 只抓語法錯誤，抓不到 NameError 與漏掉的 import，所以第三步不能省。
 
-`tools/selfcheck.py` 有 127 項，用字串比對確認每一項改動真的落在檔案裡，
+`tools/selfcheck.py` 有 138 項，用字串比對確認每一項改動真的落在檔案裡，
 外加三項**跨檔案契約檢查**（品質評分 key 對照、提示詞變數對照、schema 冒煙測試）。
 人機協作開發最常見也最難查的失敗模式是「說改好了但其實沒改」——
 逐條 diff 的錨點對不上會被靜默跳過，而多數缺漏不會拋錯，只會讓功能默默失效。
@@ -156,6 +156,16 @@ UI 改動後另外跑離屏截圖，逐張目視：
 ```bash
 QT_QPA_PLATFORM=offscreen python tools/shoot.py
 ```
+
+動到人工補充（Note）相關的程式時，再跑一支真的建 widget 的測試：
+
+```bash
+QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py
+```
+
+它守的是「打字打到一半切換章節，文字還在不在」——
+切章節時 widget 是直接被拆掉的，若補充不是即時儲存就會無聲消失，
+**不會拋錯也不會有任何提示**，字串比對永遠驗不出這種事。
 
 其他工具：`tools/report.py`（把一次執行壓成可貼上的診斷報告）、
 `tools/i18n_scan.py`（翻譯覆蓋率）、`tools/bundle.py`（原始碼 ⇄ 單一 Markdown 快照）、
@@ -191,7 +201,7 @@ ai/       AIProvider 抽象、pipeline engine（八步）、七份提示詞模�
           t-Genie driver（Playwright sync API）
 ui/       Upload / Processing / Workbench 三個主畫面、四個分頁、design tokens
 export/   Markdown / HTML / Qt 預覽 / DOCX / PDF 五種渲染
-tools/    selfcheck / shoot / report / bundle / i18n_scan / doc_probe
+tools/    selfcheck / shoot / uitest_notes / report / bundle / i18n_scan / doc_probe
 config/   t-Genie selector、優先級詞彙表、專有名詞表、語系檔
 samples/  範例逐字稿（中英各一）
 ```

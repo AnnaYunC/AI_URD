@@ -14,6 +14,7 @@
 
   "login_timeout_sec": 600,
   "response_timeout_sec": 300,
+  "ping_timeout_sec": 45,
   "stable_polls": 3,
   "poll_interval_ms": 800,
   "max_retries": 2,
@@ -29,6 +30,7 @@
   "conversation_row": "div[class*='group']",
   "delete_menu": "div.z-20.w-40",
   "delete_menu_item_ratio": 0.75,
+  "delete_menu_item_text": "text=Delete",
   "menu_dx_from_right": 14,
   "confirm_dx_from_right": 62,
   "delete_menu_fallback_dx": -70,

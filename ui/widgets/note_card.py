@@ -60,6 +60,10 @@ class NoteCard(QFrame):
 
         self.edit = QTextEdit(note.text)
         self.edit.setFixedHeight(T.sp(84))
+        # **每個按鍵就寫回，與 FieldCard 的既有模式一致。**
+        # 只在按「完成」時才存的話，打字打到一半切換章節，URDTab._clear_editor
+        # 會直接 setParent(None)，文字無聲消失 —— 使用者不會知道自己剛剛白打。
+        self.edit.textChanged.connect(self._live_save)
         self.edit.hide()
         self.lay.addWidget(self.edit)
 
@@ -75,6 +79,10 @@ class NoteCard(QFrame):
         foot.addWidget(self.btn_edit)
         foot.addWidget(self.btn_del)
         self.lay.addLayout(foot)
+
+    def _live_save(self):
+        self.note.text = self.edit.toPlainText()
+        self.changed.emit()
 
     def _stamp_text(self) -> str:
         bits = [b for b in (self.note.author, self.note.created_at) if b]
@@ -152,8 +160,17 @@ class NotesSection(QWidget):
         self.lay.addWidget(holder)
 
     def _add(self):
+        # 先清掉上一次留下的空白卡片，避免連按兩次就多出兩張都是空的。
+        self.doc.prune_empty_notes()
         self.doc.add_note(self.target, "")
         self._rebuild()
+        # 新卡片直接進編輯狀態：點了「新增補充」的下一個動作一定是打字，
+        # 還要再按一次「編輯」是多餘的。
+        for i in range(self.lay.count()):
+            w = self.lay.itemAt(i).widget()
+            if isinstance(w, NoteCard) and not w.note.text:
+                w._toggle()
+                break
         self.changed.emit()
 
     def _remove(self, note: Note):

@@ -415,7 +415,15 @@ class URDDocument:
             return False
 
     def note_count(self, target: str) -> int:
-        return len(self.notes_for(target))
+        """只算有內容的。剛按下「新增補充」但還沒打字的那一筆不該計入，
+        否則清單上會出現「1 則補充」卻點不到東西。"""
+        return len([nt for nt in self.notes_for(target) if nt.text.strip()])
+
+    def prune_empty_notes(self) -> int:
+        """移除完全沒有內容的補充，回傳移除筆數。"""
+        before = len(self.notes)
+        self.notes = [nt for nt in self.notes if nt.text.strip()]
+        return before - len(self.notes)
 
     def next_requirement_id(self) -> str:
         n = 1

@@ -62,6 +62,9 @@ class TGenieConfig:
 
     login_timeout_sec: int = 600
     response_timeout_sec: int = 300
+    # selftest 的 ping 專用逾時。一句「回覆 OK」不該花超過這個時間，
+    # 用完整的 response_timeout_sec 等它只會把問題拖成五分鐘才浮現。
+    ping_timeout_sec: int = 45
     stable_polls: int = 3                     # 文字連續幾次不變視為完成
     poll_interval_ms: int = 800
     max_retries: int = 2
@@ -87,6 +90,11 @@ class TGenieConfig:
     confirm_dx_from_right: int = 62            # 確認鍵 ✓ 距離行右緣的距離
     # 選單定位不到時的備援落點（相對於 ⋮ 的位移）。實測 t-Genie 偶爾不會渲染
     # div.z-20.w-40，硬要求它出現就會像 8/28 那樣整批刪不掉。
+    # 備援落點的前置條件：畫面上必須真的有一個 Delete 項目才允許盲點。
+    # 用寬鬆的子字串比對（Playwright 的 text= 不加引號即為不分大小寫的子字串）：
+    # 這只是一道「畫面上到底有沒有 Delete」的守門，寧可寬鬆也不要因為
+    # 大小寫或前後空白而擋掉正常的刪除。
+    delete_menu_item_text: str = "text=Delete"
     delete_menu_fallback_dx: int = -70
     delete_menu_fallback_dy: int = 70
     auto_delete_conversations: bool = False
@@ -563,8 +571,19 @@ class TGenieProvider(AIProvider):
             page.mouse.click(mb["x"] + mb["width"] / 2,
                              mb["y"] + mb["height"] * cfg.delete_menu_item_ratio)
         else:
-            # 選單偶爾不渲染成 div.z-20.w-40。硬要求它出現就會整批刪不掉
-            # （8/28 實測）。退到相對 ⋮ 的固定位移點擊，位置外置成設定。
+            # 選單偶爾不渲染成 div.z-20.w-40（8/28 實測），所以要有備援。
+            #
+            # **但備援不能盲點。** 選單沒出現有兩種可能：渲染成別的 class
+            # （往下點得到 Delete），或前一步點 ⋮ 根本沒點中（往下點會落在
+            # 下一列對話上）。程式分不出是哪一種，而下一步的確認鍵也是盲點的
+            # —— 兩個盲點串起來就可能刪掉使用者自己的對話，且不可逆。
+            #
+            # 所以先確認畫面上真的存在一個 Delete 元素，確認不了就放棄這一列。
+            # 少刪幾個對話的代價，遠小於刪錯一個。
+            if page.locator(cfg.delete_menu_item_text).count() == 0:
+                raise RuntimeError(
+                    "刪除選單沒有出現，且畫面上找不到 Delete 項目；"
+                    "為避免誤刪，略過這一列。請跑 --cleanup 看 DOM 探測結果。")
             page.mouse.click(dot_x + cfg.delete_menu_fallback_dx,
                              cy + cfg.delete_menu_fallback_dy)
         page.wait_for_timeout(800)
@@ -751,9 +770,52 @@ class TGenieProvider(AIProvider):
                           % ("OK" if self.model_in_use else "--",
                              self.model_in_use or "無法判斷"))
 
-            reply = self.send("請只回覆 OK 兩個字，不要任何其他內容。", tag="ping")
-            ok = "OK" in reply.upper()
-            report.append("[%s] 往返測試，回覆：%s" % ("OK" if ok else "NG", reply[:80]))
+            # --- 停止鈕語意探測。這一項要在送出任何東西之前做。---
+            #
+            # 完成判定用 count() > 0 代表「還在生成」，前提是生成結束後該元素
+            # **從 DOM 移除**。若前端只是把它藏起來（display:none），count()
+            # 永遠 > 0，每一次呼叫都會跑滿 response_timeout_sec 才 timeout，
+            # 八到十次呼叫等於四十分鐘後才發現。現在頁面是閒置的，
+            # 命中數必須是 0 —— 這是零成本且決定性的檢查。
+            if self.cfg.stop_button:
+                try:
+                    idle_n = self._page.locator(self.cfg.stop_button).count()
+                except Exception as e:                        # noqa: BLE001
+                    report.append("[NG] 停止鈕 selector 失效：%s" % e)
+                    ok = False
+                    idle_n = 0
+                if idle_n:
+                    ok = False
+                    report.append(
+                        "[NG] 閒置時停止鈕仍命中 %d 個。代表它是被隱藏而非移除，"
+                        "完成判定會永遠認為「還在生成」，每次呼叫都會跑滿 %d 秒。"
+                        "請把 ai/tgenie.py 的 count() 改成 is_visible()，"
+                        "或換一個生成結束後真的會消失的 selector。"
+                        % (idle_n, self.cfg.response_timeout_sec))
+                else:
+                    report.append("[OK] 停止鈕語意正確（閒置時命中 0 個）")
+
+            # --- 有界的往返測試 ---
+            # ping 只是一句「回覆 OK」，正常幾秒內就結束。用完整的
+            # response_timeout_sec（300 秒）等它，等於把「完成判定壞掉」
+            # 這件事拖成五分鐘才知道。這裡縮短逾時，讓結論在半分鐘內出現。
+            full_timeout = self.cfg.response_timeout_sec
+            self.cfg.response_timeout_sec = min(full_timeout, self.cfg.ping_timeout_sec)
+            try:
+                reply = self.send("請只回覆 OK 兩個字，不要任何其他內容。", tag="ping")
+                ok = "OK" in reply.upper() and ok is not False
+                report.append("[%s] 往返測試，回覆：%s"
+                              % ("OK" if "OK" in reply.upper() else "NG", reply[:80]))
+            except Exception as e:                            # noqa: BLE001
+                ok = False
+                reply = ""
+                report.append(
+                    "[NG] 往返測試在 %d 秒內沒有完成：%s\n"
+                    "     一句「回覆 OK」不該花這麼久。最可能的原因是完成判定沒有"
+                    "收斂 —— 先看上一行的停止鈕語意探測結果。"
+                    % (self.cfg.ping_timeout_sec, e))
+            finally:
+                self.cfg.response_timeout_sec = full_timeout
 
             # 送完才檢查，此時畫面上至少有一則回覆
             for label, sel in (("輸入框", self.cfg.input_box),

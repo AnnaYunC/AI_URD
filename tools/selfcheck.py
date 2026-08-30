@@ -165,6 +165,19 @@ CHECKS = [
     ("URD_Studio.spec", "greenlet", "Playwright sync 底層已收"),
     ("URD_Studio.spec", "olefile", "舊版 .doc 解析套件已收"),
     ("build.bat", "清理對話.bat", "散佈包附清理捷徑"),
+
+    # --- 風險審視後的強化（刪除誤刪防護、設定遮蔽、UI 狀態管理）---
+    ("ai/tgenie.py", "delete_menu_item_text", "刪除備援落點的前置守門"),
+    ("ai/tgenie.py", "為避免誤刪，略過這一列", "找不到 Delete 就放棄該列"),
+    ("ai/tgenie.py", "ping_timeout_sec", "selftest 的 ping 有界逾時"),
+    ("ai/tgenie.py", "閒置時停止鈕仍命中", "停止鈕語意探測"),
+    ("core/priority.py", "for path in (resource_path(", "優先級設定疊加式載入"),
+    ("core/schema.py", "def prune_empty_notes", "清除空白補充"),
+    ("ui/tab_urd.py", "self.doc.prune_empty_notes()", "切換章節時清空白補充"),
+    ("ui/tab_urd.py", "if not req.priority_rank:", "渲染路徑只補 rank 不改 label"),
+    ("ui/widgets/note_card.py", "def _live_save", "補充即時儲存"),
+    ("ui/widgets/note_card.py", "textChanged.connect(self._live_save)", "即時儲存已接線"),
+    ("tools/uitest_notes.py", "拆掉 widget 之後文字仍在", "補充狀態管理的離屏測試"),
 ]
 
 

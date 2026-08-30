@@ -70,14 +70,21 @@ class PriorityScheme:
 
     @staticmethod
     def load() -> "PriorityScheme":
-        """個人覆寫優先於程式包內的預設，兩者都沒有就用內建值。
+        """三層疊加：內建預設 → 隨程式散佈的預設 → 個人覆寫。
 
-        讀取失敗一律回退到預設，絕不因為設定檔壞掉就讓程式起不來。
+        **不是「有個人檔就整份取代」。** 程式第一次執行就會把預設設定種一份到
+        個人目錄（``core.project.seeded_user_config``），若採整份取代，
+        往後在程式包裡新增的鍵就永遠到不了任何一位既有使用者手上，
+        而且不會有任何錯誤訊息 —— 與 t-Genie 設定檔踩過的是同一個坑。
+
+        讀取失敗一律回退到上一層，絕不因為設定檔壞掉就讓程式起不來。
         """
-        data = (PriorityScheme._read(
-                    os.path.join(user_config_dir(), FILENAME))
-                or PriorityScheme._read(resource_path("config", FILENAME))
-                or DEFAULT_SCHEME)
+        data = dict(DEFAULT_SCHEME)
+        for path in (resource_path("config", FILENAME),
+                     os.path.join(user_config_dir(), FILENAME)):
+            layer = PriorityScheme._read(path)
+            if layer:
+                data.update(layer)
         labels = [l for l in data.get("labels", []) if isinstance(l, dict)
                   and str(l.get("label", "")).strip()]
         if not labels:
