@@ -19,6 +19,86 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
  
 ---
  
+## 0.1 開發原則與驗收用語
+
+> 這一節（連同 §1 的鐵則）另有一份濃縮版在 `urd_studio/CLAUDE.md`，
+> 隨 repo 散佈，讓直接在 repo 裡開工的代理立刻拿到取捨順序與用語紀律。
+> **權威來源是這份檔案**；改完跑 `python tools/sync_context.py` 同步
+> `AI_CONTEXT_URD_Studio.md`（會自動剝除 LOCAL-ONLY 區塊）。
+
+### 開發模式：先確認「驗過沒有」，再說「修好了」
+
+開發環境與驗收環境是分開的：**開發機連不到 t-Genie**（它在公司內網）。
+開發機負責「把改動做對、做完、做好看」，然後推上 GitHub；
+使用者拉到公司電腦上才能真的接 t-Genie 跑。
+
+**因此不要假裝驗過沒驗過的東西。** 講「已修好」之前先確認是哪一種：
+
+| 說法 | 條件 |
+|---|---|
+| 「已驗證」 | 在這台機器上實際跑過並看到結果 |
+| 「已實作，未驗證」 | 程式寫完、compileall + selfcheck 過，但這台機器跑不到那條路徑 |
+
+t-Genie 相關的每一項都屬於第二類。混用這兩種說法會讓使用者帶著錯誤的信心
+進公司環境，浪費的是他往返兩地的時間。
+
+### 兩個 Windows 專屬的陷阱（實測踩過，會靜默毀損程式碼）
+
+1. **不要用 `bash -c "長字串"` 執行含反斜線的 patch script。**
+   Windows 的 argv 引號規則疊上 MSYS 重新解析，會吃掉一層反斜線 ——
+   patch 裡的 `"\n"` 變成真正的換行，寫出來的 `.py` 是壞的，
+   而且要到 `compileall` 才會發現。**把命令寫成 `.sh` 檔再 `bash file.sh`**，
+   或直接用 Write 工具寫 Python patch script。
+
+2. **文字 I/O 會把檔案改成 CRLF，讓後續 patch 的 LF 錨點靜默失配。**
+   `open(p,'w').write(s)` 在 Windows 上預設 `newline=None`，會把 `\n` 轉成
+   `\r\n`。下一輪 `s.replace(old, new)` 的 `old` 是 LF，就對不上了 ——
+   **而且這些 script 大多沒有 assert，會安靜跳過**（正是 §9 講的那種失敗模式）。
+   一律明寫 `open(p, encoding='utf-8', newline='')`。
+
+### 驗收順序
+
+```bash
+python -m compileall -q core ai ui export tools main.py   # 只抓語法
+python tools/selfcheck.py                                  # 改動有沒有落檔 + 跨檔案契約
+python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
+QT_QPA_PLATFORM=offscreen python tools/shoot.py            # UI 改動後
+QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py     # 動到 Note 相關程式後
+```
+
+第三步不能省：`compileall` 抓不到 NameError 與漏掉的 import。
+沒有 playwright 的機器要把 `ai.tgenie` 從那一行拿掉，改用 `compileall` 與
+AST 掃描代替 —— 但要記得那條路徑因此完全沒被驗證過。
+
+**離屏截圖裡的文字若是空白**，那是環境缺 CJK 字型，不是版面壞掉。
+判讀截圖時看的是**版面、色塊、間距、有沒有被裁切**，不要因為看不到字就以為有 bug。
+色塊仍然有效：優先級 pill 的紅／琥珀／灰、來源 pill 的綠／琥珀，
+用取樣顏色（`PIL.Image.getpixel`）驗證比肉眼可靠。
+
+### 優先序：可用性 > UI/UX > 功能完整性
+
+使用者是 HR，不是工程師；他要的是「今天就能拿去用」，不是「功能表很長」。
+所以做取捨時一律照這個順序：
+
+1. **可用性** —— 跑得起來、不會炸、出錯時看得懂發生什麼事。
+   一個會在使用者端拋 traceback 的新功能，價值是負的。
+2. **UI / UX** —— 看得懂、點得到、不用教學就會用。**順帶要好看**：
+   對齊、間距、留白、色彩克制。這個工具的使用者要拿它產出的東西去面對主管，
+   介面醜會直接折損他對內容的信心。設計 token 一律從 `ui/theme.py` 取。
+3. **功能完整性** —— 最後才補。缺一個進階選項不會擋住任何人，
+   一個半成品的進階選項會。
+
+**快、狠、準。** 具體是指：
+
+- 有把握就直接做完，不要先問「要不要做」再做。判斷不了才問，
+  而且要問「A 還是 B」，不要問「你覺得呢」。
+- 一次改到底。不要留 TODO、不要留「之後再接上」的半截函式 ——
+  這個專案已經因為「文件說有、程式碼沒有」吃過大虧（見 §10 的歷史）。
+- 寧可少做一個功能，不要多做一個沒接線的功能。
+- 每加一項功能，同時在 `tools/selfcheck.py` 加一條標記。這一步不是可選的。
+
+---
+
 ## 1. 架構鐵則（務必遵守）
  
 1. **上層永遠只認識 `AIProvider.send()`**。engine / UI 不得直接碰 Playwright。
@@ -98,8 +178,9 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（138 項，含三項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（143 項，含三項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
+  sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
   使用說明.md            給 beta 使用者
@@ -551,8 +632,9 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（138 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（143 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
+| `tools/sync_context.py` | 文件單一權威來源，`--check` 可驗是否落後 | 改完 CLAUDE.md |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |
 | `tools/report.py` | 把一次執行壓成可貼上的診斷報告 | 每次真實跑完 pipeline |
 | `tools/bundle.py` | 專案原始碼 ⇄ 單一 Markdown 快照 | 交接、開新對話 |
@@ -589,6 +671,51 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 提示詞變數 | `.md` 裡的 `{var}` 必須都有在 engine 提供。漏了會把 `{priority_labels}` 這串字面文字送給 AI，不報錯但品質變差 |
 | schema 冒煙測試 | `blank(meta)` / `to_dict` / `from_dict` 要能跑通。字串比對驗不出函式簽章，少一個參數會在 pipeline 第一步才炸 |
  
+### 進公司環境的第一次執行順序
+
+這台開發機連不到 t-Genie，所有 t-Genie 相關的東西都是「已實作，未驗證」。
+到公司之後**照這個順序跑**，理由是讓每一步的失敗都便宜 ——
+一次完整 pipeline 要十幾分鐘，用它來發現一個 selector 壞掉太浪費。
+
+```
+1. python main.py --provider tgenie --selftest
+```
+
+先看兩行新加的輸出：
+
+- `[OK] 停止鈕語意正確（閒置時命中 0 個）`
+  這行是 NG 的話 **先停下來**，把 `ai/tgenie.py` 的 `count() > 0`
+  改成 `is_visible()` 再繼續。不修的話每次呼叫都會跑滿 300 秒，
+  八到十次呼叫等於四十分鐘後才發現（§5.4a）。
+- `[OK] 往返測試` 若在 45 秒內沒完成，原因幾乎一定是上一行。
+
+還要確認 `[OK] 使用中的模型：Claude Opus 4.6`。落在預設模型上的話，
+整條 pipeline 的品質會無聲下降（§5.4）。
+
+```
+2. 用一份「短的」逐字稿跑完整流程
+```
+
+不要一開始就拿真實的長逐字稿。短稿能在幾分鐘內走完八個步驟，
+而且 Terms 確認關卡、evidence 驗證、四個分頁、五種匯出都會被碰到。
+跑完看 `runs/<timestamp>/` 裡的 prompt 與 response 是否合理。
+
+```
+3. python main.py --cleanup
+```
+
+**最後才做，而且先看它印的探測結果。** 確認「標題含標記者」與
+「可定位的列數」兩個數字**相等**再讓它真的刪。不相等代表定位條件有偏差，
+而刪除不可逆（§5.5）。
+
+```
+4. build.bat（打包）
+```
+
+`dist\URD_Studio\_internal\playwright\driver\` 要存在，
+且**必須拿到沒裝 Python 的機器上測**——開發機上的 exe 會意外借用本機環境，
+看不出真正的缺件。
+
 ### 交接與開新對話：`tools/bundle.py`
  
 ```bash
@@ -648,10 +775,27 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 1. **Windows 打包實測**
    `.spec` 與 `build.bat` 寫好但尚未在乾淨環境驗收。
    最大風險是 Playwright 的 node driver。**必須在沒裝 Python 的機器上測**。
-2. **PII 多國格式 + DPO 評估**（合規項，海外同仁使用前必須完成）
-   `MASK_RULES` 目前**只有台灣格式**。德國電話、`€`、IBAN、美國 SSN、
-   日本マイナンバー 一個都不會被遮罩。德國適用 GDPR。
-   要做：依 `doc.language` 套用對應國別規則；寫遮罩驗收工具讓 DPO 有具體證據。
+2. **PII 多國格式**（合規項，**這不是「少一個功能」**）
+
+   `core/transcript.py` 的 `MASK_RULES` 只認台灣身分證、手機、`NT$`。
+   德國電話、`€`、IBAN、美國 SSN、日本マイナンバー 一個都不會被遮罩。
+
+   關鍵在於這件事的性質：程式已經有語言偵測（`core/lang.py`）、日德語系檔、
+   英文範例逐字稿 —— **架構上完整假設了 ESMC / JASM 同仁會用它**。
+   而遮罩是「逐字稿送進公司 Web AI」這條資料流上唯一的保護措施。
+   所以現況不是功能缺一塊，是**海外同仁一旦開始用，未遮罩的個資就已經送出去了**。
+   德國適用 GDPR。
+
+   兩條路，**先擋比先補快，而且更安全**：
+
+   - **（建議先做）硬性擋門**：`w_upload.py` 偵測到 `doc.language` 不是 `zh-TW`
+     時顯示明確警告並停用「開始分析」，直到規則補齊。幾十行的事。
+   - **（本體）補規則**：依 `doc.language` 套用對應國別的 `MASK_RULES`，
+     並寫一支遮罩驗收工具，讓 DPO 看得到具體證據而不是口頭保證。
+
+   **決策未定** —— 先擋還是先補需要使用者拍板。在拍板之前，
+   請不要讓任何海外同仁拿到這支程式。
+
 3. **日德文翻譯**
    `config/i18n/{ja,de}.json` 是空骨架（94 條）。**現在就可以寄給 JASM / ESMC 同仁填**，
    不必等打包。空著不會壞，會回退顯示繁中。

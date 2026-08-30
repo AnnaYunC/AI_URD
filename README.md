@@ -146,7 +146,7 @@ python -c "import ai.engine, ai.tgenie, ui.app, export.docx_writer, export.pdf_w
 
 `compileall` 只抓語法錯誤，抓不到 NameError 與漏掉的 import，所以第三步不能省。
 
-`tools/selfcheck.py` 有 138 項，用字串比對確認每一項改動真的落在檔案裡，
+`tools/selfcheck.py` 有 143 項，用字串比對確認每一項改動真的落在檔案裡，
 外加三項**跨檔案契約檢查**（品質評分 key 對照、提示詞變數對照、schema 冒煙測試）。
 人機協作開發最常見也最難查的失敗模式是「說改好了但其實沒改」——
 逐條 diff 的錨點對不上會被靜默跳過，而多數缺漏不會拋錯，只會讓功能默默失效。
@@ -201,7 +201,8 @@ ai/       AIProvider 抽象、pipeline engine（八步）、七份提示詞模�
           t-Genie driver（Playwright sync API）
 ui/       Upload / Processing / Workbench 三個主畫面、四個分頁、design tokens
 export/   Markdown / HTML / Qt 預覽 / DOCX / PDF 五種渲染
-tools/    selfcheck / shoot / uitest_notes / report / bundle / i18n_scan / doc_probe
+tools/    selfcheck / shoot / uitest_notes / report / bundle / i18n_scan /
+          doc_probe / sync_context
 config/   t-Genie selector、優先級詞彙表、專有名詞表、語系檔
 samples/  範例逐字稿（中英各一）
 ```

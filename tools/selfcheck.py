@@ -178,6 +178,13 @@ CHECKS = [
     ("ui/widgets/note_card.py", "def _live_save", "補充即時儲存"),
     ("ui/widgets/note_card.py", "textChanged.connect(self._live_save)", "即時儲存已接線"),
     ("tools/uitest_notes.py", "拆掉 widget 之後文字仍在", "補充狀態管理的離屏測試"),
+
+    # --- 交接文件的單一權威來源 ---
+    ("CLAUDE.md", "可用性 > UI/UX > 功能完整性", "repo 內的代理入口"),
+    ("CLAUDE.md", "已實作，未驗證", "驗收用語紀律"),
+    ("tools/sync_context.py", "LOCAL-ONLY", "文件同步工具"),
+    ("AI_CONTEXT_URD_Studio.md", "進公司環境的第一次執行順序", "首次執行順序已記錄"),
+    ("AI_CONTEXT_URD_Studio.md", "未遮罩的個資就已經送出去了", "PII 寫成合規曝險而非缺功能"),
 ]
 
 
