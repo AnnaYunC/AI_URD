@@ -24,7 +24,7 @@ from typing import List, Optional
 
 from core.i18n import tr
 from PyQt5.QtCore import QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor
+from PyQt5.QtGui import QColor, QFont, QFontMetrics
 from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem,
                              QPushButton, QScrollArea, QSizePolicy, QTableWidget,
@@ -39,9 +39,9 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          resolve_source)
 from . import theme as T
 from .widgets.flow_canvas import FlowView
-from .widgets.common import (ClickableFrame, Pill, ProgressDot, card, hline, label,
-                             body_text, forward_text_clicks, reading_column,
-                             rich_body, spacer)
+from .widgets.common import (ClampedLabel, ClickableFrame, Pill, ProgressDot,
+                             card, hline, label, body_text, forward_text_clicks,
+                             reading_column, rich_body, spacer)
 from .widgets.note_card import NotesSection
 from .widgets.priority_editor import PriorityEditor
 
@@ -496,19 +496,24 @@ class FieldCard(QFrame):
         doc_only = (self.doc is not None
                     and self.doc.is_document_only(self.fld.evidence))
         if self.editing:
-            col, w = T.PRIMARY, 2
+            accent = T.PRIMARY
         elif self.fld.source == "inferred":
-            col, w = T.BORDER_INFERRED, 1
+            accent = T.AMBER_ACCENT
         elif doc_only:
-            col, w = T.BORDER_DOCUMENT, 1
+            accent = T.INDIGO
         elif self.fld.status == ST_CONFIRMED:
-            col, w = T.BORDER_CONFIRMED, 1
+            accent = T.GREEN
         else:
-            col, w = T.BORDER_NONE, 1
+            accent = T.BORDER_NONE
+        # 卡片坐在白紙上，所以自己不再是一塊白色 —— 背景透明、段與段之間
+        # 用一條細分隔線，狀態改用左側色條。三層盒子（紙裡的卡片裡的欄位）
+        # 是上一版最被詬病的地方。
         self.setStyleSheet(
-            "QFrame#Card { background:%s; border:%dpx solid %s; border-radius:%dpx; }"
+            "QFrame#Card { background: transparent; border: none;"
+            " border-left: %dpx solid %s; border-bottom: 1px solid %s;"
+            " border-radius: 0px; }"
             "QFrame#Card > QLabel { background: transparent; border: none; }"
-            % (T.SURFACE, w, col, T.R_CARD))
+            % (T.sp(3), accent, T.DIVIDER))
 
     # -- actions -------------------------------------------------------
     def _set_value(self, v):
@@ -592,8 +597,7 @@ class RequirementTable(QFrame):
         self.tb.setFrameShape(QFrame.NoFrame)
         self.tb.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._fill()
-        self.tb.setFixedHeight(
-            self.tb.horizontalHeader().height() + T.sp(96) * max(1, len(doc.requirements)) + 2)
+        self._apply_row_heights()
         self.tb.itemSelectionChanged.connect(self._on_sel)
         self.tb.cellDoubleClicked.connect(
             lambda r, _c: self.row_activated.emit(self.doc.requirements[r].id))
@@ -612,7 +616,58 @@ class RequirementTable(QFrame):
                 exp.setForeground(QColor(T.TEXT_3))
             self.tb.setItem(r, 3, exp)
             self.tb.setCellWidget(r, 4, self._wrap(Pill.source(req.source)))
-            self.tb.setRowHeight(r, T.sp(96))
+            self.tb.setRowHeight(r, self._row_height(r))
+
+    # 清單是「總表」不是「文件」：標題一行、描述兩行，完整內容在
+    # Requirement Detail（§3.3）。行數固定，列高才算得出來。
+    TITLE_LINES = 1
+    DESC_LINES = 2
+
+    def showEvent(self, e):
+        """列高在**顯示之後**再算一次。
+
+        建構當下 widget 還沒 polish，`self.font()` 量出來的行高比實際小
+        （實測差 6px），照那個值設列高就會裁掉最後一行的下半截 ——
+        又是一個不拋錯的失敗。列高只跟字型與行數有關、與欄寬無關，
+        所以重算是決定性的，不會來回抖動。
+        """
+        super().showEvent(e)
+        self._apply_row_heights()
+
+    def _apply_row_heights(self):
+        total = self.tb.horizontalHeader().height() + 2
+        for r in range(self.tb.rowCount()):
+            h = self._row_height(r)
+            if self.tb.rowHeight(r) != h:
+                self.tb.setRowHeight(r, h)
+            total += h
+        if self.tb.height() != total:
+            self.tb.setFixedHeight(total)
+
+    def _cell_font(self, px: int, bold: bool = False) -> QFont:
+        f = QFont(self.font())
+        f.setPixelSize(px)
+        f.setBold(bold)
+        return f
+
+    def _row_height(self, row: int) -> int:
+        """這一列需要多高。**問 cell widget，不要自己重算字型度量。**
+
+        `ClampedLabel` 的高度是固定的（它自己用 `heightForWidth` 量過），
+        所以 cell widget 的 `sizeHint()` 就是精確值：margins ＋ 各子項的
+        固定高 ＋ spacing。在表格裡再算一次等於有兩份真相，
+        而兩份真相遲早會不一致 —— 實測就差了 6px，第二行被切掉。
+        """
+        cw = self.tb.cellWidget(row, 1)
+        if cw is None:
+            return T.sp(64)
+        # **列高不等於 cell widget 的高度。** 全域 QSS 的
+        # `QTableWidget::item { padding: 9px 12px }` 會把 cell widget 的
+        # 矩形縮掉上下各 9px —— 實測列高 76 時 widget 只有 56，
+        # 裡面的標籤因此被壓扁、最後一行被切掉（不拋錯）。
+        # 差額直接量出來加回去，不要寫死 padding 的數字：QSS 一改就會不同步。
+        overhead = (self.tb.rowHeight(row) - cw.height()) if cw.height() else T.sp(20)
+        return max(T.sp(56), cw.sizeHint().height() + max(0, overhead))
 
     def _priority_cell(self, req: Requirement) -> QWidget:
         """優先級欄。唯讀時是 Pill，點一下才變下拉（§6.2）。
@@ -643,16 +698,21 @@ class RequirementTable(QFrame):
         l = QVBoxLayout(w)
         l.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
         l.setSpacing(2)
-        t = QLabel(req.item)
-        t.setWordWrap(True)          # 同上：不換行會把整張表的最小寬度撐開
+        # 標題一行、描述兩行，超過就截斷加 `…`，全文在 tooltip 與需求細節。
+        # 這是列高能被算出來的前提 —— 不限制行數的話，欄寬一變（縮放、
+        # 收合側欄）文字就會被固定列高裁掉，而且不會拋錯（§8）。
+        # **字級要同時寫進 QFont 與 QSS。** ClampedLabel 是拿 `self.font()`
+        # 去排版的，而 QSS 的 font-size 不一定反映在 QFont 上 —— 只寫 QSS
+        # 的話量到的行高與畫出來的不一致，最後一行又會被裁掉（§8 踩過的雷）。
+        t = ClampedLabel(req.item, lines=self.TITLE_LINES)
+        t.setFont(self._cell_font(T.FS_MD, bold=True))
         t.setStyleSheet("font-size:%dpx; font-weight:600; color:%s; background:transparent;"
                         % (T.FS_MD, T.TEXT))
-        d = QLabel(req.description)
-        d.setWordWrap(True)
-        d.setToolTip(req.description)
+        d = ClampedLabel(req.description, lines=self.DESC_LINES)
+        d.setFont(self._cell_font(T.FS_SM))
         d.setStyleSheet("font-size:%dpx; color:%s; background:transparent;"
                         % (T.FS_SM, T.TEXT_2))
-        l.addWidget(t); l.addWidget(d, 1, Qt.AlignTop)
+        l.addWidget(t); l.addWidget(d)
         cnt = self.doc.note_count("req:%s" % req.id)
         if cnt:
             l.addWidget(Pill.plain(tr("%d 則補充") % cnt), 0, Qt.AlignLeft)
@@ -683,10 +743,13 @@ class RequirementDetailCard(QFrame):
         super().__init__(parent)
         self.req = req
         self.setObjectName("Card")
+        # 同 FieldCard：坐在白紙上，所以不畫自己的白底與外框，
+        # 只用一條細分隔線把一條需求與下一條分開。
         self.setStyleSheet(
-            "QFrame#Card { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QFrame#Card { background: transparent; border: none;"
+            " border-bottom: 1px solid %s; border-radius: 0px; }"
             "QFrame#Card QLabel { background: transparent; border: none; }"
-            % (T.SURFACE, T.BORDER, T.R_CARD))
+            % T.DIVIDER)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
         lay.setSpacing(T.S3)
@@ -987,6 +1050,14 @@ class URDTab(QWidget):
         hidden = (int(self.outline.isHidden()) + int(self.evidence.isHidden()))
         return min(T.READ_MAX_ROOMY, T.READ_MAX + hidden * T.READ_STEP)
 
+    def paper_cap(self) -> int:
+        """白紙的寬度 = 行寬上限 ＋ 紙自己的左右內距。
+
+        `read_cap()` 量的是**文字**能有多寬，紙比它寬一圈 —— 兩者分開，
+        驗收工具才知道自己該拿哪一個來比（拿錯就會永遠失敗）。
+        """
+        return self.read_cap() + 2 * T.S5
+
     def _fit_side_panels(self):
         """寬螢幕上多出來的寬度分一半給佐證面板。
 
@@ -1062,7 +1133,7 @@ class URDTab(QWidget):
 
         # 分頁器與章節標題永遠走「窄」的內欄 —— 它們是每一節都有的固定物，
         # 位置一動使用者就會覺得畫面在抖（實測 415 vs 245）。
-        narrow = self._narrow()
+        narrow = self._narrow(paper=spec.kind != "requirement_list")
         narrow.addWidget(self._pager(spec))
 
         head = QVBoxLayout(); head.setSpacing(T.S1)
@@ -1116,18 +1187,34 @@ class URDTab(QWidget):
         self.editor_lay.addStretch(1)
         self.scroll.verticalScrollBar().setValue(0)
 
-    def _narrow(self) -> QVBoxLayout:
-        """在外欄裡再開一層「窄」的內欄，回傳它的 layout。
+    def _narrow(self, paper: bool = True) -> QVBoxLayout:
+        """在外欄裡再開一層「窄」的內欄 —— 也就是那張白紙。
 
         兩層**同軸置中**：外欄固定 1100、內欄固定 760，所以內欄的左緣是
         `(1100 - 760) / 2` 這個常數 —— 七個章節完全一樣，換節不會位移。
-        用滿外欄的東西（需求表格、需求細節卡片）則往兩側對稱溢出各 170px，
-        看起來是「這一塊刻意比較寬」，而不是版面在抖。
+
+        `paper=True` 時內欄畫成一張白紙（白底 ＋ 1px 邊框 ＋ 圓角），
+        灰底因此讀成「桌面」而不是空洞。**需求清單那一節傳 False**：
+        它的內容是紙外面的全寬表格，紙裡只剩標題，看起來會像一個裝著
+        標題的小盒子。但**邊距兩種情況都要留**，否則章節標題的左緣會差
+        一個 padding —— 那正是 §6.9 好不容易固定下來的對齊不變量。
 
         視窗窄到外欄本身不足 760 時，內欄跟著縮，兩者重合、不會有空白邊。
         """
-        holder, col, lay = reading_column(self.read_cap(), margin=0, spacing=T.S4)
+        holder, col, lay = reading_column(self.paper_cap(), margin=0, spacing=T.S3)
         holder.setStyleSheet("background:transparent;")
+        col.setObjectName("Paper")
+        if paper:
+            # objectName 限定 ＋ 子 QLabel 重置：不然這段樣式會外洩到
+            # 底下每一個 QFrame 與 QLabel（§8 的第一條坑）。
+            col.setStyleSheet(
+                "QWidget#Paper { background:%s; border:1px solid %s;"
+                " border-radius:%dpx; }"
+                "QWidget#Paper > QLabel { background: transparent; border: none; }"
+                % (T.SURFACE, T.BORDER, T.R_CARD))
+        else:
+            col.setStyleSheet("QWidget#Paper { background: transparent; }")
+        lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
         # 留一個參照給驗收工具：行寬上限要量的是這一層，不是外欄。
         self.narrow = col
         self.editor_lay.addWidget(holder)

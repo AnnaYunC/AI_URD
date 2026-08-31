@@ -162,6 +162,40 @@ def test_image():
     check(ink > 100, "圖片有內容（取樣到 %d 個非白點）" % ink)
 
 
+def test_terminals():
+    """**流程圖一定要有起點與終點。**
+
+    沒有起訖的流程圖，讀的人無法判斷「這是完整的流程，還是被截斷的一段」。
+    提示詞已經要求 AI 自己畫，但提示詞不是保證（§4.3），所以 engine 本地補。
+    這裡兩層都驗。
+    """
+    print("\n[起訖節點]")
+    flow = MM.parse(mockdata.NARRATIVE["as_is_flow"]["value"])
+    n = MM.ensure_terminals(flow)
+    check(n == 2, "沒有起訖時補兩個（補了 %d）" % n)
+    terms = [x.text for x in flow.nodes if x.shape == MM.SHAPE_TERMINAL]
+    check(terms == ["開始", "結束"], "起訖各一個且順序正確（%s）" % terms)
+    check(MM.parse(MM.dumps(flow)) is not None, "補完仍然是合法 Mermaid")
+    check(MM.ensure_terminals(MM.parse(MM.dumps(flow))) == 0, "冪等：不會重複補")
+
+    own = MM.parse("flowchart LR\n  S([收到申請]) --> A[填單]\n  A --> E([結案])")
+    check(MM.ensure_terminals(own) == 0, "AI 自己畫了起訖就不蓋掉",
+          "它取的名字通常比「開始」更有資訊")
+
+    loop = MM.parse("flowchart LR\n  A[甲] --> B[乙]\n  B --> A")
+    check(MM.ensure_terminals(loop) == 0, "純迴圈不硬補",
+          "找不到入度 0 的節點，硬指一個起點會是錯的")
+
+    en = MM.parse("flowchart LR\n  A[Fill form] --> B[Approve]")
+    MM.ensure_terminals(en, "en")
+    check([x.text for x in en.nodes if x.shape == MM.SHAPE_TERMINAL] == ["Start", "End"],
+          "字樣跟著輸出語言走")
+
+    prompt = open(os.path.join(ROOT, "ai", "prompts", "p3b_narrative.md"),
+                  encoding="utf-8").read()
+    check("一定要有起點與終點" in prompt, "提示詞也有要求（兩層防護，缺一不可）")
+
+
 def test_alt_text():
     """匯出的圖片要有**說得出內容**的替代文字，而且原始碼要一起帶走。
 
@@ -196,6 +230,7 @@ def main() -> int:
     test_layout()
     test_edit_ops()
     test_image()
+    test_terminals()
     test_alt_text()
     print()
     if FAILED:

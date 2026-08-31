@@ -177,6 +177,95 @@ def forward_text_clicks(root, on_click):
     return fwd
 
 
+# 量文字高度的唯一正確作法：**問那個真正要畫它的 widget。**
+#
+# 試過三種從字型推算的方式，每一種都比 QLabel 實際畫出來的少，症狀都一樣
+# ——最後一行的下半截被切掉，而且不拋錯、離屏截圖也看不出來：
+#
+#   QFontMetrics.lineSpacing() * n          少最後一行的 leading
+#   QFontMetrics.boundingRect("中\n中")     與「自動換行成兩行」的結果不同
+#   QTextLayout 的 line.height() 加總        仍比 QLabel 少一截
+#
+# 所以 ClampedLabel 拿自己當量尺：把 N 行的樣本放進去問 heightForWidth()。
+
+
+class ClampedLabel(QLabel):
+    """最多顯示 N 行，超過就截斷加 `…`，全文放 tooltip。
+
+    為什麼需要它：需求清單的列高是固定的（表格要能一眼掃完），而描述長度
+    不固定 —— 兩者一定會打架，而 Qt 打架的方式是**把文字裁掉一半**，
+    不報錯。與其讓列高跟著內容長（試過，會連動欄寬策略一起壞掉），
+    不如明確地限制內容：清單是總表，完整內容在 Requirement Detail（§3.3）。
+
+    水平策略 `Ignored`（同 `ElidedLabel`）：不然它會用完整文字的寬度當下限，
+    把整張表的最小寬度撐爆。
+    """
+
+    def __init__(self, text: str = "", lines: int = 2, parent=None):
+        super().__init__(parent)
+        self._full = str(text or "")
+        self._lines = max(1, int(lines))
+        self._busy = False
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setToolTip(self._full)
+        self._apply()
+
+    def setText(self, text: str):
+        self._full = str(text or "")
+        self.setToolTip(self._full)
+        self._apply()
+
+    def fullText(self) -> str:
+        return self._full
+
+    def line_count(self) -> int:
+        return self._lines
+
+    def setFont(self, f):
+        super().setFont(f)
+        self._apply()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._apply()
+
+    def budget(self) -> int:
+        """`_lines` 行在目前字型下、這個 QLabel 畫出來需要的高度。"""
+        w = max(1, self.width())
+        keep = super().text()
+        try:
+            super().setText("\n".join(["\u4e2d"] * self._lines))
+            return max(1, self.heightForWidth(w))
+        finally:
+            super().setText(keep)
+
+    def _apply(self):
+        if self._busy:
+            return
+        self._busy = True
+        try:
+            w = max(1, self.width())
+            budget = self.budget()
+            self.setFixedHeight(budget)
+            text = self._full
+            super().setText(text)
+            if self.heightForWidth(w) > budget:
+                # 二分搜尋截斷點。條件用 QLabel 自己的 heightForWidth，
+                # 量的與畫的因此不可能不一致。
+                lo, hi = 0, len(text)
+                while lo < hi:
+                    mid = (lo + hi + 1) // 2
+                    super().setText(text[:mid].rstrip() + "\u2026")
+                    if self.heightForWidth(w) <= budget:
+                        lo = mid
+                    else:
+                        hi = mid - 1
+                super().setText(text[:lo].rstrip() + "\u2026")
+        finally:
+            self._busy = False
+
+
 class ElidedLabel(QLabel):
     """寬度不夠時把自己的文字截成「…」，而不是把旁邊的元件擠出畫面。
 

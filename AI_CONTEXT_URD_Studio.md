@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 300 / 300
+python tools/selfcheck.py            # 應該是 312 / 312
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -285,7 +285,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（300 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（312 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -871,6 +871,25 @@ FieldCard 的框線同時收斂：**有框 = 要看一眼**。預設狀態不畫
 按鈕文字寫「按下去會發生什麼」（顯示佐證／隱藏佐證），不是「現在是什麼狀態」。
 後者每次都要想一下，而這顆按鈕不值得使用者想。
 
+### 6.5b 閱讀欄是一張白紙，灰底是桌面
+
+行寬有上限之後，寬螢幕上一定會剩下灰底（1911px、兩側都收時 52%）。
+那是算術必然，不是 bug —— 白底再寬就退回「一行 80 個字」。所以剩下的槓桿
+是**視覺處理**：把閱讀欄畫成一張連續的白紙（`QWidget#Paper`），欄位不再是
+各自漂浮的白卡片，改成細分隔線分段、狀態用**左側 3px 色條**。
+灰底於是讀成 Google Docs 那種「桌面」，而不是空洞。
+
+三件事跟著改：
+
+- `FieldCard` / `RequirementDetailCard` 背景透明、不畫外框。三層盒子
+  （紙裡的卡片裡的欄位）是上一版最被詬病的地方。
+- **需求清單那一節不畫紙**（`paper=False`）：它的內容是紙外面的全寬表格，
+  紙裡只剩標題，看起來會像一個裝著標題的小盒子。**但邊距照樣要留** ——
+  否則章節標題的左緣會差一個 padding，破壞 §6.9 的對齊不變量。
+- `paper_cap()` 與 `read_cap()` **分開**：前者是紙的寬度，後者是文字的
+  行寬上限（紙比文字寬一個左右內距）。驗收工具要拿對的那一個來比，
+  拿錯會永遠失敗。
+
 ### 6.6 可選取的內文不能吃掉點擊
 
 「點欄位 → 右欄顯示佐證」是這個工具的核心互動，但它一直只有一半能用：
@@ -1097,6 +1116,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 畫面上一排盒子，「這張要注意」看不出來 | 每張 FieldCard 都畫 1px 灰框，框線於是沒有訊號價值；外層還有 `QFrame#Card` 與捲動區，變成盒子裡的盒子裡的盒子 | 預設不畫框，框線只留給 inferred／未經訪談確認／已確認／編輯中（§6.4） |
 | 按「下一節」時 URD 的左上角換了位置 | 外欄 `maximumWidth` 依章節在 760 / 1100 之間切換而欄是置中的（170px）；捲軸出現／消失（5px）；不換行的 QLabel 撐爆卡片最小寬度逼出水平捲軸（5px）；Qt layout 預設的 9px 邊距 | 外欄固定寬 + 內欄 `_narrow()`；`ScrollBarAlwaysOn` + disabled 捲軸畫透明；標題 `setWordWrap`；清掉預設邊距（§6.9） |
 | TopBar 的專案標題完全不顯示 | `ElidedLabel` 的水平策略是 `Ignored`（那是它能截斷的前提），旁邊又放了一個 `addStretch(1)` —— 多出來的寬度全被 spacer 拿走，標題分到 0px、截成空字串。**既有的潛伏 bug**，把 meta 移進去之後才發現整串身分資訊都不見了 | stretch 給標題自己：`lay.addWidget(self.title, 1)`，不要另外放 spacer |
+| 需求清單的描述被列高裁掉（縮放愈大愈明顯） | 兩層原因：`setRowHeight(sp(96))` 是寫死的，而 REQUIREMENT 欄是 Stretch、固定欄會跟著縮放變寬；更關鍵的是**全域 QSS 的 `QTableWidget::item { padding: 9px 12px }` 會把 cell widget 的矩形縮掉上下各 9px** —— 列高 76 時 widget 只有 56，裡面的標籤直接被壓扁 | 清單改成「標題一行 ＋ 摘要兩行」（`ClampedLabel`，超過截斷加 `…`，全文在 tooltip 與需求細節）；列高從 cell widget 的 `sizeHint()` 來並**把量到的 padding 差額加回去**（不要寫死 9px，QSS 一改就不同步）；行高一律用 `QLabel.heightForWidth()` 當量尺 —— `lineSpacing()*n`、`boundingRect("中\n中")`、`QTextLayout` 的行高加總**三種推算法實測都偏小**，症狀都是最後一行被切掉 |
 | 需求清單點 Priority 之後跑版、選不了下拉 | 三件事疊在一起：`QComboBox` 寫死 `setMinimumWidth(120)` 而容器只有 107px，右邊 21px（正好是箭頭）被裁掉；就算按得到，22px 的箭頭在觸控板上很難點準；`editingFinished` 在清單彈出時觸發（清單是另一個視窗、lineEdit 失焦），把編輯器收掉 —— 清單閃一下就不見 | 下拉改成跟著可用寬度伸縮（最小 76）、**點一下就 `showPopup()`**、`_commit_if_editing` 加上「清單開著就不 commit」的守門。`tools/uitest_priority.py` 三項各做過負向控制 |
 | 點欄位會跳出佐證，但**點到文字就失效** | `TextSelectableByMouse` 的 QLabel 會接受滑鼠事件並停止冒泡，卡片的 `mouseReleaseEvent` 收不到。而文字正是使用者會點的地方，所以這個功能實際上有一大半是壞的 | `common.forward_text_clicks()`：在可選取的標籤上掛 event filter，**一律回 False 不攔截**，只是順便通知卡片；按下與放開超過 `CLICK_SLOP` 就不算點擊，選字不會誤觸發（§6.6） |
  
@@ -1110,7 +1130,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（300 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（312 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

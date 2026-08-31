@@ -20,7 +20,8 @@ from PyQt5.QtCore import QObject, pyqtSignal
 
 from core import (completeness, evidence as evcheck, glossary as gloss,
                   lang, priority, project as proj, schema, transcript as tr)
-from core.schema import (SRC_KIND_DOCUMENT, SRC_KIND_INTERVIEW, Source,
+from core.schema import (FIELD_SPEC_BY_KEY, SRC_KIND_DOCUMENT,
+                         SRC_KIND_INTERVIEW, Source,
                          Analysis, Evidence, Field, Meta, Requirement,
                          StrategyItem, Suggestion, URDDocument)
 from . import contract
@@ -550,6 +551,7 @@ class PipelineWorker(QObject):
             self.step_finished.emit(ST_REVIEW, bool(d), "Score %d" % doc.analysis.total)
 
             # ---- 收尾 ----
+            self._normalize_flows(doc)
             p = proj.Project(doc=doc, transcript=self.transcript, run_dir=self.run_dir)
             p.save()
             ds = completeness.compute(doc)
@@ -667,6 +669,38 @@ class PipelineWorker(QObject):
                           "附件 %s：AI 產出了 %d 條痛點／需求，已依規則丟棄"
                           "（文件記載的是現況，不是有人提出的需求）" % (title, dropped))
         return data
+
+    def _normalize_flows(self, doc: URDDocument):
+        """所有流程圖：補起訖節點 + 算好座標，一次寫回 canonical 字串。
+
+        起訖節點只靠提示詞要不到（§4.3），所以在這裡本地補 —— 與
+        `_strip_doc_wants()` 同一個道理：能本地做的就不要交給 AI 自律。
+
+        **看不懂的 Mermaid 原樣保留**。`parse()` 回 None 代表用到了不支援的
+        語法（subgraph 之類），那時候動它只會把內容弄壞。
+        """
+        from core import mermaid as mm
+        code = getattr(self.output_lang, "code", "") or lang.DEFAULT
+        added = 0
+
+        def norm(text: str) -> str:
+            nonlocal added
+            flow = mm.parse(text)
+            if flow is None or not flow.nodes:
+                return text
+            added += mm.ensure_terminals(flow, code)
+            mm.auto_layout(flow)
+            return mm.dumps(flow)
+
+        for key, f in doc.fields.items():
+            spec = FIELD_SPEC_BY_KEY.get(key)
+            if spec is not None and spec.kind == "mermaid" and f.value:
+                f.value = norm(str(f.value))
+        for r in doc.requirements:
+            if r.flow_mermaid:
+                r.flow_mermaid = norm(r.flow_mermaid)
+        if added:
+            self.log.emit("info", "流程圖補上 %d 個起訖節點" % added)
 
     def _verify_facts(self, facts: List[dict]) -> dict:
         """就地驗證 P1 產出的所有 evidence，並修正可修正的 line_ref。

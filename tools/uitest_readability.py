@@ -373,7 +373,7 @@ def sweep(app, scale: float, width: int, height: int) -> list:
         # 量的是**內欄**：外欄固定 READ_MAX_WIDE（那是需求表格用的），
         # 拿它來比行寬上限會永遠失敗。上限用 tab 自己算的（收起側欄會放寬）。
         bad += audit_column(win, "URD/" + key, win.tab_urd.narrow,
-                            win.tab_urd.read_cap(), MAX_CHARS)
+                            win.tab_urd.paper_cap(), MAX_CHARS)
 
     # AI Analysis 也要看：body_text 是共用的，字級一起變成 16px，
     # 只在 URD 套上限的話這一頁反而比改之前更難讀。而沒有訪談的執行裡，
@@ -403,7 +403,8 @@ def sweep(app, scale: float, width: int, height: int) -> list:
     if after <= before:
         bad.append(("兩側收起", "收起側欄之後行寬沒有變寬",
                     "%d -> %d" % (before, after)))
-    bad += audit_column(win, "兩側收起", win.tab_urd.narrow, after, MAX_CHARS)
+    bad += audit_column(win, "兩側收起", win.tab_urd.narrow,
+                        win.tab_urd.paper_cap(), MAX_CHARS)
     bad += audit_alignment(win)
     win.tab_urd.summary.btn_outline.setChecked(True)
     win.tab_urd.summary.btn_ev.setChecked(True)
