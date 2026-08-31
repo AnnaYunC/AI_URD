@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from PyQt5.QtCore import QRectF, QSize, Qt, pyqtSignal
+import html
+
+from PyQt5.QtCore import QEvent, QObject, QRectF, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout,
                              QWidget)
@@ -41,14 +43,138 @@ def label(text: str, kind: str = "Body", wrap: bool = False) -> QLabel:
     return lb
 
 
-def body_text(text: str) -> QLabel:
-    """正文：大行距、可選取、自動換行。"""
-    lb = QLabel(text)
+def rich_body(text: str, *, size: int = 0, color: str = "") -> str:
+    """把純文字包成**真的有行距**的 rich text HTML。
+
+    為什麼需要這個函式：**QSS 沒有 `line-height`。**
+    `setStyleSheet("line-height:23px")` 會被 Qt 靜默忽略 —— 實測同一段文字、
+    同一個寬度，加不加那一行渲染高度完全一樣（65 / 65）；換成 rich text 的
+    `<div style="line-height:165%">` 才會變成 113。所以舊版的 `T.LH = 1.65`
+    從頭到尾沒有被畫出來過，內文一直跑在字型預設行距（中文字型約 1.15），
+    而那是「文字很擠、不好讀」最直接的成因。
+
+    這正是這個專案最怕的那種失敗：**不拋錯、測試全綠、文件上寫著 1.65。**
+    `tools/uitest_readability.py` 就是為了讓它不能再默默退回去。
+
+    跳脫與換行要自己處理：純文字進 HTML 之後 `<` 會被當標籤、換行符會被當成空白摺疊掉。
+    """
+    size = size or T.FS_READ
+    color = color or T.TEXT
+    esc = html.escape(str(text or "")).replace(chr(10), "<br>")
+    return ('<div style="line-height:%d%%; font-size:%dpx; color:%s;">%s</div>'
+            % (int(T.LH * 100), size, color, esc))
+
+
+def body_text(text: str, *, size: int = 0) -> QLabel:
+    """正文：真行距、閱讀字級、可選取、自動換行。
+
+    `size` 留給空間本來就窄的地方（例如 330px 的佐證面板）：那裡用 16px
+    每行只剩 20 個字，行寬過短一樣不好讀，所以那邊傳 `T.FS_MD`。
+    """
+    lb = QLabel()
     lb.setObjectName("Body")
+    lb.setTextFormat(Qt.RichText)
+    lb.setText(rich_body(text, size=size))
     lb.setWordWrap(True)
     lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
-    lb.setStyleSheet("line-height:%dpx;" % int(T.FS_MD * T.LH))
     return lb
+
+
+def reading_column(max_width: int, *, margin: int = None, spacing: int = 0):
+    """建一個**置中、有行寬上限**的閱讀欄，回傳 (holder, column, layout)。
+
+    `holder` 塞進 QScrollArea，內容加進 `layout`。
+
+    為什麼需要行寬上限：中欄無條件吃滿剩餘寬度的話，1920 的螢幕上一行會排到
+    80 個全形字，是中文排版舒適區（30–45 字）的兩倍 —— 這是使用者實際回報
+    「三窗格讓中間的 URD 不易閱讀」的根因。問題不在窗格數：側欄佔的從來不是
+    「閱讀的空間」，是「本來就不該給文字的空間」。
+
+    **這是 max 不是 min。** 1280 的筆電上中欄本來就只有 ~600px，上限根本
+    不會生效，所以它不會讓小螢幕更擠。
+
+    兩側 stretch 各 1、內容欄 stretch 100：內容欄會吃掉幾乎所有寬度**直到
+    自己的 maximumWidth 為止**，剩下的才由兩側平分。用 stretch 而不是固定
+    spacer，視窗變窄時內容欄才會跟著縮而不是被擠出畫面。
+    """
+    holder = QWidget()
+    holder.setStyleSheet("background:%s;" % T.BG)
+    outer = QHBoxLayout(holder)
+    # `margin or T.S5` 不行：巢狀使用時內層要的正是 0，而 0 是 falsy。
+    m = T.S5 if margin is None else margin
+    outer.setContentsMargins(m, m, m, m)
+    outer.setSpacing(0)
+
+    column = QWidget()
+    column.setStyleSheet("background:transparent;")
+    column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+    column.setMaximumWidth(max_width)
+    lay = QVBoxLayout(column)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(spacing or T.S4)
+
+    outer.addStretch(1)
+    outer.addWidget(column, 100)
+    outer.addStretch(1)
+    return holder, column, lay
+
+
+# 拖曳選字的容忍值：按下與放開之間超過這個距離就不算「點擊」，
+# 使用者是在選字，不該順便觸發別的事。
+CLICK_SLOP = 6
+
+
+class _TextClickForwarder(QObject):
+    """把可選取內文吃掉的點擊，轉發給它所在的卡片。**不攔截事件。**
+
+    Qt 的規則是：`TextSelectableByMouse` 的 QLabel 會接受滑鼠事件並停止冒泡。
+    所以「點欄位 -> 右欄顯示佐證」在點到空白處時正常、**點到文字就完全失效**
+    —— 而文字正是使用者會點的地方。這個 bug 不會拋錯，只會讓人以為功能壞了。
+
+    只掛在「可選取的 QLabel」上，理由是它們一定會吃掉事件，轉發不會與卡片
+    自己的 `mouseReleaseEvent` 重複觸發。不可選取的標籤本來就會冒泡上去。
+
+    `eventFilter` 一律回 `False`：選字、雙擊選詞、右鍵選單都要照常運作，
+    這裡只是「順便也通知卡片」。
+    """
+
+    def __init__(self, parent, on_click):
+        super().__init__(parent)
+        self._on_click = on_click
+        self._press = None
+
+    def attach(self, root):
+        for lb in root.findChildren(QLabel):
+            if not (lb.textInteractionFlags() & Qt.TextSelectableByMouse):
+                continue
+            if getattr(lb, "_urd_click_fwd", False):
+                continue
+            lb._urd_click_fwd = True
+            lb.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+            self._press = ev.globalPos()
+        elif t == QEvent.MouseButtonRelease and ev.button() == Qt.LeftButton:
+            start, self._press = self._press, None
+            if start is not None and (ev.globalPos() - start).manhattanLength() <= CLICK_SLOP:
+                self._on_click()
+        return False
+
+
+def forward_text_clicks(root, on_click):
+    """讓 `root` 底下可選取的內文也點得到 `root` 自己。
+
+    可以重複呼叫：重建內容（例如切換編輯模式）之後再叫一次即可，
+    已經掛過的標籤不會重複掛。
+    """
+    fwd = getattr(root, "_urd_click_fwd_obj", None)
+    if fwd is None:
+        fwd = _TextClickForwarder(root, on_click)
+        root._urd_click_fwd_obj = fwd
+    fwd.attach(root)
+    return fwd
 
 
 class ElidedLabel(QLabel):

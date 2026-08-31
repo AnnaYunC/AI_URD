@@ -6,6 +6,16 @@
 - 每個欄位都掛 source pill（Extracted / Inferred / Missing），Inferred 一律琥珀色，
   強迫使用者過目 AI 的推導內容。
 - 點欄位 -> 右欄立即顯示該欄位的逐字稿佐證；點佐證 -> 跳到 Transcript 對應行。
+
+版面：中欄有行寬上限，不吃滿剩餘寬度
+------------------------------------
+使用者回報「三窗格讓中間的 URD 不易閱讀」。實際量下來問題不在窗格數，
+在**中欄無條件吃掉所有剩餘寬度**：1897px 的視窗上，欄位內文一行約 80 個
+全形字，是中文排版舒適區（30–45 字）的兩倍。所以中欄的內容包在一個
+`self.column` 裡置中，並依章節套 `T.READ_MAX` / `T.READ_MAX_WIDE`。
+
+這是 max 不是 min —— 1280 的筆電上中欄本來就只有 ~600px，上限不會生效。
+換句話說側欄佔的從來不是「閱讀的空間」，是「本來就不該給文字的空間」。
 """
 
 from __future__ import annotations
@@ -22,6 +32,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView
 
 from core import completeness
 from core import mermaid as MM
+from core import settings
 from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          SectionSpec, URDDocument, ST_CONFIRMED, ST_EDITED,
                          SRC_KIND_INTERVIEW, SRC_MISSING, PRIORITIES,
@@ -29,7 +40,8 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
 from . import theme as T
 from .widgets.flow_canvas import FlowView
 from .widgets.common import (ClickableFrame, Pill, ProgressDot, card, hline, label,
-                             body_text, spacer)
+                             body_text, forward_text_clicks, reading_column,
+                             rich_body, spacer)
 from .widgets.note_card import NotesSection
 from .widgets.priority_editor import PriorityEditor
 
@@ -37,26 +49,125 @@ from .widgets.priority_editor import PriorityEditor
 # ==========================================================================
 # Summary bar
 # ==========================================================================
-class SummaryBar(QFrame):
+class SummaryBar(QWidget):
+    """完整度統計條。**住在分頁列右側，不是自己一條 bar。**
+
+    原本它是 URD 分頁裡獨立的一列（58px + 12px 間距）。量下來垂直 chrome
+    合計 200px —— 1080 螢幕上 18.5%、1440x900 上 22.2%、**1280x800 上整整
+    25%**，而垂直正是「捲動閱讀」的那一軸，比水平稀缺得多。
+
+    三條堆疊的 chrome（標題列 / 分頁列 / 統計列）是典型的 layer cake：
+    Linear、Notion、GitHub 都是一條。併進分頁列省下 70px。
+
+    寬度不夠時**先丟三個來源計數，永遠保留 `n/n Sections Filled` 與開關** ——
+    前者是「AI 產出的組成」，後者是「這份文件完成了多少」與使用者的操作，
+    後兩者不能消失。meta（URD-ID / 廠區 / 日期）已經移到 TopBar 的標題。
+    """
+
+    evidence_toggled = pyqtSignal(bool)
+    outline_toggled = pyqtSignal(bool)
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setObjectName("Card")
-        self.setFixedHeight(T.sp(58))
+        self.setObjectName("SummaryStrip")
+        self.setStyleSheet("QWidget#SummaryStrip { background: transparent; }")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(T.S5, 0, T.S5, 0)
-        lay.setSpacing(T.S5)
+        lay.setContentsMargins(T.S4, 0, T.S5, 0)
+        lay.setSpacing(T.S4)
         self.sections = self._stat("Sections Filled", T.TEXT)
         lay.addWidget(self.sections[0])
-        d = QFrame(); d.setObjectName("VDivider"); d.setFixedWidth(1)
-        lay.addWidget(d)
+        self.div = QFrame()
+        self.div.setObjectName("VDivider")
+        self.div.setFixedWidth(1)
+        self.div.setFixedHeight(T.sp(18))
+        lay.addWidget(self.div)
         self.extracted = self._stat("Extracted", T.GREEN)
         self.inferred = self._stat("Inferred", T.AMBER)
         self.missing = self._stat("Missing", T.GREY)
         for w in (self.extracted[0], self.inferred[0], self.missing[0]):
             lay.addWidget(w)
-        lay.addStretch(1)
-        self.meta = label("", "Faint")
-        lay.addWidget(self.meta)
+        # 兩個側欄開關。**預設都是開的**：可追溯性是這個工具的核心價值
+        # （§11.1），把佐證藏起來只能是使用者自己的選擇，不能是預設值。
+        self.btn_outline = self._toggle(self._on_outline_toggled)
+        lay.addWidget(self.btn_outline)
+        self.btn_ev = self._toggle(self._on_ev_toggled)
+        lay.addWidget(self.btn_ev)
+
+        # 可被丟掉的那一組。full_width() 會**無視它們的可見狀態**，
+        # 否則會出現「藏了所以裝得下、裝得下所以顯示出來」的抖動。
+        self._compactable = (self.div, self.extracted[0],
+                             self.inferred[0], self.missing[0])
+        self._compact = False
+
+    def _toggle(self, slot) -> QPushButton:
+        b = QPushButton("")
+        b.setObjectName("Pill")
+        b.setCheckable(True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.toggled.connect(slot)
+        return b
+
+    # -- 側欄開關 -------------------------------------------------------
+    def set_evidence_visible(self, on: bool):
+        """外部設定狀態（載入偏好時），不重複發訊號。"""
+        self.btn_ev.blockSignals(True)
+        self.btn_ev.setChecked(bool(on))
+        self.btn_ev.blockSignals(False)
+        self._sync_ev_text()
+
+    def set_outline_visible(self, on: bool):
+        self.btn_outline.blockSignals(True)
+        self.btn_outline.setChecked(bool(on))
+        self.btn_outline.blockSignals(False)
+        self._sync_outline_text()
+
+    def _on_ev_toggled(self, on: bool):
+        self._sync_ev_text()
+        self.evidence_toggled.emit(bool(on))
+
+    def _on_outline_toggled(self, on: bool):
+        self._sync_outline_text()
+        self.outline_toggled.emit(bool(on))
+
+    def _sync_ev_text(self):
+        # 按鈕文字寫「按下去會發生什麼」，不是「現在是什麼狀態」——
+        # 後者每次都要想一下，而這兩顆按鈕不值得使用者想。
+        self.btn_ev.setText(tr("隱藏佐證") if self.btn_ev.isChecked() else tr("顯示佐證"))
+
+    def _sync_outline_text(self):
+        self.btn_outline.setText(
+            tr("隱藏章節") if self.btn_outline.isChecked() else tr("顯示章節"))
+
+    # -- 寬度預算 -------------------------------------------------------
+    def full_width(self) -> int:
+        """全部都顯示時需要的寬度。
+
+        不用 `sizeHint()`：那個值會跟著目前藏了什麼而變，拿它去判斷
+        「要不要藏」就會抖動。這裡直接加總，且無視可壓縮那組的可見狀態。
+        真的被外部隱藏的東西（切到別的分頁時的兩顆開關）則不計入。
+        """
+        lay = self.layout()
+        m = lay.contentsMargins()
+        total, n = m.left() + m.right(), 0
+        for i in range(lay.count()):
+            w = lay.itemAt(i).widget()
+            if w is None:
+                continue
+            if w.isHidden() and w not in self._compactable:
+                continue
+            total += w.sizeHint().width()
+            n += 1
+        return total + lay.spacing() * max(0, n - 1)
+
+    def set_compact(self, on: bool):
+        """擠不下時先丟三個來源計數。Sections Filled 與開關永遠留著。"""
+        on = bool(on)
+        if on == self._compact:
+            return
+        self._compact = on
+        self.div.setVisible(not on)
+        for w in (self.extracted[0], self.inferred[0], self.missing[0]):
+            w.setVisible(not on)
 
     def _stat(self, cap: str, color: str):
         w = QWidget(); w.setStyleSheet("background:transparent;")
@@ -69,13 +180,12 @@ class SummaryBar(QFrame):
         l.addWidget(val); l.addWidget(cl)
         return w, val
 
-    def update_stats(self, ds: completeness.DocStat, meta_text: str = ""):
+    def update_stats(self, ds: completeness.DocStat):
         n_total = sum(1 for s in ds.sections if s.total > 0)
         self.sections[1].setText("%d/%d" % (ds.sections_filled, n_total))
         self.extracted[1].setText(str(ds.extracted))
         self.inferred[1].setText(str(ds.inferred))
         self.missing[1].setText(str(ds.missing))
-        self.meta.setText(meta_text)
 
 
 # ==========================================================================
@@ -245,10 +355,16 @@ class FieldCard(QFrame):
 
     def _build_body(self):
         self._clear_body()
+        self._fill_body()
+        # 每次重建內容都要重接一次：可選取的 QLabel 會吃掉點擊，
+        # 不轉發的話「點欄位 -> 顯示佐證」在點到文字時完全失效（§8）。
+        forward_text_clicks(self, lambda: self.focused.emit(self.fld.evidence))
+
+    def _fill_body(self):
         kind = self.spec.kind
         if self.fld.is_empty() and not self.editing:
             ph = QLabel(tr("尚無內容　·　逐字稿中未取得，請人工補充"))
-            ph.setStyleSheet("color:%s; font-size:%dpx; font-style:italic;" % (T.TEXT_3, T.FS_MD))
+            ph.setStyleSheet("color:%s; font-size:%dpx; font-style:italic;" % (T.TEXT_3, T.FS_READ))
             self.body_holder.addWidget(ph)
             return
 
@@ -298,7 +414,9 @@ class FieldCard(QFrame):
             self._editor = ed
             return ed
         w = QWidget(); w.setStyleSheet("background:transparent;")
-        l = QVBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(T.S2)
+        # 項目間距 S1 不是 S2：內文已經有 1.65 的行距，單行項目再加 8px，
+        # 一份清單就會看起來像好幾段各自獨立的文字。
+        l = QVBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(T.S1)
         for x in items:
             row = QHBoxLayout(); row.setSpacing(T.S2)
             dot = QLabel("\u2022")
@@ -366,14 +484,27 @@ class FieldCard(QFrame):
         self.btn_confirm.setEnabled(st != ST_CONFIRMED and not self.fld.is_empty())
 
     def _apply_border(self):
+        """**有框 = 要看一眼。**
+
+        舊版每一張卡片都畫 1px 灰框，於是「這張要注意」完全沒有訊號價值 ——
+        畫面上是一排盒子，不是三個提醒；再加上外層 `QFrame#Card` 與捲動區，
+        使用者看到的是盒子裡的盒子裡的盒子。
+
+        現在預設狀態不畫框，層次交給白底與 #F8F9FA 底色的明度差撐（§6.1
+        本來就是這樣寫的），框線保留給三種「請多看一眼」的狀態。
+        """
+        doc_only = (self.doc is not None
+                    and self.doc.is_document_only(self.fld.evidence))
         if self.editing:
             col, w = T.PRIMARY, 2
         elif self.fld.source == "inferred":
-            col, w = "#F2D9A0", 1
+            col, w = T.BORDER_INFERRED, 1
+        elif doc_only:
+            col, w = T.BORDER_DOCUMENT, 1
         elif self.fld.status == ST_CONFIRMED:
-            col, w = "#C4E3CE", 1
+            col, w = T.BORDER_CONFIRMED, 1
         else:
-            col, w = T.BORDER, 1
+            col, w = T.BORDER_NONE, 1
         self.setStyleSheet(
             "QFrame#Card { background:%s; border:%dpx solid %s; border-radius:%dpx; }"
             "QFrame#Card > QLabel { background: transparent; border: none; }"
@@ -513,6 +644,7 @@ class RequirementTable(QFrame):
         l.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
         l.setSpacing(2)
         t = QLabel(req.item)
+        t.setWordWrap(True)          # 同上：不換行會把整張表的最小寬度撐開
         t.setStyleSheet("font-size:%dpx; font-weight:600; color:%s; background:transparent;"
                         % (T.FS_MD, T.TEXT))
         d = QLabel(req.description)
@@ -564,6 +696,12 @@ class RequirementDetailCard(QFrame):
         rid.setStyleSheet("font-family:%s; font-size:%dpx; font-weight:700; color:%s;"
                           % (T.FONT_MONO, T.FS_SM, T.PRIMARY))
         title = QLabel(req.item)
+        # **一定要 wordWrap。** 不換行的 QLabel 最小寬度就是整串文字的寬度，
+        # 這一列（ID + 標題 + 兩個 pill）於是把整張卡片的 minimumWidth 撐到
+        # 712px；縮放 1.5 時超過 viewport，整個 URD 分頁多出一條水平捲軸，
+        # 而且置中的閱讀欄會因此位移 —— 換章節時看起來像版面在抖。
+        # 標題是內容不是 chrome，所以換行而不是截斷（截斷要用 ElidedLabel）。
+        title.setWordWrap(True)
         title.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_LG, T.TEXT))
         head.addWidget(rid); head.addWidget(title, 1)
         head.addWidget(Pill.priority(req.priority))
@@ -572,18 +710,17 @@ class RequirementDetailCard(QFrame):
         lay.addWidget(hline())
 
         self._sub(lay, "Scenario Description", req.scenario_description)
-        cols = QHBoxLayout(); cols.setSpacing(T.S4)
-        left = QVBoxLayout(); left.setSpacing(T.S3)
-        right = QVBoxLayout(); right.setSpacing(T.S3)
-        self._sub_list(left, "Actors", req.actors)
-        self._sub_list(left, "Preconditions", req.preconditions)
-        self._sub_list(left, "Main Flow", req.main_flow, ordered=True)
-        self._sub_list(right, "Exception Flow", req.exception_flow)
-        self._sub_list(right, "Acceptance Criteria", req.acceptance_criteria)
-        self._sub_list(right, "Data Fields", req.data_fields, inline=True)
-        self._sub_list(right, "Dependencies", req.dependencies, inline=True)
-        cols.addLayout(left, 1); cols.addLayout(right, 1)
-        lay.addLayout(cols)
+        # **單欄，不是兩欄。** 卡片跟章節標題一樣走 760 的窄欄（不然標題會
+        # 看起來內縮），兩欄在那個寬度下每欄只剩 ~350px、一行 25 個全形字，
+        # 低於中文的舒適區；收成一欄之後每行 45 字，跟其他章節一致。
+        # 順序照閱讀順序排：誰做 -> 前提 -> 主流程 -> 例外 -> 驗收 -> 資料。
+        self._sub_list(lay, "Actors", req.actors)
+        self._sub_list(lay, "Preconditions", req.preconditions)
+        self._sub_list(lay, "Main Flow", req.main_flow, ordered=True)
+        self._sub_list(lay, "Exception Flow", req.exception_flow)
+        self._sub_list(lay, "Acceptance Criteria", req.acceptance_criteria)
+        self._sub_list(lay, "Data Fields", req.data_fields, inline=True)
+        self._sub_list(lay, "Dependencies", req.dependencies, inline=True)
 
         if req.flow_mermaid:
             lay.addWidget(label("FLOW", "Overline"))
@@ -611,6 +748,10 @@ class RequirementDetailCard(QFrame):
         foot.addWidget(ev)
         lay.addLayout(foot)
 
+        # 內容建完才接線：可選取的 QLabel 會吃掉點擊，不轉發的話
+        # 「點需求 -> 顯示佐證」在點到文字時完全失效（§8）。
+        forward_text_clicks(self, lambda: self.focused.emit(self.req.evidence))
+
     def _sub(self, lay: QVBoxLayout, title: str, text: str):
         lay.addWidget(label(title.upper(), "Overline"))
         if text:
@@ -621,7 +762,11 @@ class RequirementDetailCard(QFrame):
             lay.addWidget(e)
 
     def _sub_list(self, lay: QVBoxLayout, title: str, items, ordered=False, inline=False):
-        lay.addWidget(label(title.upper(), "Overline"))
+        # Overline 標題與它底下的內容屬於同一組，用外層 S3 會讓標題離自己的
+        # 內容跟離上一組一樣遠。負的 spacing 不能用，所以標題自己往下貼。
+        head = label(title.upper(), "Overline")
+        head.setContentsMargins(0, T.S1, 0, 0)
+        lay.addWidget(head)
         if not items:
             e = QLabel(tr("未取得"))
             e.setStyleSheet("color:%s; font-style:italic; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
@@ -633,17 +778,27 @@ class RequirementDetailCard(QFrame):
             w.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
             lay.addWidget(w)
             return
+        # 每個區塊包一層容器：**群組內緊（S1）、群組間鬆（外層的 S3）**。
+        # 直接把每一列加進卡片的主 layout 的話，項目之間會拿到 S3=12 再加上
+        # 1.65 行距 —— 單行項目的視覺間隔變成字級的 2.8 倍，清單就散掉了。
+        box = QWidget(); box.setStyleSheet("background:transparent;")
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(T.S1)
         for i, x in enumerate(items, 1):
             row = QHBoxLayout(); row.setSpacing(T.S2)
+            row.setContentsMargins(0, 0, 0, 0)
             mark = QLabel("%d." % i if ordered else "\u2022")
             mark.setFixedWidth(T.sp(16) if ordered else T.sp(10))
             mark.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
             row.addWidget(mark, 0, Qt.AlignTop)
-            t = QLabel(str(x)); t.setWordWrap(True)
+            t = QLabel(); t.setWordWrap(True)
+            t.setTextFormat(Qt.RichText)
+            t.setText(rich_body(str(x), size=T.FS_MD))
             t.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            t.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
             row.addWidget(t, 1)
-            lay.addLayout(row)
+            bl.addLayout(row)
+        lay.addWidget(box)
 
     def mouseReleaseEvent(self, e):
         self.focused.emit(self.req.evidence)
@@ -659,7 +814,7 @@ class EvidencePanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("RailRight")
-        self.setFixedWidth(T.sp(330))
+        self.setFixedWidth(T.EVIDENCE_W)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
         lay.setSpacing(T.S3)
@@ -724,11 +879,17 @@ class EvidencePanel(QWidget):
                 warn.setToolTip(tr("這段引文無法在逐字稿中找到，可能是 AI 改寫或拼接，請自行核對"))
                 head.addWidget(warn)
             l.addLayout(head)
-            q = QLabel(ev.quote)
+            # 引文用 14px 而不是閱讀字級：右欄只有 330px，16px 每行剩不到
+            # 20 個字，行寬過短一樣難讀。行距則照樣要有。
+            q = QLabel()
             q.setWordWrap(True)
-            q.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
+            q.setTextFormat(Qt.RichText)
+            q.setText(rich_body(ev.quote, size=T.FS_MD))
+            q.setTextInteractionFlags(Qt.TextSelectableByMouse)
             l.addWidget(q)
             f.clicked.connect(lambda r=ev.line_ref: self.goto_line.emit(r))
+            # 引文本身是可選取的（使用者要複製原文），所以同樣會吃掉點擊。
+            forward_text_clicks(f, lambda r=ev.line_ref: self.goto_line.emit(r))
             self.vl.insertWidget(self.vl.count() - 1, f)
 
 
@@ -743,14 +904,19 @@ class URDTab(QWidget):
         super().__init__(parent)
         self.doc: Optional[URDDocument] = None
         self.current = SECTIONS[0].key
+        self.narrow = None            # 目前章節的窄欄，由 _narrow() 建立
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
+        # margin 收一階（16 -> 12）：省下來的是垂直，而垂直是捲動閱讀的那一軸。
+        lay.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
         lay.setSpacing(T.S3)
 
-        self.summary = SummaryBar()
-        lay.addWidget(self.summary)
+        # 統計條由 MainWindow 掛到分頁列右側（setCornerWidget），
+        # **不加進這裡的 layout** —— 那正是要省掉的 70px。
+        # 建構時仍給 self 當 parent，避免在沒有 MainWindow 的測試裡變成孤兒視窗。
+        self.summary = SummaryBar(self)
 
         body = QFrame()
+        self.body = body
         body.setObjectName("Card")
         bl = QHBoxLayout(body)
         bl.setContentsMargins(0, 0, 0, 0)
@@ -762,11 +928,14 @@ class URDTab(QWidget):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.editor_holder = QWidget()
-        self.editor_holder.setStyleSheet("background:%s;" % T.BG)
-        self.editor_lay = QVBoxLayout(self.editor_holder)
-        self.editor_lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
-        self.editor_lay.setSpacing(T.S4)
+        # 捲軸永遠佔位。不這樣的話，內容短的章節（例如需求清單）沒有捲軸、
+        # 內容長的有，viewport 差 10px，置中的閱讀欄就左右各位移 5px ——
+        # 換章節時看起來像版面在抖。用不到的時候它是 disabled，
+        # theme 的 QSS 把 disabled 狀態畫成透明，所以看不見。
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
+        # 外欄固定用「寬」的那組上限，**任何章節都不改**。
+        # 它一改，置中的欄就會左右位移，換一節章節標題就跳一次（§6.8）。
+        self.editor_holder, self.column, self.editor_lay = reading_column(T.READ_MAX_WIDE)
         self.scroll.setWidget(self.editor_holder)
         bl.addWidget(self.scroll, 1)
 
@@ -774,7 +943,89 @@ class URDTab(QWidget):
         self.evidence.goto_line.connect(self.goto_line.emit)
         bl.addWidget(self.evidence)
 
+        # 兩個側欄的收合都是個人偏好，存在 user_dir()/config/settings.json。
+        # 最後一次選到的佐證要留著：使用者收合又展開時，看到的應該是他剛剛
+        # 點的那個欄位，而不是一片空白。
+        self._last_ev: List[Evidence] = []
+        self.summary.evidence_toggled.connect(self._set_evidence_visible)
+        self.summary.outline_toggled.connect(self._set_outline_visible)
+        self.summary.set_evidence_visible(
+            not bool(settings.get("evidence_collapsed", False)))
+        self.summary.set_outline_visible(
+            not bool(settings.get("outline_collapsed", False)))
+        self.evidence.setVisible(self.summary.btn_ev.isChecked())
+        self.outline.setVisible(self.summary.btn_outline.isChecked())
+
         lay.addWidget(body, 1)
+
+    # ------------------------------------------------------------------
+    def _set_evidence_visible(self, on: bool):
+        self.evidence.setVisible(bool(on))
+        self._fit_side_panels()
+        if on:
+            self.evidence.show_evidence(self._last_ev)
+        settings.set_value("evidence_collapsed", not bool(on))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_side_panels()
+
+    def read_cap(self) -> int:
+        """目前的行寬上限。**收起一側就放寬一階。**
+
+        收起側欄是使用者明確的「我要更多空間」的手勢；1920 的螢幕上閱讀欄
+        本來就卡在上限，畫面完全不回應的話，那兩顆按鈕等於沒有作用
+        （使用者實際回報過這件事）。
+
+        但也不能無條件吃滿 —— 那是 94 個全形字，正是這一輪版面工作最早
+        要解決的問題。所以是階梯式而且**單調遞增**：
+        兩側都開 760（45 字）、收起一側 830（52 字）、兩側都收 900（54 字）。
+        """
+        # **用 isHidden() 不是 isVisible()。** Qt 的 isVisible() 會受祖先影響：
+        # 只要 URD 不是當前分頁，兩個側欄都會回報「看不見」，行寬就被誤判成
+        # 「兩側都收起」。要問的是「這個 widget 自己有沒有被 hide」。
+        hidden = (int(self.outline.isHidden()) + int(self.evidence.isHidden()))
+        return min(T.READ_MAX_ROOMY, T.READ_MAX + hidden * T.READ_STEP)
+
+    def _fit_side_panels(self):
+        """寬螢幕上多出來的寬度分一半給佐證面板。
+
+        閱讀欄有上限（那是行寬上限的意義），所以視窗一大就一定會剩空間 ——
+        實測 1911px、收起章節清單時，捲動區 1555px 而白底只有 760px，
+        **51% 是空的灰底**。那些空間給右欄比留白有用：佐證是 context 不是
+        measure，它吃得下寬度，而 330px 的面板裡引文一行只有 20 個字。
+
+        只分**一半**，另一半留給閱讀欄兩側的留白 —— 全部給右欄的話，
+        閱讀欄會被擠到貼著左邊，看起來像沒對齊。
+        """
+        if not hasattr(self, "body"):
+            return
+        cap = self.read_cap()
+        if self.narrow is not None:
+            self.narrow.setMaximumWidth(cap)
+        if self.evidence.isHidden():
+            return
+        used = 0 if self.outline.isHidden() else self.outline.width()
+        free = self.body.width() - used - T.EVIDENCE_W - cap - 2 * T.S5
+        extra = max(0, min(free // 2, T.EVIDENCE_W_MAX - T.EVIDENCE_W))
+        self.evidence.setFixedWidth(T.EVIDENCE_W + extra)
+
+    def _set_outline_visible(self, on: bool):
+        """左欄收合。
+
+        1280x800 上左欄的 250px 是**真的**吃掉閱讀寬度（那個尺寸下閱讀欄
+        只有 596px，還沒碰到 760 的上限）；1920 上則完全免費。收合之後
+        章節怎麼換？靠章節標題上方的「上一節／下一節」，見 `_pager()`。
+        """
+        self.outline.setVisible(bool(on))
+        self._fit_side_panels()
+        settings.set_value("outline_collapsed", not bool(on))
+
+    def _focus_evidence(self, items):
+        """欄位被點到。面板收起來時只記著，展開時才畫。"""
+        self._last_ev = list(items or [])
+        if self.evidence.isVisible():
+            self.evidence.show_evidence(self._last_ev)
 
     # ------------------------------------------------------------------
     def set_document(self, doc: URDDocument):
@@ -787,8 +1038,9 @@ class URDTab(QWidget):
         if not self.doc:
             return
         ds = completeness.compute(self.doc)
-        meta = "%s　·　%s　·　%s" % (self.doc.meta.urd_id, self.doc.meta.location, self.doc.meta.date)
-        self.summary.update_stats(ds, meta)
+        # meta（URD-ID / 廠區 / 日期）現在顯示在 TopBar 的標題那一行 ——
+        # 那是文件身分，本來就該跟專案標題放在一起，而且省下統計條的寬度。
+        self.summary.update_stats(ds)
         self.outline.update_stats(ds)
 
     def _clear_editor(self):
@@ -808,7 +1060,16 @@ class URDTab(QWidget):
         spec = next((s for s in SECTIONS if s.key == key), SECTIONS[0])
         self._clear_editor()
 
+        # 分頁器與章節標題永遠走「窄」的內欄 —— 它們是每一節都有的固定物，
+        # 位置一動使用者就會覺得畫面在抖（實測 415 vs 245）。
+        narrow = self._narrow()
+        narrow.addWidget(self._pager(spec))
+
         head = QVBoxLayout(); head.setSpacing(T.S1)
+        # Qt 的 layout 預設有 9px 邊距。沒清掉的話章節標題會比下面的卡片
+        # 與上面的分頁器往右縮 9px —— 三個東西該切齊卻差一點點，
+        # 那種「說不出哪裡怪」比差很多更煩人。
+        head.setContentsMargins(0, 0, 0, 0)
         h = QLabel(spec.title)
         h.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_XL, T.TEXT))
         head.addWidget(h)
@@ -817,34 +1078,90 @@ class URDTab(QWidget):
             s.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
             head.addWidget(s)
         hw = QWidget(); hw.setStyleSheet("background:transparent;"); hw.setLayout(head)
-        self.editor_lay.addWidget(hw)
+        narrow.addWidget(hw)
 
         if spec.kind == "requirement_list":
+            # **整份 URD 唯一用滿外欄的東西。** 表格的固定欄就吃掉 426px，
+            # 塞進 760 會把需求描述擠成一條，而列高是固定的（文字會被裁掉）。
+            # 只有一個例外很好理解；「有時候寬有時候窄」不好理解，
+            # 所以需求細節的卡片跟著窄欄走，不跟著表格走。
             t = RequirementTable(self.doc)
-            t.focused.connect(self.evidence.show_evidence)
+            t.focused.connect(self._focus_evidence)
             t.row_activated.connect(lambda _rid: self.outline.select("req_detail"))
             self.editor_lay.addWidget(t)
         elif spec.kind == "requirement_detail":
             if not self.doc.requirements:
-                self.editor_lay.addWidget(label(tr("尚未產生任何需求。"), "Faint"))
+                narrow.addWidget(label(tr("尚未產生任何需求。"), "Faint"))
             for req in self.doc.requirements:
                 c = RequirementDetailCard(req)
-                c.focused.connect(self.evidence.show_evidence)
-                self.editor_lay.addWidget(c)
-                self.editor_lay.addWidget(self._notes("req:%s" % req.id))
+                c.focused.connect(self._focus_evidence)
+                narrow.addWidget(c)
+                narrow.addWidget(self._notes("req:%s" % req.id))
         else:
             for fs in spec.fields:
                 fc = FieldCard(fs, self.doc.field(fs.key), doc=self.doc)
-                fc.focused.connect(self.evidence.show_evidence)
+                fc.focused.connect(self._focus_evidence)
                 fc.changed.connect(self._on_changed)
-                self.editor_lay.addWidget(fc)
+                narrow.addWidget(fc)
 
         # 章節層級的補充：放在所有欄位之後，視覺上明確與 AI 產出分開。
-        if spec.kind != "requirement_detail":
+        # 純欄位的章節跟著內欄走，需求清單跟著它上面那張表走。
+        if spec.kind == "requirement_detail":
+            pass
+        elif spec.kind == "requirement_list":
             self.editor_lay.addWidget(self._notes(spec.key))
+        else:
+            narrow.addWidget(self._notes(spec.key))
 
         self.editor_lay.addStretch(1)
         self.scroll.verticalScrollBar().setValue(0)
+
+    def _narrow(self) -> QVBoxLayout:
+        """在外欄裡再開一層「窄」的內欄，回傳它的 layout。
+
+        兩層**同軸置中**：外欄固定 1100、內欄固定 760，所以內欄的左緣是
+        `(1100 - 760) / 2` 這個常數 —— 七個章節完全一樣，換節不會位移。
+        用滿外欄的東西（需求表格、需求細節卡片）則往兩側對稱溢出各 170px，
+        看起來是「這一塊刻意比較寬」，而不是版面在抖。
+
+        視窗窄到外欄本身不足 760 時，內欄跟著縮，兩者重合、不會有空白邊。
+        """
+        holder, col, lay = reading_column(self.read_cap(), margin=0, spacing=T.S4)
+        holder.setStyleSheet("background:transparent;")
+        # 留一個參照給驗收工具：行寬上限要量的是這一層，不是外欄。
+        self.narrow = col
+        self.editor_lay.addWidget(holder)
+        return lay
+
+    def _pager(self, spec: SectionSpec) -> QWidget:
+        """章節標題上方的「上一節／下一節　n / N」。
+
+        左欄收合之後總得有辦法換章節，而且就算左欄開著，**循序前進也比
+        瞄準清單快** —— 這是文件類工具的標準作法。它放在捲動內容裡而不是
+        釘在上方：釘住就變成新的 chrome，那正是這一輪要省掉的東西。
+        """
+        idx = next((i for i, s in enumerate(SECTIONS) if s.key == spec.key), 0)
+        w = QWidget(); w.setStyleSheet("background:transparent;")
+        l = QHBoxLayout(w)
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(T.S2)
+
+        prev = QPushButton(tr("上一節"))
+        prev.setObjectName("Pill")
+        prev.setEnabled(idx > 0)
+        prev.clicked.connect(lambda: self.outline.select(SECTIONS[idx - 1].key))
+        nxt = QPushButton(tr("下一節"))
+        nxt.setObjectName("Pill")
+        nxt.setEnabled(idx < len(SECTIONS) - 1)
+        nxt.clicked.connect(lambda: self.outline.select(SECTIONS[idx + 1].key))
+        pos = QLabel("%d / %d" % (idx + 1, len(SECTIONS)))
+        pos.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
+
+        l.addWidget(prev)
+        l.addWidget(nxt)
+        l.addWidget(pos)
+        l.addStretch(1)
+        return w
 
     def _notes(self, target: str) -> NotesSection:
         """建立某個 target 的補充區塊並接好訊號。

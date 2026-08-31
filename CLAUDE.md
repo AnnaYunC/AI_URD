@@ -45,7 +45,7 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 目前 238 / 238
+python tools/selfcheck.py                                # 目前 300 / 300
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
@@ -54,16 +54,25 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py   # 動到人工補充（
 python tools/uitest_flow.py                              # 動到 core/mermaid.py 或流程圖
 python tools/uitest_attachment.py                        # 動到 pii / attachment / 遮罩規則
 python tools/uitest_analysis.py                          # 動到品質評分／訪談大綱
+python tools/uitest_readability.py                       # 動到內文字級／行距／行寬
+python tools/uitest_priority.py                          # 動到優先級控制項／需求清單
 ```
 
 第三行不能省：`compileall` 抓不到 NameError 與漏掉的 import。
 
-**`uitest_scale.py` 千萬不要加 `QT_QPA_PLATFORM=offscreen`。** 它刻意走真實
-平台外掛 —— offscreen 在多數機器上一個字型都沒有，QFontMetrics 會全部失真，
-「文字放不放得下」這一整類 bug 就完全量不到。
+**`uitest_scale.py` 與 `uitest_readability.py` 千萬不要加
+`QT_QPA_PLATFORM=offscreen`。** 它們刻意走真實平台外掛 —— offscreen 在多數
+機器上一個字型都沒有，QFontMetrics 會全部失真，「文字放不放得下」「一行幾個字」
+這兩整類 bug 就完全量不到。前者開 1440x900、後者開 1920x1080，
+量的是相反方向的失敗。
+
+另一條同類的地雷：**QSS 沒有 `line-height`**，寫了會被 Qt 靜默忽略。
+內文行距只有走 `ui/widgets/common.rich_body()` 的 rich text 才有效
+（詳見 AI_CONTEXT §6.1）。
 
 這幾支工具防的都是**不會拋錯**的失敗：圖與文字不同步、個資沒遮乾淨、
-文字被壓扁、文件被當成需求、本地算的分數被 AI 的值悄悄取代。
+文字被壓扁、文件被當成需求、本地算的分數被 AI 的值悄悄取代、
+設計 token 寫著行高 1.65 但畫出來是 1.15。
 程式一切正常、畫面看起來也正常，
 所以只能靠工具攔。**它們不是可選的。**
 

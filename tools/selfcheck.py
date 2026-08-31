@@ -6,7 +6,7 @@
 以字串比對逐項驗證。逐條 diff 套用時只要有一輪的錨點沒對上就會被靜默跳過，
 而多數缺漏不會拋錯，只會讓功能默默失效 —— 這支腳本就是為了抓那種情況。
 
-最後四項是**跨檔案契約檢查**：字串比對驗不出「兩個檔案的約定是否一致」。
+最後幾項是**跨檔案契約檢查**：字串比對驗不出「兩個檔案的約定是否一致」。
 
 注意：這支驗的是「原始碼有沒有改到」，驗不到打包後的 dist 是否收齊 ——
 那件事目前靠公司環境的實測把關。
@@ -220,6 +220,9 @@ CHECKS = [
     ("export/render.py", "mermaid.strip_layout", "Markdown 匯出是乾淨的 Mermaid"),
     ("export/docx_writer.py", "def _flow", "DOCX 內嵌流程圖"),
     ("tools/uitest_flow.py", "def test_roundtrip", "流程圖往返驗收"),
+    ("core/mermaid.py", "def summarize", "圖的內容摘要（給 alt 用，本地算）"),
+    ("export/render.py", "流程圖原始碼（Mermaid）", "匯出的圖一併帶走原始碼"),
+    ("ai/prompts/p3b_narrative.md", "畫得出機制", "流程圖的提示詞有講清楚要畫什麼"),
 
     # --- 參考附件（§11.5）---
     # 這一組的第一優先是個資：附件真正會出事的不是「讀不到檔案」（會拋錯），
@@ -289,6 +292,103 @@ CHECKS = [
      "進公司要驗的項目有寫成可勾選的清單"),
     ("ui/app.py", "self.tab_urd if doc.has_interview() else self.tab_analysis",
      "沒有訪談時落在訪談大綱那一頁"),
+
+    # --- 內文可讀性（行距 / 行寬 / 框線噪音）---
+    # 這一組守的是同一種失敗：**版面照樣畫得出來，只是沒有人讀得下去。**
+    # 使用者實際回報「三窗格讓中間的 URD 不易閱讀」，量下來根因有兩個 ——
+    # 行距 token 從來沒被畫出來（QSS 沒有 line-height），以及中欄無條件
+    # 吃掉所有剩餘寬度（1897px 視窗上一行 80 個全形字）。
+    ("ui/widgets/common.py", "def rich_body", "內文走 rich text 才有真行距"),
+    ("ui/widgets/common.py", "line-height:%d%%; font-size:%dpx",
+     "行距真的寫進 rich text 而不是 QSS"),
+    ("ui/theme.py", "_BASE_FONT_READ", "閱讀字級與 UI chrome 字級分開"),
+    ("ui/theme.py", "READ_MAX_WIDE", "行寬上限有窄／寬兩組"),
+    ("ui/theme.py", "FS_READ = sp(_BASE_FONT_READ)", "閱讀字級會跟著縮放重算"),
+    ("ui/theme.py", "BORDER_DOCUMENT", "卡片外框的語意色收回 theme"),
+    ("ui/widgets/common.py", "def reading_column", "置中閱讀欄是共用元件"),
+    ("ui/widgets/common.py", "outer.addWidget(column, 100)",
+     "內容欄吃滿寬度到 maximumWidth 為止，剩下的由兩側平分"),
+    ("ui/tab_urd.py", "reading_column(self.read_cap()", "URD 內欄有行寬上限"),
+    ("ui/tab_analysis.py", "reading_column(T.READ_MAX_WIDE)",
+     "Analysis 也有行寬上限（沒有訪談時它才是主產出）"),
+    ("ui/tab_urd.py", "T.BORDER_NONE", "預設狀態不畫框，框線留給要注意的狀態"),
+    ("ui/tab_urd.py", "def set_evidence_visible", "佐證面板可收合"),
+    ("ui/tab_urd.py", "def _focus_evidence", "面板收起來時仍記住最後選取的佐證"),
+    ("core/settings.py", "evidence_collapsed", "佐證面板收合是個人偏好"),
+    ("tools/uitest_readability.py", "def test_leading", "有工具在守行距真的存在"),
+    ("tools/uitest_readability.py", "MAX_CHARS", "有工具在守行寬上限"),
+    ("tools/uitest_readability.py", "內文被裁掉", "有工具在守內文沒被自己的高度裁掉"),
+
+    # --- 可選取的內文不能吃掉點擊 ---
+    # 使用者回報：點卡片空白處會跳出佐證，點到文字就沒反應。根因是
+    # TextSelectableByMouse 的 QLabel 會接受滑鼠事件並停止冒泡 ——
+    # 而文字正是使用者會點的地方。同樣不拋錯。
+    ("ui/widgets/common.py", "def forward_text_clicks", "可選取的內文也點得到卡片"),
+    ("ui/widgets/common.py", "CLICK_SLOP", "拖曳選字不算點擊"),
+    ("ui/tab_urd.py", "forward_text_clicks(self, lambda: self.focused.emit(self.fld.evidence))",
+     "欄位卡片的內文點得到"),
+    ("ui/tab_urd.py", "forward_text_clicks(f, lambda r=ev.line_ref",
+     "佐證引文點得到（它也是可選取的）"),
+    ("tools/uitest_readability.py", "def audit_clicks", "有工具在守內文點得到"),
+    ("tools/uitest_readability.py", "拖曳選字誤觸發", "反面也驗：選字不可以觸發"),
+
+    # --- 版面帳：垂直 chrome 才是稀缺資源 ---
+    # 三條堆疊的 chrome（標題列 / 分頁列 / 統計列）合計 200px，在 1280x800
+    # 上是整整 25% 的高度。併成兩條之後剩 122px。
+    ("ui/app.py", "setCornerWidget(self.tab_urd.summary", "統計條掛在分頁列右側"),
+    ("ui/app.py", "def _fit_tab_corner", "分頁列的寬度預算"),
+    ("ui/app.py", "tabs.installEventFilter(self)", "監看分頁列自己的 resize/show"),
+    ("ui/app.py", "lay.addWidget(self.title, 1)",
+     "TopBar 標題拿得到寬度（旁邊再放 stretch 會被截成空字串）"),
+    ("ui/tab_urd.py", "def full_width", "統計條算得出完整寬度，不看目前藏了什麼"),
+    ("ui/tab_urd.py", "def set_compact", "分頁列擠不下時先丟三個來源計數"),
+    ("ui/tab_urd.py", "def set_outline_visible", "章節清單可收合"),
+    ("ui/tab_urd.py", "def _pager", "章節標題上方有上一節／下一節"),
+    ("core/settings.py", "outline_collapsed", "章節清單收合是個人偏好"),
+    ("tools/uitest_scale.py", "def audit_tabrow", "有工具在守分頁列裝得下"),
+    ("tools/uitest_scale.py", "壓縮之後沒有變窄",
+     "直接演練 set_compact，不讓它變成從沒跑過的程式碼"),
+
+    # --- 換章節時版面不可以位移 ---
+    # 使用者按「下一節」發現 URD 的左上角換了位置。三個來源都不會拋錯：
+    # 外欄寬度依章節切換（170px）、捲軸出現／消失（5px）、
+    # 不換行的 QLabel 撐爆卡片最小寬度逼出水平捲軸。
+    ("ui/tab_urd.py", "reading_column(T.READ_MAX_WIDE)", "外欄固定寬，不依章節切換"),
+    ("ui/tab_urd.py", "def _narrow", "章節標題與內容走固定寬度的內欄"),
+    ("ui/tab_urd.py", "Qt.ScrollBarAlwaysOn", "捲軸永遠佔位，置中的欄不會左右位移"),
+    ("ui/theme.py", "QScrollBar:vertical:disabled", "用不到的捲軸畫成透明但保留槽寬"),
+    ("ui/tab_urd.py", "head.setContentsMargins(0, 0, 0, 0)",
+     "章節標題清掉 Qt layout 預設的 9px 邊距"),
+    ("ui/tab_urd.py", "title.setWordWrap(True)",
+     "需求標題換行，不把卡片的最小寬度撐爆"),
+    ("tools/uitest_readability.py", "def audit_alignment", "有工具在守換章節不位移"),
+    ("tools/uitest_readability.py", "沒有切齊", "分頁器／章節標題／卡片三者要切齊"),
+    ("ui/theme.py", "_BASE_EVIDENCE_W_MAX", "佐證面板有寬度區間，不是固定值"),
+    ("ui/tab_urd.py", "def _fit_side_panels",
+     "寬螢幕多出來的寬度給佐證面板，不是全部變成灰底"),
+    ("ui/theme.py", "_BASE_READ_MAX_ROOMY", "收起側欄之後放寬的行寬上限"),
+    ("ui/tab_urd.py", "def read_cap", "行寬上限隨側欄收合而變"),
+    ("ui/tab_urd.py", "self.outline.isHidden()",
+     "問的是 widget 自己有沒有被 hide，不是 isVisible（會被祖先影響）"),
+    ("tools/uitest_readability.py", "收起側欄之後行寬沒有變寬",
+     "有工具在驗收合真的會變寬"),
+
+    # --- 表格儲存格裡的可編輯控制項 ---
+    # 使用者回報：點 Priority 之後「跑版、不能選下拉選單」。三個原因疊在
+    # 一起，每一個都不會拋錯 —— 下拉比容器寬（箭頭被裁）、箭頭太小點不準、
+    # 清單彈出時 editingFinished 把編輯器收掉。
+    ("ui/widgets/priority_editor.py", "cb.setMinimumWidth(T.sp(76))",
+     "下拉不再比它的容器寬（箭頭會被裁掉）"),
+    ("ui/widgets/priority_editor.py", "self._combo.showPopup()",
+     "點一下就把清單打開，不用再瞄準箭頭"),
+    ("ui/widgets/priority_editor.py", "not self._combo.view().isVisible()",
+     "清單彈出時不可以 commit（清單是另一個視窗，會讓 lineEdit 失焦）"),
+    ("ui/widgets/priority_editor.py", "def eventFilter", "Esc 取消編輯退回 pill"),
+    ("tools/uitest_priority.py", "def check_geometry", "有工具在守下拉沒被裁掉"),
+    ("tools/uitest_priority.py", "點一下沒有把清單打開",
+     "有工具在守一次點擊就看得到選項"),
+    ("tools/uitest_priority.py", "清單彈出時被 editingFinished 收掉",
+     "有工具在守清單不會閃一下就不見"),
 
     # --- 交接文件的單一權威來源 ---
     ("CLAUDE.md", "可用性 > UI/UX > 功能完整性", "repo 內的代理入口"),
@@ -464,8 +564,53 @@ def _contract_tab_order():
     return out
 
 
+def _contract_no_qss_line_height():
+    """QSS 裡不准出現 `line-height` —— Qt 會**靜默忽略**它。
+
+    這是這個專案最典型的失敗形狀：設計 token 寫著 1.65、AI_CONTEXT §6.1
+    寫著 1.65、程式碼也寫著 1.65，實際畫出來的卻是字型預設的 1.15，
+    而且沒有任何錯誤訊息、截圖上也看不出來（離屏沒有字型）。
+    實測：同一段文字同一個寬度，加不加 `line-height` 那一行，
+    渲染高度完全一樣（65 / 65）；改走 rich text 才變成 113。
+
+    唯一有效的寫法是 `ui/widgets/common.rich_body()`。
+    """
+    import ast
+    out = []
+    ui_dir = os.path.join(ROOT, "ui")
+    for base, _dirs, files in os.walk(ui_dir):
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            rel = os.path.relpath(os.path.join(base, name), ROOT).replace("\\", "/")
+            src = _read(rel)
+            try:
+                tree = ast.parse(src)
+            except SyntaxError as e:
+                out.append("%s 解析失敗：%s" % (rel, e))
+                continue
+            # 用 AST 而不是字串搜尋：註解與 docstring 裡本來就該解釋
+            # 「為什麼不能這樣寫」，字串搜尋會把那些說明當成違規。
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                if not (isinstance(fn, ast.Attribute) and fn.attr == "setStyleSheet"):
+                    continue
+                seg = ast.get_source_segment(src, node) or ""
+                if "line-height" in seg:
+                    out.append("%s:%d 把 line-height 傳給 setStyleSheet，"
+                               "Qt 會靜默忽略它" % (rel, node.lineno))
+    common = _read("ui/widgets/common.py")
+    if "T.LH" not in common or "line-height" not in common:
+        out.append("ui/widgets/common.py 的 rich_body 沒有用到 T.LH，"
+                   "行距 token 又變成裝飾品了")
+    return out
+
+
 CONTRACTS = [
     ("分頁順序與索引", _contract_tab_order),
+    ("行距不得寫進 QSS", _contract_no_qss_line_height),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),
     ("schema 冒煙測試", _contract_schema_smoke),

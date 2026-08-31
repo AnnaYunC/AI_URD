@@ -26,11 +26,13 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 238 / 238
+python tools/selfcheck.py            # 應該是 300 / 300
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
 python tools/uitest_scale.py         # 不要加 QT_QPA_PLATFORM=offscreen
+python tools/uitest_readability.py   # 同上，而且它刻意開 1920 寬的視窗
+python tools/uitest_priority.py      # 同上，量的是表格儲存格裡的下拉
 ```
 
 **要進公司驗收的話，帶著 `docs/公司環境驗收清單.md` 去。**
@@ -128,11 +130,16 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py     # 動到 Note 相關�
 python tools/uitest_flow.py                                # 動到 core/mermaid.py 或流程圖 UI 後
 python tools/uitest_attachment.py                          # 動到 pii / attachment / 任何遮罩規則後
 python tools/uitest_analysis.py                            # 動到品質評分／訪談大綱後
+python tools/uitest_readability.py                         # 動到內文字級／行距／行寬後
+python tools/uitest_priority.py                            # 動到優先級控制項／需求清單欄寬後
 ```
 
-**`uitest_scale.py` 千萬不要加 `QT_QPA_PLATFORM=offscreen`。** 它刻意走真實
-平台外掛，因為 offscreen 在多數機器上一個字型都沒有，QFontMetrics 會全部失真，
-「文字放不放得下」這一整類 bug 就完全量不到（實測踩過，見 §8）。
+**`uitest_scale.py` 與 `uitest_readability.py` 千萬不要加
+`QT_QPA_PLATFORM=offscreen`。** 它們刻意走真實平台外掛，因為 offscreen 在多數
+機器上一個字型都沒有，QFontMetrics 會全部失真，「文字放不放得下」「一行幾個字」
+這兩整類 bug 就完全量不到（實測踩過，見 §8）。
+前者開 1440x900、後者開 1920x1080：**量的是相反方向的失敗** ——
+放不下是窄視窗才會踩到的，一行 80 個字讀不下去是寬視窗才會踩到的。
 
 第三步不能省：`compileall` 抓不到 NameError 與漏掉的 import。
 沒有 playwright 的機器要把 `ai.tgenie` 從那一行拿掉，改用 `compileall` 與
@@ -256,12 +263,14 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（238 項，含三項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（300 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
   uitest_attachment.py  附件：遮罩 / 來源分流 / 完整度降級 / 匯出標示
   uitest_analysis.py    品質評分：本地 coverage / 扣分可追溯 / 畫面＝匯出
+  uitest_readability.py 內文：行距真的存在 / 行寬有上限 / 沒被裁掉 / 點得到
+  uitest_priority.py    優先級下拉：點得到 / 打得開 / 選得中 / 退得回
   sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
@@ -724,10 +733,38 @@ URD 只是一份 0/6 的草稿，落在草稿上會讓人以為那就是成果�
 文字 `#1F2328` `#5F6368` `#9AA0A6`；Primary `#1A73E8`（soft `#E8F0FE`）；
 Extracted `#1E8E3E`、Inferred `#B06000`（accent `#F9AB00`）、Missing `#80868B`、
 Error `#D93025`；圓角 8 / 6 / 999；間距階 4 / 8 / 12 / 16 / 24 / 32；
-字級 11 / 12 / 13 / 15 / 19 / 24，行高 1.65。
+UI 字級 11 / 13 / 14 / 16 / 20 / 26；**內文另有一個 token `FS_READ` = 16**。
  
-原則：層次靠**間距 + 1px 細邊框 + 背景明度差**，不用陰影、不用重邊框、
-不用裝飾性 Unicode。
+原則：層次靠**間距 + 背景明度差**（白卡片 `#FFFFFF` 疊在 `#F8F9FA` 上），
+不用陰影、不用裝飾性 Unicode。**框線本身是訊號，不是裝飾** —— 見 §6.4。
+
+#### 內文字級與 UI chrome 字級為什麼要分開
+
+內文是要一句一句讀完的，chrome（按鈕、pill、表頭）是要一眼掃過的，
+兩者的最佳字級本來就不同。共用同一個 token 的結果是「內文想大一點」會連
+按鈕標籤一起放大，於是誰都不敢調 —— 這正是內文長期卡在 14px 的原因。
+`FS_READ` 只給欄位內文、佐證引文與人工補充，chrome 維持 `FS_MD`。
+
+#### 行高 1.65 —— **只有 rich text 有效，QSS 沒有 line-height**
+
+`T.LH = 1.65` 曾經只寫在 `setStyleSheet("line-height:...")` 裡，
+而 **Qt 的 widget stylesheet 根本沒有這個屬性，會被靜默忽略**。
+實測（真實平台、同一段文字、同一個寬度）：
+
+| 寫法 | 渲染高度 |
+|---|---|
+| 無樣式 | 65 |
+| QSS `line-height:23px` | 65 ← **完全沒作用** |
+| rich text `<div style="line-height:165%">` | 113 |
+
+也就是說設計 token 寫著 1.65、這份文件寫著 1.65、程式碼也寫著 1.65，
+實際畫出來的卻是字型預設的 1.15（中文字型），而且**沒有任何錯誤訊息、
+離屏截圖也看不出來**（那邊沒有字型）。這是這個專案最典型的失敗形狀。
+
+**唯一正確的寫法是 `ui/widgets/common.rich_body()`**，它把純文字包成帶
+`line-height` 的 rich text（要自己做 HTML escape、換行轉 `<br>`）。
+`tools/selfcheck.py` 的「行距不得寫進 QSS」契約用 **AST** 掃描 ——
+只抓真的傳給 `setStyleSheet()` 的字串，註解裡的說明不算違規。
  
 ### 6.2 可編輯 vs 唯讀
  
@@ -735,6 +772,192 @@ Error `#D93025`；圓角 8 / 6 / 999；間距階 4 / 8 / 12 / 16 / 24 / 32；
 `FieldCard._apply_border()` 決定卡片外框：編輯中藍色 / inferred 淡琥珀 /
 confirmed 淡綠 / 其餘灰。
  
+### 6.4 三欄版面：中欄不吃滿剩餘寬度
+
+使用者回報「三窗格讓中間的 URD 閱讀不易」。量下來**問題不在窗格數**：
+
+| 量到的 | 值 |
+|---|---|
+| 1897px 視窗下的欄位內文寬 | 約 1116px |
+| 換算成全形字 | **約 80 字/行**（中文舒適區是 30–45） |
+| 行距 | 字型預設約 1.15（設計值 1.65，見 §6.1） |
+
+側欄（Outline 250 + Evidence 330）佔的從來不是「閱讀的空間」，
+是「本來就不該給文字的空間」—— 閱讀欄只需要 ~700px。所以解法是給中欄
+**行寬上限並置中**，而不是動窗格：
+
+- `ui/widgets/common.reading_column(max_width)` 是共用元件。
+  兩側 stretch 各 1、內容欄 stretch 100 —— 內容欄吃滿寬度**直到自己的
+  `maximumWidth` 為止**，剩下的由兩側平分。用 stretch 而不是固定 spacer，
+  視窗變窄時內容欄才會跟著縮而不是被擠出畫面。
+- `T.READ_MAX`（760）給純欄位的章節；`T.READ_MAX_WIDE`（1100）給
+  Requirement List / Detail 與 AI Analysis —— 那些版面有表格、流程圖、
+  ScoreRing 與兩欄 grid，硬套 760 只會逼出橫向捲軸。
+- 兩個值都走 `sp()`，**跟著縮放一起放大**。不然調到「最大」時每行字數
+  反而變少，而使用者調大字級是想看得清楚，不是想每行只剩 28 個字。
+- **行寬上限會隨側欄收合而放寬**（`URDTab.read_cap()`）。收起側欄是使用者
+  明確的「我要更多空間」的手勢，1920 的螢幕上閱讀欄本來就卡在上限，
+  畫面完全不回應的話那兩顆按鈕等於沒有作用 —— 使用者實際回報過這件事。
+
+  | 狀態 | 行寬 | 每行字數 |
+  |---|---|---|
+  | 兩側都開 | `READ_MAX` 760 | 45（舒適區中段） |
+  | 收起一側 | 830 | 50 |
+  | 兩側都收 | `READ_MAX_ROOMY` 900 | 54（可接受範圍上緣） |
+
+  **單調遞增**，所以「收起來一定會變寬」永遠成立。再寬就退回原本被抱怨的
+  「一行 80 個字」了 —— 灰底不可能歸零，那是行寬上限的必然結果。
+
+  判斷用 `isHidden()` **不是** `isVisible()`：後者會受祖先影響，只要 URD
+  不是當前分頁，兩個側欄都會回報「看不見」，行寬就被誤判成「兩側都收起」。
+
+**這是 max 不是 min。** 1280 的筆電上中欄本來就只有 ~600px，上限不會生效。
+
+FieldCard 的框線同時收斂：**有框 = 要看一眼**。預設狀態不畫框（白卡片與
+`#F8F9FA` 底色的明度差就夠），框線只留給 inferred（琥珀）、未經訪談確認
+（靛）、已確認（綠）、編輯中（藍）。色碼收回 `theme.BORDER_*`（鐵則 9）。
+
+### 6.5 佐證面板可收合，而且在寬螢幕上會變寬
+
+`SummaryBar` 右端的按鈕切換 Evidence 面板，偏好存在
+`user_dir()/config/settings.json` 的 `evidence_collapsed`。
+
+**寬度不是固定值。** 閱讀欄有行寬上限，所以視窗一大就一定會剩下空間 ——
+實測 1911px、收起章節清單時，捲動區 1555px 而白底只有 760px，
+**51% 是空的灰底**。那些空間給右欄比留白有用：佐證是 context 不是 measure，
+它吃得下寬度，而 330px 的面板裡 14px 的引文一行只有 20 個字。
+
+`URDTab._fit_side_panels()` 因此把多出來的寬度**分一半**給佐證面板
+（`T.EVIDENCE_W` 330 → 最多 `T.EVIDENCE_W_MAX` 520），另一半留給閱讀欄兩側
+的留白 —— 全部給右欄的話，閱讀欄會被擠到貼著左邊，看起來像沒對齊。
+1911px 下灰底因此從 42% 降到 32%（章節展開）。
+
+**白底不會因為收起側欄而變寬**，這是行寬上限的必然結果，不是 bug：
+1920 的螢幕上閱讀欄早就卡在 760 的上限，收起章節清單只是把 250px 從側欄
+換成留白。收合對 1280 的筆電才有意義（那裡閱讀欄是 604px，收起來會長到 760）。
+
+### 6.5a 收合的其他細節
+
+`SummaryBar` 右端的按鈕切換 Evidence 面板，偏好存在
+`user_dir()/config/settings.json` 的 `evidence_collapsed`。
+
+**預設一定是打開的。** 可追溯性是這個工具的核心價值（§11.1），把佐證藏起來
+只能是使用者自己按下去的結果，不能是預設值。面板收起來時 `_focus_evidence()`
+仍然記著最後選到的佐證，展開時直接畫出來 —— 不然使用者展開後看到一片空白，
+會以為壞掉。
+
+按鈕文字寫「按下去會發生什麼」（顯示佐證／隱藏佐證），不是「現在是什麼狀態」。
+後者每次都要想一下，而這顆按鈕不值得使用者想。
+
+### 6.6 可選取的內文不能吃掉點擊
+
+「點欄位 → 右欄顯示佐證」是這個工具的核心互動，但它一直只有一半能用：
+點卡片空白處正常，**點到文字就沒反應**。
+
+根因是 Qt 的事件規則 —— `setTextInteractionFlags(TextSelectableByMouse)` 的
+QLabel 會**接受**滑鼠事件並停止冒泡，`FieldCard.mouseReleaseEvent()` 根本
+收不到。而文字佔了卡片絕大部分面積，也正是使用者會點的地方。
+
+`ui/widgets/common.forward_text_clicks(root, on_click)` 在可選取的標籤上掛
+event filter，規則有三條：
+
+1. **一律回 `False`，不攔截。** 選字、雙擊選詞、右鍵選單都要照常運作，
+   這裡只是「順便也通知卡片」。
+2. **只掛在可選取的 QLabel 上。** 它們一定會吃掉事件，所以轉發不會與卡片
+   自己的 `mouseReleaseEvent` 重複觸發；不可選取的標籤本來就會冒泡上去。
+3. **按下與放開的距離超過 `CLICK_SLOP`（6px）就不算點擊。**
+   否則想複製一段話，右欄會在放開的瞬間換掉內容。
+
+重建內容之後（例如切換編輯模式）要再呼叫一次，函式本身是冪等的。
+用到它的有三處：`FieldCard._build_body()`、`RequirementDetailCard.__init__()`、
+以及 `EvidencePanel` 的每張引文卡片 —— 引文也是可選取的（使用者要複製原文）。
+
+### 6.7 版面帳：垂直 chrome 才是稀缺資源
+
+使用者問「outline 換到上方橫的一列會不會比較好」。量完之後答案是**不會**，
+而且真正該省的是別的地方。
+
+**改動前後（縮放標準、兩側都開）**
+
+| | 1920×1080 | 1440×900 | 1280×800 |
+|---|---|---|---|
+| 垂直 chrome（改前：52 + 44 + 58 + 間距 46） | 200px = 18.5% | 200px = 22.2% | 200px = **25.0%** |
+| 垂直 chrome（改後：52 + 44 + 間距 26） | 122px = 11.3% | 122px = 13.6% | 122px = 15.2% |
+| 閱讀欄面積佔比（改前 → 改後） | 32.3% → 35.1% | 40.6% → 45.6% | 34.9% → 40.0% |
+
+**為什麼 outline 不搬到上方**（兩個理由都量得出來）：
+
+1. **橫排放不下。** 七個章節標題橫排（含序號、進度圓點、padding、間距）
+   需要 **1377px**：1280 短少 129px；縮放「大」需 1584px，1440 放不下；
+   「最大」需 2066px，連 1920 都放不下。屆時只能截字或加橫向捲軸。
+2. **它是在有多餘的軸上省錢，卻在已經很缺的軸上花錢。**
+   1920 下閱讀欄已經卡在 760 的上限、捲動區還空著 1100px —— 左欄那 250px
+   是**免費的**，搬走一分閱讀寬度也拿不到，卻要付 ~50px 垂直。
+   唯一真的能換到寬度的是 1280（604 → 760），而那正是橫排放不下的尺寸。
+
+所以做的是三件別的事：
+
+- **統計條併進分頁列**（`tabs.setCornerWidget(...)`）。三條堆疊的 chrome
+  是典型的 layer cake，Linear / Notion / GitHub 都是一條。省 70px。
+  meta（URD-ID / 廠區 / 日期）移到 TopBar 的標題 —— 那本來就是文件身分。
+- **左欄可收合**，與佐證面板同一組開關。1280 上收起來閱讀欄 604 → 760
+  （碰到上限），而且零永久成本。
+- **margin 收一階**（S4 → S3）。
+
+**分頁列因此變成整個 UI 最擠的一列**（四個分頁 + 四個統計 + 兩顆開關），
+擠爆的症狀是 Qt 把分頁標題悄悄截斷、不報錯。所以：
+
+- `SummaryBar.full_width()` **不用 `sizeHint()`** —— 那個值會跟著目前藏了
+  什麼而變，拿它判斷「要不要藏」會在兩個狀態之間抖動。它直接加總，
+  並無視可壓縮那組的可見狀態。
+- 擠不下時 `set_compact()` **先丟三個來源計數**，`n/n Sections Filled`
+  與兩顆開關永遠留著。
+- 觸發時機是**監看 QTabWidget 自己的 Resize / Show**，不是只靠
+  `MainWindow.resizeEvent`：工作台是 QStackedWidget 的一頁，視窗 resize 時
+  它可能還沒被顯示過，那時量到的寬度是舊的 —— 於是 1920 的視窗也會判定成
+  裝不下，統計被藏起來而且不會再回來（之後沒有 resize 了）。實測踩過。
+- 目前的最小視窗寬度讓 `set_compact()` 不會被自動觸發，所以
+  `tools/uitest_scale.py` 的 `audit_tabrow()` **直接呼叫它並確認真的變窄** ——
+  否則它就是一段寫了但從來沒跑過的程式碼。
+
+**左欄收合之後怎麼換章節**：章節標題上方的「上一節／下一節　n / N」
+（`URDTab._pager()`）。它放在捲動內容裡而不是釘在上方 —— 釘住就變成新的
+chrome，那正是這一輪要省掉的東西。
+
+### 6.9 換章節時版面不可以位移
+
+使用者按「下一節」，回報「URD 左上角的位置不一樣」。三個來源，全部不拋錯：
+
+| 位移量 | 根因 | 解法 |
+|---|---|---|
+| **170px** | 外欄的 `maximumWidth` 依章節在 760 / 1100 之間切換，而欄是置中的 | 外欄**固定** `READ_MAX_WIDE`，永遠不改 |
+| **5px** | 內容短的章節沒有垂直捲軸、長的有，viewport 差 10px，置中的欄各位移 5px | `ScrollBarAlwaysOn` + QSS 把 disabled 的捲軸畫成透明（等同 CSS 的 `scrollbar-gutter: stable`） |
+| **5px** | `RequirementDetailCard` 的標題 QLabel 沒有 `wordWrap`，最小寬度就是整串文字（實測撐到 712px），縮放 1.5 時超過 viewport 逼出水平捲軸 | 標題 `setWordWrap(True)`。標題是內容不是 chrome，所以換行不是截斷 |
+| **9px** | Qt 的 layout 預設有 9px 邊距，章節標題那個 `QVBoxLayout` 忘了清 | `setContentsMargins(0, 0, 0, 0)` |
+
+版面因此變成兩層同軸置中：
+
+- **外欄** `READ_MAX_WIDE`（1100），固定不動。
+- **內欄** `READ_MAX`（760），由 `URDTab._narrow()` 建立。
+  分頁器、章節標題、FieldCard、需求細節卡片、章節補充**全部走內欄**。
+
+**整份 URD 只有一個東西用滿外欄：需求清單那張表格。** 它的固定欄就吃掉
+426px，塞進 760 會把需求描述擠成一條，而列高是固定的（文字會被裁掉）。
+「只有表格比較寬」很好理解；「有時候寬有時候窄」不好理解 —— 所以需求細節
+的卡片跟著內欄走，不跟著表格走。
+
+順帶兩件事跟著改：
+
+- **需求細節從兩欄收成一欄。** 卡片改成 760 之後，兩欄每欄只剩 ~350px、
+  一行 25 個全形字，低於中文的舒適區；收成一欄之後每行 45 字，
+  與其他章節一致。順序照閱讀順序：誰做 → 前提 → 主流程 → 例外 → 驗收 → 資料。
+- **條列的間距改成群組內緊（S1）、群組間鬆（S3）。** 內文已經有 1.65 行距，
+  單行項目之間再加 12px，一份清單會看起來像好幾段各自獨立的文字
+  （實測項目間距是字級的 2.8 倍）。
+
+`tools/uitest_readability.py` 的 `audit_alignment()` 守這一整條：七個章節的
+標題左緣必須完全一樣、分頁器／標題／卡片三者切齊、不可以有水平捲軸。
+
 ### 6.3 匯出預覽
  
 `QTextBrowser` 只支援有限的 rich-text 子集（**不支援** flex、grid、border-radius、
@@ -847,6 +1070,13 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 帶附件跑 pipeline 時 `IndexError: list index out of range` | `split_across_lines()` 的 `for j in range(i, min(i + span, len - 1) + 1)` 讓 j 走到最後一行，下一行 `doc.lines[j + 1]` 就越界。**既有的潛伏 bug**，逐字稿夠長很少踩到，附件常常只有幾行就必踩 | 上界改成 `len - 2`，留一行給 `j + 1` |
 | 佐證顯示成一團亂碼（quote 跑到 speaker 欄） | `Evidence` 新增 `source_id` 當第一個欄位後，`Evidence(ref, speaker, quote, True)` 這種**位置參數**整排錯位，而且完全不拋錯 | 全部改具名參數。dataclass 加欄位時一律先搜尋位置參數的建構點 |
 | Teams 匯出的逐字稿發言者全部落空 | `_parse_vtt()` 先 `re.sub(r"<[^>]+>", "")` 才比對發言者，Teams 的 `<v Karen Chen>` voice span 被整個吃掉。不報錯，只是 `doc.speakers` 剩 1 個、每則 evidence 都缺 speaker | `_VTT_VOICE_RE` 先取出 voice span 的發言者再剝標籤 |
+| 設計 token 寫著行高 1.65，畫出來卻是 1.15 | **QSS 沒有 `line-height`**，`setStyleSheet("line-height:...")` 被 Qt 靜默忽略。實測同一段文字加不加那一行，渲染高度完全一樣（65 / 65） | `rich_body()` 走 rich text；selfcheck 加 AST 契約擋住任何寫回 QSS 的改動（§6.1） |
+| 寬螢幕上 URD 中欄一行 80 個全形字，使用者回報「不易閱讀」 | 中欄無條件吃滿剩餘寬度，沒有任何行寬上限 | `reading_column()` 置中 + `READ_MAX` / `READ_MAX_WIDE`（§6.4）；`tools/uitest_readability.py` 守住 |
+| 畫面上一排盒子，「這張要注意」看不出來 | 每張 FieldCard 都畫 1px 灰框，框線於是沒有訊號價值；外層還有 `QFrame#Card` 與捲動區，變成盒子裡的盒子裡的盒子 | 預設不畫框，框線只留給 inferred／未經訪談確認／已確認／編輯中（§6.4） |
+| 按「下一節」時 URD 的左上角換了位置 | 外欄 `maximumWidth` 依章節在 760 / 1100 之間切換而欄是置中的（170px）；捲軸出現／消失（5px）；不換行的 QLabel 撐爆卡片最小寬度逼出水平捲軸（5px）；Qt layout 預設的 9px 邊距 | 外欄固定寬 + 內欄 `_narrow()`；`ScrollBarAlwaysOn` + disabled 捲軸畫透明；標題 `setWordWrap`；清掉預設邊距（§6.9） |
+| TopBar 的專案標題完全不顯示 | `ElidedLabel` 的水平策略是 `Ignored`（那是它能截斷的前提），旁邊又放了一個 `addStretch(1)` —— 多出來的寬度全被 spacer 拿走，標題分到 0px、截成空字串。**既有的潛伏 bug**，把 meta 移進去之後才發現整串身分資訊都不見了 | stretch 給標題自己：`lay.addWidget(self.title, 1)`，不要另外放 spacer |
+| 需求清單點 Priority 之後跑版、選不了下拉 | 三件事疊在一起：`QComboBox` 寫死 `setMinimumWidth(120)` 而容器只有 107px，右邊 21px（正好是箭頭）被裁掉；就算按得到，22px 的箭頭在觸控板上很難點準；`editingFinished` 在清單彈出時觸發（清單是另一個視窗、lineEdit 失焦），把編輯器收掉 —— 清單閃一下就不見 | 下拉改成跟著可用寬度伸縮（最小 76）、**點一下就 `showPopup()`**、`_commit_if_editing` 加上「清單開著就不 commit」的守門。`tools/uitest_priority.py` 三項各做過負向控制 |
+| 點欄位會跳出佐證，但**點到文字就失效** | `TextSelectableByMouse` 的 QLabel 會接受滑鼠事件並停止冒泡，卡片的 `mouseReleaseEvent` 收不到。而文字正是使用者會點的地方，所以這個功能實際上有一大半是壞的 | `common.forward_text_clicks()`：在可選取的標籤上掛 event filter，**一律回 False 不攔截**，只是順便通知卡片；按下與放開超過 `CLICK_SLOP` 就不算點擊，選字不會誤觸發（§6.6） |
  
 ---
  
@@ -858,12 +1088,14 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（238 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（300 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
-| `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**。走真實平台外掛 | 動到版面、間距、字級後 |
+| `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
 | `tools/uitest_attachment.py` | **附件的個資遮罩（反向驗證）** / 來源分流 / 完整度降級 / 匯出標示 | 動到 `core/pii.py`、`core/attachment.py` 或任何遮罩規則後 |
 | `tools/uitest_analysis.py` | **分數是誰算的** / 扣分有沒有人解釋 / 畫面等不等於匯出 | 動到 P4、`completeness` 或 Analysis 分頁後 |
+| `tools/uitest_priority.py` | **表格儲存格裡的下拉點不點得到**（幾何：箭頭有沒有被裁）/ 一次點擊有沒有打開清單 / 選了有沒有生效、rank 對不對 / Esc 退不退得回 / 自訂詞彙 / 唯讀模式。走真實平台 | 動到 `PriorityEditor`、需求清單欄寬、或任何放進表格儲存格的控制項後 |
+| `tools/uitest_readability.py` | **行距是不是真的存在** / 行寬有沒有上限 / 內文有沒有被自己的高度裁掉 / **點在文字上有沒有反應**（並驗拖曳選字不會誤觸發）/ **換章節時版面不位移**（標題、分頁器、卡片三者切齊，且無水平捲軸）。走真實平台、1920 寬 | 動到內文字級、行距、行寬、`reading_column`、章節版面、或任何可選取標籤後 |
 | `tools/sync_context.py` | 文件單一權威來源，`--check` 可驗是否落後 | 改完 CLAUDE.md |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |
 | `tools/report.py` | 把一次執行壓成可貼上的診斷報告 | 每次真實跑完 pipeline |
@@ -889,7 +1121,8 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 - **每一支 uitest 都有一個「它在守什麼」的理由，改動前先讀它的 docstring**：
   `uitest_scale` 守「文字放不放得下」、`uitest_flow` 守「圖與文字只有一份真相」、
   `uitest_attachment` 守「個資有沒有遮乾淨」、`uitest_analysis` 守
-  「本地算的數字沒有被 AI 的值悄悄取代」。這幾類 bug 的共同點是
+  「本地算的數字沒有被 AI 的值悄悄取代」、`uitest_readability` 守
+  「設計 token 有沒有真的被畫出來」。這幾類 bug 的共同點是
   **不會拋任何錯誤**，所以只能靠工具攔。
 - 測完清 `workspace/`、`runs/`、`__pycache__/`、`shots/`。
 - Mock 供應者可完整跑通整條 pipeline，不需要網路或 t-Genie。
@@ -913,6 +1146,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 品質評分 key | `schema.QUALITY_SUBSCORES` 的 key 必須都出現在 `p4_review.md`。實測踩過：key 對不上，AI 回傳的分數被丟掉，UI 顯示 0 分卻毫無異狀 |
 | 提示詞變數 | `.md` 裡的 `{var}` 必須都有在 engine 提供。漏了會把 `{priority_labels}` 這串字面文字送給 AI，不報錯但品質變差 |
 | schema 冒煙測試 | `blank(meta)` / `to_dict` / `from_dict` 要能跑通。字串比對驗不出函式簽章，少一個參數會在 pipeline 第一步才炸 |
+| 行距不得寫進 QSS | 用 AST 找真的傳給 `setStyleSheet()` 的字串。QSS 沒有 `line-height`，寫了等於沒寫，而畫面看起來一切正常（§6.1） |
  
 ### 進公司環境的第一次執行順序
 
@@ -1024,6 +1258,7 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | **流程圖編輯器（M4）** | `core/mermaid.py` + `flow_canvas` + `flow_editor`，四種匯出都內嵌圖（§7.1） |
 | **參考附件** | `core/attachment.py` + `core/pii.py`，7 種格式；來源分流、完整度降級、匯出標示（§11.5、§11.6） |
 | **表格式個資遮罩** | 依欄位標題整欄遮罩。**這是附件功能的前置條件，已完成** |
+| **內文可讀性** | 真行距（rich text）＋ 閱讀字級 `FS_READ` ＋ 行寬上限置中 ＋ 框線只留給要注意的狀態 ＋ 佐證面板可收合（§6.1、§6.4、§6.5）。使用者回報「三窗格讓中間不易閱讀」的處理結果 |
  
 ### 待辦
  

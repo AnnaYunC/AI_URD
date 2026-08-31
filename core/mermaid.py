@@ -266,6 +266,27 @@ def dumps(flow: Flow, with_layout: bool = True) -> str:
     return "\n".join(out)
 
 
+def summarize(text: str) -> str:
+    """一句話描述這張圖，給圖片的替代文字用。解析不了回空字串。
+
+    **這是本地計算的**，跟圖是同一份資料算出來的，所以不可能跟畫面不一致。
+    看不到圖的人（讀螢幕、圖片沒載入、純文字信箱）至少知道它有多大、
+    有沒有分岔 —— 原本的 `alt="flow diagram"` 等於什麼都沒說。
+    """
+    flow = parse(text)
+    if flow is None or not flow.nodes:
+        return ""
+    steps = sum(1 for n in flow.nodes if n.shape != SHAPE_DECISION)
+    decisions = len(flow.nodes) - steps
+    bits = ["%d 個步驟" % steps]
+    if decisions:
+        bits.append("%d 個判斷點" % decisions)
+    labelled = [e.label for e in flow.edges if e.label]
+    if labelled:
+        bits.append("分支：%s" % "／".join(dict.fromkeys(labelled)))
+    return "，".join(bits)
+
+
 def strip_layout(text: str) -> str:
     """拿掉座標註解。給「要給人看的 Mermaid」用（例如 Markdown 匯出）。"""
     return "\n".join(l for l in str(text or "").splitlines()

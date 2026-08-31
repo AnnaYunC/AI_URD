@@ -96,6 +96,43 @@ def audit(root, where: str):
     return out
 
 
+def audit_tabrow(win):
+    """分頁列裝不裝得下，以及「裝不下就壓縮」這條後路是不是真的有效。
+
+    完整度統計從獨立的一列搬進分頁列（省下 70px 垂直 chrome）之後，
+    那一列同時要放四個分頁、四個統計、兩顆側欄開關 —— 是整個 UI 最擠的
+    一段，而擠爆的症狀是分頁標題被 Qt 悄悄截斷，不會有任何錯誤。
+
+    第二段刻意**直接呼叫** `set_compact()`：目前的最小視窗寬度讓它不會被
+    自動觸發，不演練的話它就是一段從來沒跑過的程式碼。
+    """
+    out = []
+    strip = getattr(win.tab_urd, "summary", None)
+    if strip is None:
+        return [("分頁列", "TabRow", "corner", "找不到統計條", 0, 0)]
+
+    tabs = win.tabs
+    need = tabs.tabBar().sizeHint().width() + strip.full_width() + T.S5
+    if need > tabs.width() and not strip._compact:
+        out.append(("分頁列", "TabRow", "corner", "裝不下但沒有壓縮",
+                    tabs.width(), need))
+
+    # set_compact 真的會變窄嗎
+    was = strip._compact
+    strip.set_compact(False)
+    QApplication.processEvents()
+    w_full = strip.sizeHint().width()
+    strip.set_compact(True)
+    QApplication.processEvents()
+    w_small = strip.sizeHint().width()
+    strip.set_compact(was)
+    QApplication.processEvents()
+    if w_small >= w_full:
+        out.append(("分頁列", "TabRow", "corner", "壓縮之後沒有變窄",
+                    w_small, w_full))
+    return out
+
+
 def run_pipeline(win):
     """同步跑完 Mock pipeline，回傳 Project 或 None。"""
     worker = PipelineWorker(
@@ -152,6 +189,7 @@ def sweep(app, scale: float, width: int, height: int):
     win._load_project()
     win.stack.setCurrentIndex(PAGE_WORKBENCH)
     win.tabs.setCurrentWidget(win.tab_urd)
+    bad += audit_tabrow(win)
     for key in URD_SECTIONS:
         win.tab_urd.outline.select(key)
         QApplication.processEvents()

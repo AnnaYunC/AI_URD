@@ -1,0 +1,470 @@
+"""內文驗收：行距存不存在、行寬有沒有上限、有沒有被裁掉、點不點得到。
+
+用法（在 urd_studio/ 根目錄）：
+    python tools/uitest_readability.py
+    python tools/uitest_readability.py --width 2560 --height 1440
+
+**不要加 QT_QPA_PLATFORM=offscreen。** 理由與 `tools/uitest_scale.py` 相同：
+offscreen plugin 在多數機器上一個字型都沒有，QFontMetrics 會全部失真，
+而這支腳本量的每一件事都建立在 QFontMetrics 上。腳本會自己檢查字型庫，
+空的就直接失敗，不會假裝通過。
+
+視窗刻意開得**很寬**（預設 1920x1080），與 uitest_scale 的 1440x900 互補：
+「文字放不放得下」是窄視窗才會踩到的 bug，「一行 80 個字讀不下去」則是
+寬視窗才會踩到的。兩支腳本量的是相反方向的失敗。
+
+守的三件事，共同點是**都不會拋任何錯誤**：
+
+1. **行距真的有被畫出來。**
+   `T.LH = 1.65` 曾經只寫在 QSS 裡 —— 而 **QSS 沒有 line-height**，Qt 會
+   靜默忽略它。實測同一段文字、同一個寬度，加不加那一行渲染高度完全一樣
+   （65 / 65）。也就是說設計 token 寫著 1.65、文件寫著 1.65、程式碼寫著
+   1.65，實際畫出來的是字型預設的 1.15，而且沒有任何人會發現。
+
+2. **內文行寬有上限。**
+   1897px 的視窗上，欄位內文一行約 80 個全形字，是中文排版舒適區
+   （30–45 字）的兩倍。這是使用者實際回報的問題。
+
+3. **內文沒有被自己的高度裁掉。**
+   自動換行的 QLabel 改走 rich text 之後，heightForWidth 的協商方式跟著變，
+   放進 QScrollArea 有機率量出比實際需要更矮的高度 —— 症狀是最後一行被切掉，
+   一樣不報錯。第 1 條修好了卻踩到第 3 條的話，等於白修。
+
+4. **點在內文上，佐證面板要有反應。**
+   `TextSelectableByMouse` 的 QLabel 會**吃掉**滑鼠事件、不往上冒泡，
+   於是「點欄位 -> 右欄顯示佐證」變成點空白處才有效、點到文字就失效 ——
+   而文字正是使用者會點的地方。使用者實際回報過這一條。
+   同時驗反面：**拖曳選字不可以觸發**，否則想複製一段話會順便跳掉右欄。
+
+5. **換章節時版面不可以位移。**
+   使用者按「下一節」時回報「URD 左上角的位置不一樣」——「外欄依章節在
+   760 / 1100 之間切換 + 置中」讓章節標題左右跳了 170px。同一個症狀還有兩個
+   來源：捲軸出現／消失（差 5px），以及不換行的 QLabel 把卡片的最小寬度撐爆
+   而逼出水平捲軸。三者都不會拋錯，只會讓人覺得畫面在抖。
+   這一條同時驗**分頁器／章節標題／卡片三者切齊**（Qt 的 layout 預設有 9px
+   邊距，忘了清就會差一點點）。
+"""
+
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+# 必須在 QApplication 之前清掉，否則會沿用外部環境的 offscreen 設定。
+os.environ.pop("QT_QPA_PLATFORM", None)
+
+from PyQt5.QtCore import QEvent, QPoint, Qt                          # noqa: E402
+from PyQt5.QtGui import QFont, QFontDatabase, QMouseEvent            # noqa: E402
+from PyQt5.QtWidgets import QApplication, QLabel, QPushButton        # noqa: E402
+
+from ai.engine import PipelineWorker                                 # noqa: E402
+from ai.provider import MockProvider                                 # noqa: E402
+from core import settings                                           # noqa: E402
+from core.schema import Meta                                         # noqa: E402
+from ui import theme as T                                            # noqa: E402
+from ui.app import MainWindow, PAGE_PROCESSING, PAGE_WORKBENCH       # noqa: E402
+from core.schema import SECTIONS                                     # noqa: E402
+from ui.tab_urd import FieldCard, RequirementDetailCard                 # noqa: E402
+from ui.widgets.common import body_text                              # noqa: E402
+
+SAMPLE = os.path.join(ROOT, "samples", "sample_transcript.txt")
+
+# 只掃純欄位的章節：需求清單與需求細節裡是表格與流程圖，那些不是拿來
+# 逐字讀的，套同一條行寬規則只會逼出橫向捲軸。
+FIELD_SECTIONS = ["background", "overview", "roles_scope", "nfr"]
+
+# 每行的全形字數上限。中文排版的舒適區是 30–45。
+# 兩側側欄都開著時行寬是 760（45 字），收起側欄會放寬到最多 900（54 字）——
+# 所以上限抓 56：容得下「兩側都收」那一階，但擋得住任何再寬的改動。
+# 抓在邊界而不是理想值，是為了讓這支腳本只在真的退步時才叫。
+MAX_CHARS = 56
+
+# AI Analysis 與需求清單套的是「寬」的那組上限（那些版面不是純文字，
+# 有 ScoreRing、兩欄 grid 與表格），所以字數上限也跟著放寬。
+# 放寬的是**上限**不是原則：1920 螢幕上不設限會排到 90 個字。
+MAX_CHARS_WIDE = 72
+
+# 行距比下限。1.65 是設計值，量到的會因字型 ascent/descent 略有出入，
+# 1.40 只用來分辨「有沒有行距」，不是用來驗「是不是剛好 1.65」。
+MIN_LEADING = 1.40
+
+TOL = 2
+
+
+# --------------------------------------------------------------------------
+def _body_labels(root):
+    """root 底下所有看得見的內文 QLabel。"""
+    return [w for w in root.findChildren(QLabel)
+            if w.objectName() == "Body" and w.isVisibleTo(root)
+            and not w.size().isEmpty() and w.text()]
+
+
+def test_leading() -> list:
+    """`body_text()` 產出的標籤，行距必須明顯大於同字級的純文字標籤。
+
+    直接量函式本身而不是量畫面：這一條守的是「有沒有人把 rich text 改回
+    setStyleSheet('line-height:...')」，那是一行 diff 就能造成的退步。
+    """
+    txt = ("使用者以公司 SSO 登入，不另建帳號密碼。權限依角色與廠區決定可視範圍，"
+           "廠區 HR 僅能看到所屬廠區案件。薪資與候選人個資屬敏感資料，僅授權角色可見。")
+    width = 520
+
+    plain = QLabel(txt)
+    plain.setWordWrap(True)
+    f = QFont(plain.font())
+    f.setPixelSize(T.FS_READ)
+    plain.setFont(f)
+
+    rich = body_text(txt)
+    rich.setFont(f)
+
+    h_plain = plain.heightForWidth(width)
+    h_rich = rich.heightForWidth(width)
+    if h_plain <= 0:
+        return ["量不到基準高度（heightForWidth 回 %d）" % h_plain]
+    ratio = h_rich / float(h_plain)
+    if ratio < MIN_LEADING:
+        return ["body_text() 的行距比只有 %.2f（純文字 %dpx → 內文 %dpx）。"
+                "QSS 的 line-height 會被 Qt 靜默忽略，內文必須走 rich text。"
+                % (ratio, h_plain, h_rich)]
+    return []
+
+
+def audit_column(win, where: str, col, cap: int, max_chars: int) -> list:
+    """回傳 [(where, 問題, 細節)]。"""
+    out = []
+    for _ in range(2):
+        QApplication.processEvents()
+        win.grab()
+        QApplication.processEvents()
+
+    if col.width() > cap + TOL:
+        out.append((where, "閱讀欄超過行寬上限",
+                    "欄寬 %d > 上限 %d" % (col.width(), cap)))
+
+    for lb in _body_labels(col):
+        chars = lb.width() / float(T.FS_READ)
+        if chars > max_chars:
+            out.append((where, "一行 %.0f 個全形字" % chars,
+                        "寬 %d / 字級 %d，上限 %d 字"
+                        % (lb.width(), T.FS_READ, max_chars)))
+        need = lb.heightForWidth(lb.width())
+        if need > 0 and lb.height() + TOL < need:
+            out.append((where, "內文被裁掉",
+                        "高 %d < 需要 %d（寬 %d）" % (lb.height(), need, lb.width())))
+    return out
+
+
+def audit_alignment(win) -> list:
+    """七個章節的左緣必須完全一樣，而且不可以有水平捲軸。
+
+    使用者是這樣發現的：按「下一節」，URD 的左上角換了位置。根因是外欄的
+    `maximumWidth` 依章節在 760 / 1100 之間切換，而欄是置中的 —— 一換就位移
+    (1100-760)/2 = 170px。另外兩個 5px 級的來源同樣會被這條抓到：
+    捲軸出現／消失，以及卡片最小寬度撐爆 viewport 逼出水平捲軸。
+    """
+    out = []
+    t = win.tab_urd
+    heads, pagers, cards, hscroll = [], [], [], []
+    for spec in SECTIONS:
+        t.outline.select(spec.key)
+        for _ in range(2):
+            QApplication.processEvents()
+            win.grab()
+            QApplication.processEvents()
+        lb = [l for l in t.column.findChildren(QLabel) if l.text() == spec.title]
+        if not lb:
+            out.append(("版面", "找不到章節標題", spec.key))
+            continue
+        heads.append((spec.key, lb[0].mapTo(win, QPoint(0, 0)).x()))
+        pg = [b for b in t.column.findChildren(QPushButton) if b.text() == tr_prev()]
+        if pg:
+            pagers.append((spec.key, pg[0].mapTo(win, QPoint(0, 0)).x()))
+        cs = (t.column.findChildren(FieldCard)
+              + t.column.findChildren(RequirementDetailCard))
+        if cs:
+            cards.append((spec.key, cs[0].mapTo(win, QPoint(0, 0)).x()))
+        if t.scroll.horizontalScrollBar().isVisible():
+            hscroll.append(spec.key)
+
+    xs = {x for _k, x in heads}
+    if len(xs) > 1:
+        out.append(("版面", "換章節時標題會位移",
+                    "左緣 %s" % sorted(xs)))
+    # 分頁器、標題、卡片三者要切齊（Qt layout 預設 9px 邊距最容易漏掉）
+    for name, rows in (("分頁器", pagers), ("卡片", cards)):
+        bad = {x for _k, x in rows} | xs
+        if rows and len(bad) > 1:
+            out.append(("版面", "%s 與章節標題沒有切齊" % name, "左緣 %s" % sorted(bad)))
+    if hscroll:
+        out.append(("版面", "出現水平捲軸", "章節 %s" % hscroll))
+    return out
+
+
+def tr_prev() -> str:
+    """分頁器上一節按鈕的文字。經過 tr() 才能在切換語系後仍然找得到。"""
+    from core.i18n import tr
+    return tr("上一節")
+
+
+def _send(w, etype, pos):
+    QApplication.sendEvent(w, QMouseEvent(etype, pos, w.mapToGlobal(pos),
+                                          Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+
+
+def _click(w, pos):
+    _send(w, QEvent.MouseButtonPress, pos)
+    _send(w, QEvent.MouseButtonRelease, pos)
+    QApplication.processEvents()
+
+
+def _drag(w, a, b):
+    _send(w, QEvent.MouseButtonPress, a)
+    _send(w, QEvent.MouseMove, b)
+    _send(w, QEvent.MouseButtonRelease, b)
+    QApplication.processEvents()
+
+
+def _selectable(root):
+    return [lb for lb in root.findChildren(QLabel)
+            if lb.textInteractionFlags() & Qt.TextSelectableByMouse
+            and lb.isVisibleTo(root) and not lb.size().isEmpty()]
+
+
+def audit_clicks(win) -> list:
+    """點在內文上，該有反應的都要有反應；拖曳選字則不可以有反應。"""
+    out = []
+
+    # --- 欄位卡片 ---
+    win.tab_urd.outline.select("nfr")
+    QApplication.processEvents()
+    win.grab()
+    QApplication.processEvents()
+    cards = win.tab_urd.column.findChildren(FieldCard)
+    if not cards:
+        return [("點擊", "找不到 FieldCard", "這支腳本量不到東西，不要當成通過")]
+    card = cards[0]
+    fired = []
+    card.focused.connect(lambda ev: fired.append(1))
+
+    labels = _selectable(card)
+    if not labels:
+        out.append(("點擊", "欄位卡片裡沒有可選取的內文", "檢查條件失效了"))
+    else:
+        lb = labels[0]
+        fired.clear()
+        _click(lb, QPoint(20, 10))
+        if not fired:
+            out.append(("點擊", "點內文沒有反應",
+                        "可選取的 QLabel 吃掉了事件，佐證面板不會更新"))
+        fired.clear()
+        _drag(lb, QPoint(10, 10), QPoint(min(300, lb.width() - 10), 10))
+        if fired:
+            out.append(("點擊", "拖曳選字誤觸發",
+                        "想複製一段話會順便換掉右欄的內容"))
+
+        # 切到編輯模式再切回來：重建內容之後接線要還在
+        card._toggle_edit()
+        QApplication.processEvents()
+        card._toggle_edit()
+        QApplication.processEvents()
+        win.grab()
+        QApplication.processEvents()
+        again = _selectable(card)
+        if again:
+            fired.clear()
+            _click(again[0], QPoint(20, 10))
+            if not fired:
+                out.append(("點擊", "編輯來回之後點內文沒反應",
+                            "重建 body 之後沒有重新接線"))
+
+    # --- 需求細節卡片 ---
+    win.tab_urd.outline.select("req_detail")
+    QApplication.processEvents()
+    win.grab()
+    QApplication.processEvents()
+    rcs = win.tab_urd.column.findChildren(RequirementDetailCard)
+    if rcs:
+        rfired = []
+        rcs[0].focused.connect(lambda ev: rfired.append(1))
+        rlabels = _selectable(rcs[0])
+        if rlabels:
+            _click(rlabels[0], QPoint(10, 6))
+            if not rfired:
+                out.append(("點擊", "點需求細節的內文沒有反應", ""))
+
+    # --- 佐證引文 -> 跳到逐字稿 ---
+    win.tab_urd.outline.select("background")
+    QApplication.processEvents()
+    win.grab()
+    QApplication.processEvents()
+    fcs = win.tab_urd.column.findChildren(FieldCard)
+    if fcs and _selectable(fcs[0]):
+        _click(_selectable(fcs[0])[0], QPoint(20, 10))
+        QApplication.processEvents()
+        win.grab()
+        QApplication.processEvents()
+        jumped = []
+        win.tab_urd.goto_line.connect(lambda r: jumped.append(r))
+        quotes = _selectable(win.tab_urd.evidence)
+        if not quotes:
+            out.append(("點擊", "佐證面板沒有可點的引文", "點欄位之後右欄是空的"))
+        else:
+            _click(quotes[0], QPoint(10, 6))
+            if not jumped:
+                out.append(("點擊", "點引文沒有跳到逐字稿",
+                            "引文是可選取的，同樣會吃掉點擊"))
+    return out
+
+
+def run_pipeline(win):
+    """同步跑完 Mock pipeline，回傳 Project 或 None。"""
+    worker = PipelineWorker(
+        Meta(title="Offer 核准流程數位化", requestor_name="陳彥廷",
+             location="HQ (Hsinchu)", transcript_file="sample_transcript.txt"),
+        win.upload.transcript, MockProvider(delay=0))
+    win.processing.reset()
+    win.stack.setCurrentIndex(PAGE_PROCESSING)
+    worker.step_started.connect(win.processing.on_step_started)
+    worker.step_finished.connect(win.processing.on_step_finished)
+    worker.log.connect(win.processing.on_log)
+    box = {}
+    # 不彈確認對話框：worker 會阻塞等待 set_terms()，不回應就卡死。
+    worker.terms_proposed.connect(worker.set_terms)
+    worker.finished.connect(lambda p: box.__setitem__("p", p))
+    worker.run()
+    QApplication.processEvents()
+    return box.get("p")
+
+
+def sweep(app, scale: float, width: int, height: int) -> list:
+    T.apply_scale(scale)
+    f = QFont("Microsoft JhengHei")
+    f.setPixelSize(T.FS_MD)
+    app.setFont(f)
+    app.setStyleSheet(T.qss())
+
+    bad = [("body_text()", p, "") for p in test_leading()]
+
+    win = MainWindow("mock")
+    win.setAttribute(Qt.WA_DontShowOnScreen, True)
+    win.resize(width, height)
+    win.show()
+    QApplication.processEvents()
+
+    win.upload.in_name.setText("陳彥廷")
+    win.upload.in_title.setText("Offer 核准流程數位化")
+    win.upload._load_file(SAMPLE)
+    QApplication.processEvents()
+
+    project = run_pipeline(win)
+    if project is None:
+        win.close()
+        return bad + [("pipeline", "Mock pipeline 失敗", "")]
+
+    win.project = project
+    win._load_project()
+    win.stack.setCurrentIndex(PAGE_WORKBENCH)
+    win.tabs.setCurrentWidget(win.tab_urd)
+    for key in FIELD_SECTIONS:
+        win.tab_urd.outline.select(key)
+        QApplication.processEvents()
+        # 量的是**內欄**：外欄固定 READ_MAX_WIDE（那是需求表格用的），
+        # 拿它來比行寬上限會永遠失敗。上限用 tab 自己算的（收起側欄會放寬）。
+        bad += audit_column(win, "URD/" + key, win.tab_urd.narrow,
+                            win.tab_urd.read_cap(), MAX_CHARS)
+
+    # AI Analysis 也要看：body_text 是共用的，字級一起變成 16px，
+    # 只在 URD 套上限的話這一頁反而比改之前更難讀。而沒有訪談的執行裡，
+    # 這一頁的訪談大綱才是主產出（§11.6）。
+    win.tabs.setCurrentWidget(win.tab_analysis)
+    QApplication.processEvents()
+    bad += audit_column(win, "Analysis", win.tab_analysis.column,
+                        T.READ_MAX_WIDE, MAX_CHARS_WIDE)
+
+    win.tabs.setCurrentWidget(win.tab_urd)
+    QApplication.processEvents()
+    bad += audit_alignment(win)
+
+    # 使用者實際會用的另一個狀態：兩側都收起來。行寬會放寬一階，
+    # 而「收起來卻沒有變寬」正是使用者回報過的問題 —— 所以要驗它真的變寬。
+    # **必須在切回 URD 分頁之後量**：分頁不是當前的時候，量到的是還沒
+    # layout 的幾何（標籤高度會是個位數）。
+    before = win.tab_urd.read_cap()
+    win.tab_urd.summary.btn_outline.setChecked(False)
+    win.tab_urd.summary.btn_ev.setChecked(False)
+    win.tab_urd.outline.select(FIELD_SECTIONS[0])
+    for _ in range(3):
+        QApplication.processEvents()
+        win.grab()
+        QApplication.processEvents()
+    after = win.tab_urd.read_cap()
+    if after <= before:
+        bad.append(("兩側收起", "收起側欄之後行寬沒有變寬",
+                    "%d -> %d" % (before, after)))
+    bad += audit_column(win, "兩側收起", win.tab_urd.narrow, after, MAX_CHARS)
+    bad += audit_alignment(win)
+    win.tab_urd.summary.btn_outline.setChecked(True)
+    win.tab_urd.summary.btn_ev.setChecked(True)
+    QApplication.processEvents()
+    bad += audit_clicks(win)
+
+    win.close()
+    win.deleteLater()
+    QApplication.processEvents()
+    # 不要把測試用的收合狀態留在使用者的 settings.json 裡。
+    settings.set_value("outline_collapsed", False)
+    settings.set_value("evidence_collapsed", False)
+    return bad
+
+
+def main() -> int:
+    width, height = 1920, 1080
+    if "--width" in sys.argv:
+        width = int(sys.argv[sys.argv.index("--width") + 1])
+    if "--height" in sys.argv:
+        height = int(sys.argv[sys.argv.index("--height") + 1])
+
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+
+    families = QFontDatabase().families()
+    if not families:
+        print("字型庫是空的（platform=%s）。" % app.platformName())
+        print("QFontMetrics 會全部失真，這支腳本量不到任何東西 ——")
+        print("**不要把這個當成通過**。請在有字型的環境重跑，"
+              "並且不要設 QT_QPA_PLATFORM=offscreen。")
+        return 2
+
+    print("platform=%s  字型 %d 種  視窗 %dx%d"
+          % (app.platformName(), len(families), width, height))
+
+    total = 0
+    for scale in T.SCALE_STEPS:
+        bad = sweep(app, scale, width, height)
+        name = T.SCALE_LABELS.get(scale, str(scale))
+        if not bad:
+            print("\n[OK] 縮放 %.2f（%s）：行距、行寬、裁切、點擊、對齊都正常"
+                  "（上限 %d 字 / 欄寬 %d）" % (scale, name, MAX_CHARS, T.READ_MAX))
+            continue
+        total += len(bad)
+        print("\n[NG] 縮放 %.2f（%s）：%d 處" % (scale, name, len(bad)))
+        seen = set()
+        for where, what, detail in bad:
+            key = (where, what)
+            if key in seen:
+                continue
+            seen.add(key)
+            print("  %-16s %-22s %s" % (where, what, detail))
+
+    if total:
+        print("\n共 %d 處。這幾類問題都不會拋錯 —— 畫面照樣畫得出來，"
+              "只是沒有人讀得下去。" % total)
+        return 1
+    print("\n內文的可讀、可點與對齊全部通過。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

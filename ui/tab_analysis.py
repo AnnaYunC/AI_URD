@@ -25,7 +25,7 @@ from core.schema import (LOCAL_SUBSCORES, QUALITY_SUBSCORES, SECTION_BY_KEY,
 from export.render import outline_gaps
 from . import theme as T
 from .widgets.common import (ClickableFrame, MiniBar, Pill, ScoreRing, card, hline,
-                             body_text, label)
+                             body_text, label, reading_column)
 
 SUBSCORE_TITLE = {k: t for k, t, _d in QUALITY_SUBSCORES}
 
@@ -57,10 +57,9 @@ class AnalysisTab(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
-        holder = QWidget(); holder.setStyleSheet("background:%s;" % T.BG)
-        lay = QVBoxLayout(holder)
-        lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
-        lay.setSpacing(T.S4)
+        # 套「寬」的那組上限而不是窄的：這一頁有 ScoreRing、兩欄的 MiniBar
+        # grid 與勾選清單，不是純文字，硬套 760 會把 grid 擠成一欄。
+        holder, self.column, lay = reading_column(T.READ_MAX_WIDE)
 
         # ---- 沒有訪談時的替代卡片 ----
         self.no_iv, nl = card(padding=T.S5, spacing=T.S2)

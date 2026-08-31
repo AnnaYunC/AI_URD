@@ -21,7 +21,7 @@ from core.i18n import tr
 from core.schema import Note, URDDocument
 
 from .. import theme as T
-from .common import label
+from .common import body_text, label, rich_body
 
 
 class NoteCard(QFrame):
@@ -51,11 +51,9 @@ class NoteCard(QFrame):
         head.addWidget(self.stamp)
         self.lay.addLayout(head)
 
-        self.view = QLabel(note.text)
-        self.view.setWordWrap(True)
-        self.view.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.view.setStyleSheet("font-size:%dpx; color:%s; background:transparent;"
-                                % (T.FS_MD, T.TEXT))
+        # 補充是人寫的、也是拿來讀的，所以跟欄位內文同一組排版
+        # （真行距 + 閱讀字級）。走 rich text 是因為 QSS 沒有 line-height。
+        self.view = body_text(note.text)
         self.lay.addWidget(self.view)
 
         self.edit = QTextEdit(note.text)
@@ -99,7 +97,7 @@ class NoteCard(QFrame):
     def _toggle(self):
         if self.editing:
             self.note.text = self.edit.toPlainText().strip()
-            self.view.setText(self.note.text)
+            self.view.setText(rich_body(self.note.text))
             self.edit.hide()
             self.view.show()
             self.btn_edit.setText(tr("編輯"))

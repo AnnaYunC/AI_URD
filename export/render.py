@@ -323,7 +323,7 @@ def _html_value(fs, f) -> str:
             for row in f.value)
         return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % (head, rows)
     if fs.kind == "mermaid":
-        return _html_flow(f.value)
+        return _html_flow(f.value, fs.label)
     return "<p>%s</p>" % _h(f.value).replace("\n", "<br>")
 
 
@@ -347,17 +347,37 @@ def _unconfirmed_mark(doc: URDDocument, items) -> str:
     return "（未經訪談確認）" if doc.is_document_only(items) else ""
 
 
-def _html_flow(text: str) -> str:
+def _html_flow(text: str, label: str = "") -> str:
     """HTML 匯出把流程圖畫成內嵌圖片（data URI），畫不出來才退回原始碼。
 
     內嵌而不是外部檔案：`to_html()` 的定位是「一個可以直接寄出去的單檔」，
     多一個 .png 就會有人只轉寄 html 然後圖破掉。
+
+    三件事是刻意的：
+
+    * `alt` 帶**本地算出來的內容摘要**（`mermaid.summarize`），不是
+      「flow diagram」這種等於沒寫的字。看不到圖的人至少知道這張圖多大、
+      有沒有分岔。
+    * `<figcaption>` 說明這是哪一個欄位的圖 —— 匯出的 HTML 會離開這個工具，
+      圖旁邊沒有 UI 可以告訴讀者它是 as-is 還是 to-be。
+    * 原始碼收在 `<details>` 裡一起帶走。圖片是渲染結果，Mermaid 才是
+      canonical（§7.1）；只給圖等於把唯一的真相留在工具裡。
     """
+    clean = mermaid.strip_layout(text)
     uri = flow_image.data_uri(text)
     if not uri:
-        return "<pre>%s</pre>" % _h(mermaid.strip_layout(text))
-    return ('<figure class="flow"><img src="%s" alt="flow diagram" '
-            'style="max-width:100%%;height:auto;"></figure>' % uri)
+        return "<pre>%s</pre>" % _h(clean)
+    desc = mermaid.summarize(text)
+    alt = "；".join(x for x in (label, desc) if x) or "flow diagram"
+    out = ['<figure class="flow">',
+           '<img src="%s" alt="%s" style="max-width:100%%;height:auto;">' % (uri, _h(alt))]
+    if label:
+        out.append("<figcaption>%s%s</figcaption>"
+                   % (_h(label), ("　·　" + _h(desc)) if desc else ""))
+    out.append("<details><summary>流程圖原始碼（Mermaid）</summary>"
+               "<pre>%s</pre></details>" % _h(clean))
+    out.append("</figure>")
+    return "".join(out)
 
 
 def _html_notes(doc: URDDocument, target: str) -> str:
@@ -407,7 +427,7 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
             b.append("<h3>%s</h3><%s>%s</%s>" % (
                 _h(title), tag, "".join("<li>%s</li>" % _h(x) for x in items), tag))
         if r.flow_mermaid:
-            b.append(_html_flow(r.flow_mermaid))
+            b.append(_html_flow(r.flow_mermaid, "%s 流程" % r.id))
         if with_evidence:
             for e in r.evidence:
                 b.append("<blockquote><code>%s</code> %s：%s</blockquote>"

@@ -162,6 +162,33 @@ def test_image():
     check(ink > 100, "圖片有內容（取樣到 %d 個非白點）" % ink)
 
 
+def test_alt_text():
+    """匯出的圖片要有**說得出內容**的替代文字，而且原始碼要一起帶走。
+
+    `alt="flow diagram"` 等於什麼都沒寫。匯出的 HTML 會離開這個工具，
+    圖旁邊沒有 UI 可以說明它是 as-is 還是 to-be；圖片載不出來時
+    讀者也該還看得到內容。摘要是本地從同一份 Mermaid 算的，
+    所以不可能跟圖不一致。
+    """
+    print("\n[匯出的替代文字與原始碼]")
+    from export import render
+
+    text = mockdata.NARRATIVE["as_is_flow"]["value"]
+    desc = MM.summarize(text)
+    check("步驟" in desc, "摘要說得出步驟數（%s）" % desc)
+    check("判斷點" in desc, "有分岔時摘要說得出判斷點")
+    check(MM.summarize("這不是流程圖") == "", "解析不了回空字串，不要硬掰")
+
+    html = render._html_flow(text, "As-Is Flow Diagram")
+    check("alt=\"As-Is Flow Diagram" in html or "flow diagram" not in html,
+          "alt 帶欄位名稱而不是 flow diagram")
+    check("<figcaption>" in html, "有圖說")
+    check("流程圖原始碼" in html and "flowchart LR" in html,
+          "Mermaid 原始碼一起帶走",
+          "只給圖等於把 canonical 留在工具裡")
+    check("urd-layout" not in html, "帶走的原始碼是乾淨的標準 Mermaid")
+
+
 def main() -> int:
     app = QApplication(sys.argv[:1])                        # noqa: F841
     test_roundtrip()
@@ -169,6 +196,7 @@ def main() -> int:
     test_layout()
     test_edit_ops()
     test_image()
+    test_alt_text()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

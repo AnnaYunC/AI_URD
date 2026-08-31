@@ -71,6 +71,14 @@ PRIORITY_RANK_COLORS = {
 # 詞彙表以外的自訂值。用中性灰，不佔用任何一個分級的語意。
 PRIORITY_CUSTOM_COLORS = (TEXT_2, GREY_SOFT)
 
+# 卡片外框的語意色。**框線本身就是訊號**：預設狀態不畫框，只有需要多看
+# 一眼的狀態才畫。每張卡片都有框的話，「這張要注意」就失去意義 ——
+# 使用者看到的是一堆盒子，不是三個提醒。
+BORDER_NONE = "transparent"
+BORDER_INFERRED = "#F2D9A0"       # AI 推導：請過目
+BORDER_CONFIRMED = "#C4E3CE"      # 已確認：可以放心
+BORDER_DOCUMENT = "#C5CAE9"       # 只有文件佐證：未經訪談確認
+
 # 舊 key 保留給既有專案檔與尚未改寫的呼叫端。
 PRIORITY_COLORS = {
     "Must Have": (RED, RED_SOFT),
@@ -102,9 +110,47 @@ _BASE_RADIUS = (8, 6, 999)
 # XS 保留 11px —— 那是標籤與徽章，不是內文。
 _BASE_FONT = (11, 13, 14, 16, 20, 26)
 
+# **閱讀字級與 UI chrome 字級刻意分開。**
+# 內文是要一句一句讀完的，chrome（按鈕、pill、表頭）是要一眼掃過的，
+# 兩者的最佳字級本來就不同。共用同一個 token 的結果是「內文想大一點」
+# 會連按鈕標籤一起放大，於是誰都不敢調 —— 這正是內文卡在 14px 的原因。
+_BASE_FONT_READ = 16
+
+# 內文行寬上限。中文排版的舒適區是每行 30–45 全形字，超過 50 之後
+# 眼睛回行容易找錯行。760px @ 16px ≈ 42 全形字。
+#
+# 這是 **max 不是 min**：1280 的筆電上中欄本來就只有 ~600px，這個上限
+# 根本不會生效，只有寬螢幕才會被收斂。換句話說三窗格從來不是問題，
+# 「中欄無條件吃掉所有剩餘寬度」才是。
+_BASE_READ_MAX = 760
+# 收起側欄之後放寬的上限與級距。收起側欄是一個明確的「我要更多空間」的
+# 手勢，畫面不回應那兩顆按鈕在寬螢幕上就等於沒有作用。
+# 900px @ 16px ≈ 54 全形字 —— 舒適區（30–45）的上緣，還讀得下去；
+# 再寬就退回「一行 80 個字」那個被抱怨的問題了。
+_BASE_READ_MAX_ROOMY = 900
+_BASE_READ_STEP = 70
+# 含表格與流程圖的章節（Requirement List / Detail）另給一組上限：
+# 那些內容不是拿來逐字讀的，硬套 760 只會逼出橫向捲軸。
+_BASE_READ_MAX_WIDE = 1100
+
+# 佐證面板的寬度區間。閱讀欄有上限，所以寬螢幕上一定會剩下空間 ——
+# 與其全部變成灰底，不如給右欄：佐證是 context 不是 measure，
+# 330px 的面板裡 14px 的引文一行只有 20 個字，讀起來一樣不舒服。
+_BASE_EVIDENCE_W = 330
+_BASE_EVIDENCE_W_MAX = 520
+
 S1, S2, S3, S4, S5, S6 = _BASE_SPACING
 R_CARD, R_INPUT, R_PILL = _BASE_RADIUS
 FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL = _BASE_FONT
+FS_READ = _BASE_FONT_READ
+READ_MAX, READ_MAX_WIDE = _BASE_READ_MAX, _BASE_READ_MAX_WIDE
+READ_MAX_ROOMY, READ_STEP = _BASE_READ_MAX_ROOMY, _BASE_READ_STEP
+EVIDENCE_W, EVIDENCE_W_MAX = _BASE_EVIDENCE_W, _BASE_EVIDENCE_W_MAX
+
+# 行高。**注意：QSS 沒有 line-height**，`setStyleSheet("line-height:...")`
+# 會被 Qt 靜默忽略（實測同一段文字加不加那一行，渲染高度完全一樣）。
+# 只有 rich text 的 CSS 子集吃這個屬性，所以這個 token 唯一的正確用法是
+# 走 `ui/widgets/common.rich_body()`。寫進 QSS 等於寫在註解裡。
 LH = 1.65
 
 # 使用者可選的縮放級距。做成離散選項而非任意數值：
@@ -130,12 +176,20 @@ def apply_scale(factor: float) -> float:
     """
     global UI_SCALE, S1, S2, S3, S4, S5, S6, R_CARD, R_INPUT, R_PILL
     global FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL
+    global FS_READ, READ_MAX, READ_MAX_WIDE, EVIDENCE_W, EVIDENCE_W_MAX
+    global READ_MAX_ROOMY, READ_STEP
 
     UI_SCALE = max(0.8, min(2.0, float(factor or 1.0)))
     S1, S2, S3, S4, S5, S6 = (sp(v) for v in _BASE_SPACING)
     r_card, r_input, r_pill = _BASE_RADIUS
     R_CARD, R_INPUT, R_PILL = sp(r_card), sp(r_input), r_pill    # pill 保持 999
     FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL = (sp(v) for v in _BASE_FONT)
+    FS_READ = sp(_BASE_FONT_READ)
+    # 行寬上限要跟著字級一起放大，否則調到「最大」時每行的字數反而變少，
+    # 使用者把字調大是想看得清楚，不是想每行只剩 28 個字。
+    READ_MAX, READ_MAX_WIDE = sp(_BASE_READ_MAX), sp(_BASE_READ_MAX_WIDE)
+    EVIDENCE_W, EVIDENCE_W_MAX = sp(_BASE_EVIDENCE_W), sp(_BASE_EVIDENCE_W_MAX)
+    READ_MAX_ROOMY, READ_STEP = sp(_BASE_READ_MAX_ROOMY), sp(_BASE_READ_STEP)
     return UI_SCALE
 
 FONT_UI = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif'
@@ -289,6 +343,11 @@ QScrollArea { border: none; background: transparent; }
 QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
 QScrollBar::handle:vertical { background: #D2D6DA; border-radius: 5px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: #B9BEC3; }
+/* 內容不需要捲動時，捲軸是 disabled 的。把它畫成透明而不是隱藏，
+   槽寬就永遠保留 —— 否則捲軸一出現一消失，置中的閱讀欄會左右位移 5px，
+   換章節時看起來像整個版面在抖（相當於 CSS 的 scrollbar-gutter: stable）。*/
+QScrollBar:vertical:disabled { background: transparent; }
+QScrollBar::handle:vertical:disabled { background: transparent; }
 QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
 QScrollBar::handle:horizontal { background: #D2D6DA; border-radius: 5px; min-width: 30px; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0px; width: 0px; }

@@ -13,8 +13,8 @@
 它不會參與標準分組。
 """
 
-from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtWidgets import QComboBox, QHBoxLayout, QWidget
+from PyQt5.QtCore import QEvent, Qt, pyqtSignal
+from PyQt5.QtWidgets import QComboBox, QHBoxLayout, QSizePolicy, QWidget
 
 from core import priority as pri
 
@@ -34,7 +34,8 @@ class PriorityEditor(QWidget):
         self._label, self._rank = pri.normalize(value)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(T.S2, 0, T.S2, 0)
+        # 右邊留 S1 就好：這一格很窄，右邊每多 4px，下拉就少 4px。
+        lay.setContentsMargins(T.S2, 0, T.S1, 0)
         lay.setSpacing(T.S1)
 
         self._pill = Pill.priority(self._label, self._rank)
@@ -43,7 +44,8 @@ class PriorityEditor(QWidget):
 
         lay.addWidget(self._pill, 0, Qt.AlignVCenter)
         lay.addWidget(self._custom, 0, Qt.AlignVCenter)
-        lay.addWidget(self._combo, 0, Qt.AlignVCenter)
+        # 下拉吃掉剩下的寬度（stretch 10 對 1），pill 模式下則由 stretch 撐開。
+        lay.addWidget(self._combo, 10, Qt.AlignVCenter)
         lay.addStretch(1)
 
         if editable:
@@ -70,8 +72,15 @@ class PriorityEditor(QWidget):
         # 每次建立時重讀詞彙表：那是使用者可以隨時編輯的設定檔，
         # 快取會讓「改了 JSON 卻沒生效」變成難查的問題。
         cb.addItems(pri.choices())
-        cb.setMinimumWidth(T.sp(120))
+        # **不要寫死一個比容器還大的最小寬度。** 實測這一格只有 107px，
+        # 舊的 `setMinimumWidth(120)` 讓下拉右邊那 21px（正好是箭頭）被裁掉，
+        # 使用者按不到箭頭 —— 症狀就是「跑版而且打不開清單」。
+        # 最小值只要放得下最長的詞彙加箭頭即可，其餘跟著可用寬度伸縮。
+        cb.setMinimumWidth(T.sp(76))
+        cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         cb.setCurrentText(self._label)
+        cb.installEventFilter(self)
+        cb.lineEdit().installEventFilter(self)
         cb.hide()
         # activated 只在使用者真的選了東西時才發，setCurrentText 不會觸發。
         cb.activated.connect(lambda _i: self._commit())
@@ -90,7 +99,13 @@ class PriorityEditor(QWidget):
         self._pill.show()
         self._refresh_pill()
 
-    def _show_editor(self):
+    def _show_editor(self, popup: bool = True):
+        """進入編輯。**預設直接把清單打開。**
+
+        這一格實測只有 107px 寬。要使用者先點一下進編輯、再瞄準一顆 22px
+        的下拉箭頭，在觸控板上根本點不準 —— 而且箭頭以前還被裁掉。
+        一次點擊就看到選項，才是這個尺寸該有的互動。
+        """
         if not self._editable:
             return
         self._pill.hide()
@@ -99,10 +114,27 @@ class PriorityEditor(QWidget):
         self._combo.show()
         self._combo.setFocus()
         self._combo.lineEdit().selectAll()
+        if popup:
+            self._combo.showPopup()
 
     def _commit_if_editing(self):
-        if self._combo.isVisible():
+        # **清單彈出時不可以 commit。** 清單是另一個視窗，彈出會讓 lineEdit
+        # 失焦而觸發 editingFinished —— 舊的寫法會在那一刻把編輯器收掉，
+        # 使用者看到的是「清單閃一下就不見」。
+        if self._combo.isVisible() and not self._combo.view().isVisible():
             self._commit()
+
+    def eventFilter(self, obj, ev):
+        """Esc 取消編輯，退回唯讀的 pill。
+
+        清單開著的時候第一下 Esc 由 QComboBox 自己吃掉（關清單），
+        第二下才輪到這裡 —— 這是 Qt 既有的行為，順著它就好。
+        """
+        if (ev.type() == QEvent.KeyPress and ev.key() == Qt.Key_Escape
+                and self._combo.isVisible() and not self._combo.view().isVisible()):
+            self._show_read_only()
+            return True
+        return super().eventFilter(obj, ev)
 
     def _commit(self):
         raw = self._combo.currentText().strip()

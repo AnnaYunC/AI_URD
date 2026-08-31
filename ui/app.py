@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.i18n import tr
-from PyQt5.QtCore import Qt, QThread
+from PyQt5.QtCore import QEvent, Qt, QThread
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (QAction, QFileDialog, QFrame, QHBoxLayout, QLabel,
                              QMainWindow, QMenu, QMessageBox, QPushButton,
@@ -50,11 +50,16 @@ class TopBar(QFrame):
         lay.addWidget(d)
         self.title = ElidedLabel("")
         self.title.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_MD))
-        lay.addWidget(self.title)
-        lay.addStretch(1)
+        # **stretch 給標題自己，不要另外放一個 addStretch。**
+        # ElidedLabel 的水平策略是 Ignored（那是它能截斷的前提），
+        # 旁邊再放一個 stretch 的話，多出來的寬度全被 spacer 拿走，
+        # 標題只分到 0px -> 截成空字串 -> 整串專案名／URD-ID 從畫面上消失，
+        # 而且不會有任何錯誤訊息。
+        lay.addWidget(self.title, 1)
         # provider 刻意**不用** ElidedLabel：那是「示範模式」的警示，
-        # 被截成空字串等於警示消失。可截斷的是專案標題（重複資訊，
-        # 下方 SummaryBar 也有），不是警示。
+        # 被截成空字串等於警示消失。可截斷的是標題那一串（專案名 · URD-ID ·
+        # 廠區 · 日期）—— 那是查閱用的身分資訊，截斷之後全文還在 tooltip 裡，
+        # 而警示截斷就真的消失了。
         self.provider = QLabel("")
         self.provider.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
         lay.addWidget(self.provider)
@@ -194,6 +199,16 @@ class MainWindow(QMainWindow):
         # 不報錯、看不出來 —— 與 engine 的 ST_* off-by-one 同一類坑。
         # 真正的落點在 _load_project() 依有沒有訪談決定，這裡只是開檔前的預設。
         tabs.setCurrentWidget(self.tab_urd)
+        # 完整度統計掛在分頁列右側，而不是自己佔一列。
+        # 三條堆疊的 chrome（標題列 / 分頁列 / 統計列）合計 200px，
+        # 在 1280x800 上是整整 25% 的高度 —— 而垂直是捲動閱讀的那一軸。
+        tabs.setCornerWidget(self.tab_urd.summary, Qt.TopRightCorner)
+        tabs.currentChanged.connect(self._on_tab_changed)
+        # 監看分頁列自己的 Resize / Show，而不是只靠 MainWindow.resizeEvent：
+        # 工作台是 QStackedWidget 的一頁，視窗 resize 時它可能還沒被顯示過，
+        # 那時量到的 tabs.width() 是舊的 —— 於是 1920 的視窗也會判定成
+        # 「裝不下」，統計被藏起來而且不會再回來（之後沒有 resize 了）。
+        tabs.installEventFilter(self)
         self.tabs = tabs
 
         self.tab_urd.goto_line.connect(self._goto_line)
@@ -286,9 +301,48 @@ class MainWindow(QMainWindow):
         # 以為那就是成果。這正是 §11.6 禁止的「變弱而畫面照舊」。
         self.tabs.setCurrentWidget(
             self.tab_urd if doc.has_interview() else self.tab_analysis)
-        self.top.title.setText("%s　·　%s" % (doc.meta.title, doc.meta.urd_id))
+        # 文件身分（URD-ID / 廠區 / 日期）跟專案標題放在一起 ——
+        # 它們本來就是同一類資訊，而且省下統計條的寬度給分頁列。
+        self.top.title.setText("　·　".join(
+            x for x in (doc.meta.title, doc.meta.urd_id,
+                        doc.meta.location, doc.meta.date) if x))
         self.top.btn_save.setVisible(True)
         self.top.btn_new.setVisible(True)
+        self._on_tab_changed(0)
+
+    def eventFilter(self, obj, ev):
+        if obj is getattr(self, "tabs", None) and ev.type() in (
+                QEvent.Resize, QEvent.Show):
+            self._fit_tab_corner()
+        return super().eventFilter(obj, ev)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_tab_corner()
+
+    def _on_tab_changed(self, _index: int):
+        # 兩顆側欄開關只在 URD 分頁有意義；別的分頁沒有 Outline / Evidence，
+        # 留著會讓人以為按了沒反應。
+        strip = getattr(self.tab_urd, "summary", None)
+        if strip is None:
+            return
+        on_urd = self.tabs.currentWidget() is self.tab_urd
+        strip.btn_outline.setVisible(on_urd)
+        strip.btn_ev.setVisible(on_urd)
+        self._fit_tab_corner()
+
+    def _fit_tab_corner(self):
+        """分頁列裝不下統計條時，先丟三個來源計數。
+
+        判斷用的是「全部顯示需要多少」而不是「現在有多寬」——
+        後者會因為藏了東西而變窄、變窄又判定裝得下，於是每次 resize
+        都在兩個狀態之間跳。
+        """
+        strip = getattr(self.tab_urd, "summary", None)
+        if strip is None or not hasattr(self, "tabs"):
+            return
+        avail = self.tabs.width() - self.tabs.tabBar().sizeHint().width() - T.S5
+        strip.set_compact(strip.full_width() > max(0, avail))
 
     def _on_doc_changed(self):
         if self.project:
