@@ -393,6 +393,69 @@ def auto_layout(flow: Flow, force: bool = False) -> Flow:
     return flow
 
 
+# 補起訖節點時用的字樣。跟著**輸出語言**走，不是介面語言 ——
+# 德國廠拿到的 URD 內文是德文，圖裡卻寫「開始」會很突兀。
+TERMINAL_LABELS = {
+    "zh-TW": ("開始", "結束"),
+    "en": ("Start", "End"),
+    "ja": ("開始", "終了"),
+    "de": ("Start", "Ende"),
+}
+
+
+def ensure_terminals(flow: Flow, lang_code: str = "zh-TW") -> int:
+    """確保流程圖有起點與終點。回傳補了幾個（0、1 或 2）。
+
+    **為什麼一定要有**：一張沒有起訖的流程圖，讀的人無法判斷
+    「這是完整的流程，還是被截斷的一段」。那個疑問會讓整張圖失去說服力，
+    而它只要兩個節點就能消掉。
+
+    提示詞已經要求 AI 自己畫（`p3b_narrative.md`），但**提示詞不是保證**
+    （§4.3 整張表都在講這件事），所以本地補。補的是**結構不是語意** ——
+    起訖節點不宣稱任何流程內容，只是把邊界畫出來。
+
+    三種情況不補：
+
+    * 入口／出口本來就是圓角節點 —— AI 自己畫了（而且它取的名字通常
+      比「開始」更有資訊，例如「收到 Offer 需求」），不要蓋掉。
+    * 找不到入度 0 的節點（純迴圈）—— 我們無從知道它從哪裡開始，
+      硬指一個會是錯的。
+    * 空圖。
+
+    冪等：補完之後入口就是圓角節點，再跑一次不會重複補。
+    """
+    if flow is None or not flow.nodes:
+        return 0
+    start_label, end_label = TERMINAL_LABELS.get(lang_code, TERMINAL_LABELS["en"])
+
+    indeg = {n.id: 0 for n in flow.nodes}
+    outdeg = {n.id: 0 for n in flow.nodes}
+    for e in flow.edges:
+        if e.src in outdeg:
+            outdeg[e.src] += 1
+        if e.dst in indeg:
+            indeg[e.dst] += 1
+
+    entries = [n for n in flow.nodes if indeg.get(n.id, 0) == 0]
+    exits = [n for n in flow.nodes if outdeg.get(n.id, 0) == 0]
+    added = 0
+
+    if entries and not any(n.shape == SHAPE_TERMINAL for n in entries):
+        nid = flow.new_id()
+        flow.nodes.insert(0, Node(id=nid, text=start_label, shape=SHAPE_TERMINAL))
+        for i, n in enumerate(entries):
+            flow.edges.insert(i, Edge(src=nid, dst=n.id))
+        added += 1
+
+    if exits and not any(n.shape == SHAPE_TERMINAL for n in exits):
+        nid = flow.new_id()
+        flow.nodes.append(Node(id=nid, text=end_label, shape=SHAPE_TERMINAL))
+        for n in exits:
+            flow.edges.append(Edge(src=n.id, dst=nid))
+        added += 1
+    return added
+
+
 def normalize(text: str) -> Optional[str]:
     """parse → auto_layout → dumps。看不懂回 None。"""
     flow = parse(text)
