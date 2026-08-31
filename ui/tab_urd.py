@@ -571,6 +571,10 @@ class RequirementTable(QFrame):
     changed = pyqtSignal()
 
     COLS = ["ID", "REQUIREMENT", "PRIORITY", "EXPECTED", "SOURCE"]
+    # (欄索引, 基準寬度)。REQUIREMENT（索引 1）是 Stretch，吃掉剩下的。
+    # ID 欄要放得下 `REQ-01` 加上 QSS 的 item padding（左右各 12px）——
+    # 70px 會被截成 `RE…`，而那是這份文件的識別碼，截不得。
+    COL_W = ((0, 86), (2, 126), (3, 78), (4, 104))
 
     def __init__(self, doc: URDDocument, parent=None):
         super().__init__(parent)
@@ -592,7 +596,9 @@ class RequirementTable(QFrame):
         h.setSectionResizeMode(1, QHeaderView.Stretch)
         for c in (2, 3, 4):
             h.setSectionResizeMode(c, QHeaderView.Fixed)
-        for c, wpx in ((0, 82), (2, 132), (3, 92), (4, 120)):
+        # 表格現在與其他章節同寬（不再全寬溢出），四個固定欄因此收窄 ——
+        # 不收的話它們會吃掉 426px，需求描述欄只剩三百出頭。
+        for c, wpx in self.COL_W:
             self.tb.setColumnWidth(c, T.sp(wpx))
         self.tb.setFrameShape(QFrame.NoFrame)
         self.tb.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -996,9 +1002,18 @@ class URDTab(QWidget):
         # 換章節時看起來像版面在抖。用不到的時候它是 disabled，
         # theme 的 QSS 把 disabled 狀態畫成透明，所以看不見。
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-        # 外欄固定用「寬」的那組上限，**任何章節都不改**。
-        # 它一改，置中的欄就會左右位移，換一節章節標題就跳一次（§6.8）。
-        self.editor_holder, self.column, self.editor_lay = reading_column(T.READ_MAX_WIDE)
+        # **外欄就是那張白紙。** 寬度只跟「側欄收了幾個」有關，與章節無關 ——
+        # 它一改，置中的欄就會左右位移，換一節章節標題就跳一次（§6.9）。
+        self.editor_holder, self.column, self.editor_lay = reading_column(
+            T.PAPER_MAX, spacing=T.S4)
+        self.column.setObjectName("Paper")
+        # objectName 限定 ＋ 子項重置：不然這段樣式會外洩到底下每一個
+        # QFrame 與 QLabel（§8 的第一條坑）。
+        self.column.setStyleSheet(
+            "QWidget#Paper { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QWidget#Paper > QLabel { background: transparent; border: none; }"
+            % (T.SURFACE, T.BORDER, T.R_CARD))
+        self.editor_lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
         self.scroll.setWidget(self.editor_holder)
         bl.addWidget(self.scroll, 1)
 
@@ -1051,12 +1066,15 @@ class URDTab(QWidget):
         return min(T.READ_MAX_ROOMY, T.READ_MAX + hidden * T.READ_STEP)
 
     def paper_cap(self) -> int:
-        """白紙的寬度 = 行寬上限 ＋ 紙自己的左右內距。
+        """白紙的寬度。**與 `read_cap()`（文字的行寬）刻意分開。**
 
-        `read_cap()` 量的是**文字**能有多寬，紙比它寬一圈 —— 兩者分開，
-        驗收工具才知道自己該拿哪一個來比（拿錯就會永遠失敗）。
+        紙盡量寬（灰底因此變少），文字仍然守著行寬上限，多出來的成為
+        頁邊距 —— 印刷頁本來就長這樣。兩個上限都跟著側欄收合放寬。
+        至少要放得下內容欄加左右內距，否則文字會貼著紙邊。
         """
-        return self.read_cap() + 2 * T.S5
+        hidden = int(self.outline.isHidden()) + int(self.evidence.isHidden())
+        return max(self.read_cap() + 2 * T.S5,
+                   T.PAPER_MAX + hidden * T.PAPER_STEP)
 
     def _fit_side_panels(self):
         """寬螢幕上多出來的寬度分一半給佐證面板。
@@ -1072,12 +1090,13 @@ class URDTab(QWidget):
         if not hasattr(self, "body"):
             return
         cap = self.read_cap()
+        self.column.setMaximumWidth(self.paper_cap())
         if self.narrow is not None:
             self.narrow.setMaximumWidth(cap)
         if self.evidence.isHidden():
             return
         used = 0 if self.outline.isHidden() else self.outline.width()
-        free = self.body.width() - used - T.EVIDENCE_W - cap - 2 * T.S5
+        free = self.body.width() - used - T.EVIDENCE_W - self.paper_cap()
         extra = max(0, min(free // 2, T.EVIDENCE_W_MAX - T.EVIDENCE_W))
         self.evidence.setFixedWidth(T.EVIDENCE_W + extra)
 
@@ -1133,13 +1152,11 @@ class URDTab(QWidget):
 
         # 分頁器與章節標題永遠走「窄」的內欄 —— 它們是每一節都有的固定物，
         # 位置一動使用者就會覺得畫面在抖（實測 415 vs 245）。
-        narrow = self._narrow(paper=spec.kind != "requirement_list")
-        narrow.addWidget(self._pager(spec))
+        narrow = self._narrow()
 
         head = QVBoxLayout(); head.setSpacing(T.S1)
         # Qt 的 layout 預設有 9px 邊距。沒清掉的話章節標題會比下面的卡片
-        # 與上面的分頁器往右縮 9px —— 三個東西該切齊卻差一點點，
-        # 那種「說不出哪裡怪」比差很多更煩人。
+        # 往右縮 9px —— 該切齊卻差一點點，比差很多更煩人。
         head.setContentsMargins(0, 0, 0, 0)
         h = QLabel(spec.title)
         h.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_XL, T.TEXT))
@@ -1148,18 +1165,22 @@ class URDTab(QWidget):
             s = QLabel(spec.subtitle)
             s.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
             head.addWidget(s)
-        hw = QWidget(); hw.setStyleSheet("background:transparent;"); hw.setLayout(head)
+        # 分頁器擺在標題那一列的右端 —— 它是導覽不是內容，不值得自己佔一列
+        # （原本那一列連間距要 48px，而垂直是捲動閱讀的那一軸）。
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(T.S3)
+        row.addLayout(head, 1)
+        row.addWidget(self._pager(spec), 0, Qt.AlignTop)
+        hw = QWidget(); hw.setStyleSheet("background:transparent;"); hw.setLayout(row)
         narrow.addWidget(hw)
 
         if spec.kind == "requirement_list":
-            # **整份 URD 唯一用滿外欄的東西。** 表格的固定欄就吃掉 426px，
-            # 塞進 760 會把需求描述擠成一條，而列高是固定的（文字會被裁掉）。
-            # 只有一個例外很好理解；「有時候寬有時候窄」不好理解，
-            # 所以需求細節的卡片跟著窄欄走，不跟著表格走。
+            # 表格與其他章節同寬 —— 七個章節的內容欄一模一樣。
+            # 固定欄因此收窄過（見 RequirementTable.COL_W），
+            # 否則需求描述欄會被四個固定欄擠掉。
             t = RequirementTable(self.doc)
             t.focused.connect(self._focus_evidence)
             t.row_activated.connect(lambda _rid: self.outline.select("req_detail"))
-            self.editor_lay.addWidget(t)
+            narrow.addWidget(t)
         elif spec.kind == "requirement_detail":
             if not self.doc.requirements:
                 narrow.addWidget(label(tr("尚未產生任何需求。"), "Faint"))
@@ -1177,55 +1198,35 @@ class URDTab(QWidget):
 
         # 章節層級的補充：放在所有欄位之後，視覺上明確與 AI 產出分開。
         # 純欄位的章節跟著內欄走，需求清單跟著它上面那張表走。
-        if spec.kind == "requirement_detail":
-            pass
-        elif spec.kind == "requirement_list":
-            self.editor_lay.addWidget(self._notes(spec.key))
-        else:
+        if spec.kind != "requirement_detail":
             narrow.addWidget(self._notes(spec.key))
 
         self.editor_lay.addStretch(1)
         self.scroll.verticalScrollBar().setValue(0)
 
-    def _narrow(self, paper: bool = True) -> QVBoxLayout:
-        """在外欄裡再開一層「窄」的內欄 —— 也就是那張白紙。
+    def _narrow(self) -> QVBoxLayout:
+        """紙裡的內容欄（守行寬上限），回傳它的 layout。
 
-        兩層**同軸置中**：外欄固定 1100、內欄固定 760，所以內欄的左緣是
-        `(1100 - 760) / 2` 這個常數 —— 七個章節完全一樣，換節不會位移。
+        兩層**同軸置中**：紙的寬度與內容欄的寬度都只跟側欄收合有關、
+        與章節無關，所以內容欄的左緣是一個常數 —— 七個章節完全一樣，
+        換節不會位移（§6.9）。**每一節都用同一個內容欄寬，包含需求清單。**
 
-        `paper=True` 時內欄畫成一張白紙（白底 ＋ 1px 邊框 ＋ 圓角），
-        灰底因此讀成「桌面」而不是空洞。**需求清單那一節傳 False**：
-        它的內容是紙外面的全寬表格，紙裡只剩標題，看起來會像一個裝著
-        標題的小盒子。但**邊距兩種情況都要留**，否則章節標題的左緣會差
-        一個 padding —— 那正是 §6.9 好不容易固定下來的對齊不變量。
-
-        視窗窄到外欄本身不足 760 時，內欄跟著縮，兩者重合、不會有空白邊。
+        視窗窄到紙本身不足行寬上限時，內容欄跟著縮、兩者重合。
         """
-        holder, col, lay = reading_column(self.paper_cap(), margin=0, spacing=T.S3)
+        holder, col, lay = reading_column(self.read_cap(), margin=0, spacing=T.S3)
         holder.setStyleSheet("background:transparent;")
-        col.setObjectName("Paper")
-        if paper:
-            # objectName 限定 ＋ 子 QLabel 重置：不然這段樣式會外洩到
-            # 底下每一個 QFrame 與 QLabel（§8 的第一條坑）。
-            col.setStyleSheet(
-                "QWidget#Paper { background:%s; border:1px solid %s;"
-                " border-radius:%dpx; }"
-                "QWidget#Paper > QLabel { background: transparent; border: none; }"
-                % (T.SURFACE, T.BORDER, T.R_CARD))
-        else:
-            col.setStyleSheet("QWidget#Paper { background: transparent; }")
-        lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
-        # 留一個參照給驗收工具：行寬上限要量的是這一層，不是外欄。
+        # 留一個參照給驗收工具：行寬上限要量的是這一層，不是那張紙。
         self.narrow = col
         self.editor_lay.addWidget(holder)
         return lay
 
     def _pager(self, spec: SectionSpec) -> QWidget:
-        """章節標題上方的「上一節／下一節　n / N」。
+        """章節標題那一列右端的「n / N　上一節　下一節」。
 
         左欄收合之後總得有辦法換章節，而且就算左欄開著，**循序前進也比
-        瞄準清單快** —— 這是文件類工具的標準作法。它放在捲動內容裡而不是
-        釘在上方：釘住就變成新的 chrome，那正是這一輪要省掉的東西。
+        瞄準清單快**。放在標題那一列的右端而不是自己佔一列：它是導覽不是
+        內容，原本那一列連間距要 48px，而垂直是捲動閱讀的那一軸。
+        它也不釘在上方 —— 釘住就變成新的 chrome，那正是這一輪要省掉的。
         """
         idx = next((i for i, s in enumerate(SECTIONS) if s.key == spec.key), 0)
         w = QWidget(); w.setStyleSheet("background:transparent;")
@@ -1233,6 +1234,8 @@ class URDTab(QWidget):
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(T.S2)
 
+        pos = QLabel("%d / %d" % (idx + 1, len(SECTIONS)))
+        pos.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
         prev = QPushButton(tr("上一節"))
         prev.setObjectName("Pill")
         prev.setEnabled(idx > 0)
@@ -1241,13 +1244,10 @@ class URDTab(QWidget):
         nxt.setObjectName("Pill")
         nxt.setEnabled(idx < len(SECTIONS) - 1)
         nxt.clicked.connect(lambda: self.outline.select(SECTIONS[idx + 1].key))
-        pos = QLabel("%d / %d" % (idx + 1, len(SECTIONS)))
-        pos.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
 
+        l.addWidget(pos)
         l.addWidget(prev)
         l.addWidget(nxt)
-        l.addWidget(pos)
-        l.addStretch(1)
         return w
 
     def _notes(self, target: str) -> NotesSection:

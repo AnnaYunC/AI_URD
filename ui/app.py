@@ -36,6 +36,8 @@ class TopBar(QFrame):
         super().__init__(parent)
         self.setFixedHeight(T.sp(52))
         self.setObjectName("TopBar")
+        # 這條下邊框是整個 chrome 唯一的分隔線，而且是滿版的。
+        # 分頁列刻意不畫自己的線（見 theme 的 QTabBar 規則）。
         self.setStyleSheet(
             "QFrame#TopBar { background:%s; border-bottom:1px solid %s; }"
             "QFrame#TopBar QLabel { background: transparent; border: none; }"
@@ -161,10 +163,13 @@ class MainWindow(QMainWindow):
         if self.provider_kind == "mock":
             # 假資料模式必須一眼可辨，否則使用者會把示範內容當成自己的分析結果
             self.top.provider.setText(tr("示範模式（內容為內建假資料，非你的逐字稿）"))
+            # **不可以貼到標題列的下緣。** 有底色的標籤一碰到邊，
+            # 就會把那條滿版的分隔線蓋掉一段（實測 x=1384..1641 那一截不見）。
             self.top.provider.setStyleSheet(
                 "background:%s; color:%s; font-size:%dpx; font-weight:700;"
                 "padding:3px 10px; border-radius:%dpx;"
                 % (T.AMBER_SOFT, T.AMBER, T.FS_XS, T.R_PILL))
+            self.top.provider.setMaximumHeight(T.sp(26))
         else:
             self.top.provider.setText("AI Provider: t-Genie")
         rl.addWidget(self.top)

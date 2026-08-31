@@ -129,6 +129,13 @@ _BASE_READ_MAX = 760
 # 再寬就退回「一行 80 個字」那個被抱怨的問題了。
 _BASE_READ_MAX_ROOMY = 900
 _BASE_READ_STEP = 70
+
+# **紙的寬度 ≠ 文字的行寬。** 一張印刷頁本來就有頁邊距：白紙盡量寬
+# （灰底因此變少），但紙裡的內容欄仍然守著行寬上限，多出來的成為頁邊距。
+# 白底變大、每行字數不變 —— 這是「灰底佔比太大」與「行寬不能再寬」
+# 這兩個互相衝突的要求唯一能同時滿足的解。
+_BASE_PAPER_MAX = 1120
+_BASE_PAPER_STEP = 110
 # 含表格與流程圖的章節（Requirement List / Detail）另給一組上限：
 # 那些內容不是拿來逐字讀的，硬套 760 只會逼出橫向捲軸。
 _BASE_READ_MAX_WIDE = 1100
@@ -136,8 +143,9 @@ _BASE_READ_MAX_WIDE = 1100
 # 佐證面板的寬度區間。閱讀欄有上限，所以寬螢幕上一定會剩下空間 ——
 # 與其全部變成灰底，不如給右欄：佐證是 context 不是 measure，
 # 330px 的面板裡 14px 的引文一行只有 20 個字，讀起來一樣不舒服。
-_BASE_EVIDENCE_W = 330
-_BASE_EVIDENCE_W_MAX = 520
+# 佐證面板刻意偏窄：引文通常只有一兩句，而省下來的寬度給白紙更有用。
+_BASE_EVIDENCE_W = 260
+_BASE_EVIDENCE_W_MAX = 320
 
 S1, S2, S3, S4, S5, S6 = _BASE_SPACING
 R_CARD, R_INPUT, R_PILL = _BASE_RADIUS
@@ -145,6 +153,7 @@ FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL = _BASE_FONT
 FS_READ = _BASE_FONT_READ
 READ_MAX, READ_MAX_WIDE = _BASE_READ_MAX, _BASE_READ_MAX_WIDE
 READ_MAX_ROOMY, READ_STEP = _BASE_READ_MAX_ROOMY, _BASE_READ_STEP
+PAPER_MAX, PAPER_STEP = _BASE_PAPER_MAX, _BASE_PAPER_STEP
 EVIDENCE_W, EVIDENCE_W_MAX = _BASE_EVIDENCE_W, _BASE_EVIDENCE_W_MAX
 
 # 行高。**注意：QSS 沒有 line-height**，`setStyleSheet("line-height:...")`
@@ -177,7 +186,7 @@ def apply_scale(factor: float) -> float:
     global UI_SCALE, S1, S2, S3, S4, S5, S6, R_CARD, R_INPUT, R_PILL
     global FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL
     global FS_READ, READ_MAX, READ_MAX_WIDE, EVIDENCE_W, EVIDENCE_W_MAX
-    global READ_MAX_ROOMY, READ_STEP
+    global READ_MAX_ROOMY, READ_STEP, PAPER_MAX, PAPER_STEP
 
     UI_SCALE = max(0.8, min(2.0, float(factor or 1.0)))
     S1, S2, S3, S4, S5, S6 = (sp(v) for v in _BASE_SPACING)
@@ -190,6 +199,7 @@ def apply_scale(factor: float) -> float:
     READ_MAX, READ_MAX_WIDE = sp(_BASE_READ_MAX), sp(_BASE_READ_MAX_WIDE)
     EVIDENCE_W, EVIDENCE_W_MAX = sp(_BASE_EVIDENCE_W), sp(_BASE_EVIDENCE_W_MAX)
     READ_MAX_ROOMY, READ_STEP = sp(_BASE_READ_MAX_ROOMY), sp(_BASE_READ_STEP)
+    PAPER_MAX, PAPER_STEP = sp(_BASE_PAPER_MAX), sp(_BASE_PAPER_STEP)
     return UI_SCALE
 
 FONT_UI = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif'
@@ -328,9 +338,15 @@ QListWidget::item {
 QListWidget::item:hover { background: %(grey_soft)s; }
 QListWidget::item:selected { background: %(primary_soft)s; color: %(text)s; }
 
-/* ---------- Tab ---------- */
+/* ---------- Tab ----------
+   分頁列整條是灰的，唯一的分隔線是標題列自己的下邊框（滿版）。
+   **`QTabBar { border: none }` 不能省**：documentMode 下 Fusion 會自己畫一條
+   `#c8c8c8` 的基線，而它只畫到分頁列的寬度為止（統計條在它右邊）——
+   右半邊因此少一條線，看起來就像白色凸出一塊。實測 y=52 的 #c8c8c8
+   只到 x=1272。 */
 QTabWidget::pane { border: none; background: %(bg)s; }
 QTabWidget::tab-bar { left: 20px; }
+QTabBar { background: transparent; border: none; }
 QTabBar::tab {
     background: transparent; color: %(text2)s; padding: 11px 20px; margin-right: 2px;
     border: none; border-bottom: 2px solid transparent; font-size: %(fs_md)dpx;

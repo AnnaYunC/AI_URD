@@ -192,11 +192,15 @@ def audit_alignment(win) -> list:
     if len(xs) > 1:
         out.append(("版面", "換章節時標題會位移",
                     "左緣 %s" % sorted(xs)))
-    # 分頁器、標題、卡片三者要切齊（Qt layout 預設 9px 邊距最容易漏掉）
-    for name, rows in (("分頁器", pagers), ("卡片", cards)):
-        bad = {x for _k, x in rows} | xs
-        if rows and len(bad) > 1:
-            out.append(("版面", "%s 與章節標題沒有切齊" % name, "左緣 %s" % sorted(bad)))
+    # 卡片要與章節標題切齊（Qt layout 預設 9px 邊距最容易漏掉）。
+    card_x = {x for _k, x in cards} | xs
+    if cards and len(card_x) > 1:
+        out.append(("版面", "卡片與章節標題沒有切齊", "左緣 %s" % sorted(card_x)))
+    # 分頁器是**靠右**放在標題那一列的，所以不跟標題比左緣 ——
+    # 但它自己在七個章節之間必須固定，否則按「下一節」時按鈕會跳。
+    pager_x = {x for _k, x in pagers}
+    if pagers and len(pager_x) > 1:
+        out.append(("版面", "分頁器在不同章節之間會位移", "左緣 %s" % sorted(pager_x)))
     if hscroll:
         out.append(("版面", "出現水平捲軸", "章節 %s" % hscroll))
     return out
@@ -373,7 +377,7 @@ def sweep(app, scale: float, width: int, height: int) -> list:
         # 量的是**內欄**：外欄固定 READ_MAX_WIDE（那是需求表格用的），
         # 拿它來比行寬上限會永遠失敗。上限用 tab 自己算的（收起側欄會放寬）。
         bad += audit_column(win, "URD/" + key, win.tab_urd.narrow,
-                            win.tab_urd.paper_cap(), MAX_CHARS)
+                            win.tab_urd.read_cap(), MAX_CHARS)
 
     # AI Analysis 也要看：body_text 是共用的，字級一起變成 16px，
     # 只在 URD 套上限的話這一頁反而比改之前更難讀。而沒有訪談的執行裡，
@@ -404,7 +408,7 @@ def sweep(app, scale: float, width: int, height: int) -> list:
         bad.append(("兩側收起", "收起側欄之後行寬沒有變寬",
                     "%d -> %d" % (before, after)))
     bad += audit_column(win, "兩側收起", win.tab_urd.narrow,
-                        win.tab_urd.paper_cap(), MAX_CHARS)
+                        win.tab_urd.read_cap(), MAX_CHARS)
     bad += audit_alignment(win)
     win.tab_urd.summary.btn_outline.setChecked(True)
     win.tab_urd.summary.btn_ev.setChecked(True)

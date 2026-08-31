@@ -312,11 +312,10 @@ CHECKS = [
     ("ui/widgets/common.py", "def reading_column", "置中閱讀欄是共用元件"),
     ("ui/widgets/common.py", "outer.addWidget(column, 100)",
      "內容欄吃滿寬度到 maximumWidth 為止，剩下的由兩側平分"),
-    ("ui/tab_urd.py", "reading_column(self.paper_cap()", "URD 內欄有行寬上限"),
+    ("ui/tab_urd.py", "reading_column(self.read_cap(), margin=0", "URD 內容欄有行寬上限"),
     ("ui/tab_urd.py", "def paper_cap", "紙的寬度與文字的行寬上限分開"),
     ("ui/tab_urd.py", 'QWidget#Paper { background:%s', "閱讀欄是一張白紙"),
-    ("ui/tab_urd.py", 'paper=spec.kind != "requirement_list"',
-     "需求清單那一節不畫紙（內容是紙外面的全寬表格）"),
+    ("ui/tab_urd.py", "COL_W = ((0, 86)", "需求清單與其他章節同寬，固定欄跟著收窄"),
     ("ui/widgets/common.py", "class ClampedLabel", "限制行數的標籤"),
     ("ui/widgets/common.py", "def budget", "行高用 QLabel 自己當量尺"),
     ("ui/tab_urd.py", "TITLE_LINES", "需求清單只顯示標題一行 ＋ 摘要兩行"),
@@ -367,7 +366,8 @@ CHECKS = [
     # 使用者按「下一節」發現 URD 的左上角換了位置。三個來源都不會拋錯：
     # 外欄寬度依章節切換（170px）、捲軸出現／消失（5px）、
     # 不換行的 QLabel 撐爆卡片最小寬度逼出水平捲軸。
-    ("ui/tab_urd.py", "reading_column(T.READ_MAX_WIDE)", "外欄固定寬，不依章節切換"),
+    ("ui/tab_urd.py", "T.PAPER_MAX, spacing=T.S4", "紙的寬度不依章節切換"),
+    ("ui/theme.py", "_BASE_PAPER_MAX", "紙的寬度與文字的行寬分開"),
     ("ui/tab_urd.py", "def _narrow", "章節標題與內容走固定寬度的內欄"),
     ("ui/tab_urd.py", "Qt.ScrollBarAlwaysOn", "捲軸永遠佔位，置中的欄不會左右位移"),
     ("ui/theme.py", "QScrollBar:vertical:disabled", "用不到的捲軸畫成透明但保留槽寬"),
