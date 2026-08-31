@@ -262,6 +262,34 @@ CHECKS = [
     ("tools/uitest_attachment.py", "不再出現在輸出裡", "遮罩用反向驗證"),
     ("ai/engine.py", "＋ 參考資料 %d 份", "執行畫面的進度層看得到附件"),
 
+    # --- 品質評分的可信度分層（Coverage 本地化 / 分數可追溯）---
+    # 這幾條守的是同一件事：畫面上不能讓「本地算的」與「AI 評的」看起來一樣。
+    ("core/schema.py", "LOCAL_SUBSCORES", "本地計算的子項有明確清單"),
+    ("core/completeness.py", "def local_coverage", "Coverage 改由本地決定性計算"),
+    ("ai/engine.py", "_LOCAL_SCORERS", "engine 一律覆寫 AI 給的本地子項"),
+    ("ai/engine.py", "def _norm_subscore", "target_subscore 有本地收斂"),
+    ("ai/engine.py", "沒有給出對應的改善建議", "低分沒人解釋時會 log warn"),
+    ("ai/engine.py", "def _clip", "digest 截斷會留下痕跡"),
+    ("ai/engine.py", "[doc-only]", "Review 看得到哪些欄位只有文件佐證"),
+    ("ai/engine.py", "iv_facts", "Review 分得出訪談事實與文件事實"),
+    ("ai/engine.py", "question_quota", "追問題數由缺口數決定"),
+    ("ai/prompts/p4_review.md", "不要回傳 `coverage`", "提示詞明講 coverage 由本地算"),
+    ("ai/prompts/p4_review.md", "target_subscore", "建議必須說明解釋哪一項扣分"),
+    ("ai/prompts/p4_review.md", "完全不計分", "doc-only 不計入訪談品質"),
+    ("core/schema.py", "target_subscore", "Suggestion 帶得動子項"),
+    ("ui/widgets/common.py", "def set_meta", "MiniBar 講得出這個數字是誰算的"),
+    ("ui/tab_analysis.py", "本地計算 · 每次跑都一樣", "本地子項在畫面上標明"),
+    ("ui/tab_analysis.py", "則建議在解釋這個分數", "分數與建議是雙向的"),
+    ("ui/tab_analysis.py", "outline_gaps", "畫面上的大綱含本地算出的必問缺口"),
+    ("ui/tab_analysis.py", "本次沒有訪談逐字稿", "沒有訪談時不給訪談品質分數"),
+    ("ui/tab_analysis.py", "訪談大綱 · NEXT INTERVIEW", "畫面與匯出用同一個名字"),
+    ("tools/uitest_analysis.py", "def test_screen_equals_export",
+     "有工具在守畫面與匯出的一致性"),
+    ("docs/公司環境驗收清單.md", "同一份逐字稿跑第二次",
+     "進公司要驗的項目有寫成可勾選的清單"),
+    ("ui/app.py", "self.tab_urd if doc.has_interview() else self.tab_analysis",
+     "沒有訪談時落在訪談大綱那一頁"),
+
     # --- 交接文件的單一權威來源 ---
     ("CLAUDE.md", "可用性 > UI/UX > 功能完整性", "repo 內的代理入口"),
     ("CLAUDE.md", "已實作，未驗證", "驗收用語紀律"),
@@ -297,22 +325,41 @@ def _read(rel: str) -> str:
 
 
 def _contract_quality_keys():
-    """schema.QUALITY_SUBSCORES 的 key 必須都出現在 p4_review.md。
+    """交給 AI 評的子項必須出現在 p4_review.md；本地算的必須有計算函式。
 
     實測踩過：key 對不上，AI 回傳的分數被整包丟掉，
     UI 顯示 0 分卻毫無異狀，看起來像模型不會評分。
+
+    Coverage 改成本地計算之後多了第二種失效：有人把某一項加進
+    LOCAL_SUBSCORES 卻沒寫對應的計算函式，`_LOCAL_SCORERS` 查不到就
+    **原樣沿用 AI 的值** —— 畫面上照樣標「本地計算」，但那是 AI 給的。
+    這正是最該被工具攔下來的那種不會拋錯的失敗。
     """
     import re
     src = _read("core/schema.py")
     prompt = _read("ai/prompts/p4_review.md")
-    if not src or not prompt:
-        return ["找不到 core/schema.py 或 ai/prompts/p4_review.md"]
+    engine = _read("ai/engine.py")
+    if not src or not prompt or not engine:
+        return ["找不到 core/schema.py / p4_review.md / ai/engine.py"]
     block = re.search(r"QUALITY_SUBSCORES\s*=\s*\[(.*?)\]", src, re.S)
     if not block:
         return ["schema 裡找不到 QUALITY_SUBSCORES"]
+    local_block = re.search(r"LOCAL_SUBSCORES\s*=\s*frozenset\(\{(.*?)\}\)", src, re.S)
+    if not local_block:
+        return ["schema 裡找不到 LOCAL_SUBSCORES"]
     keys = re.findall(r'\(\s*"([a-z_]+)"', block.group(1))
-    missing = [k for k in keys if '"%s"' % k not in prompt]
-    return ["p4_review.md 缺少評分項 %s" % k for k in missing]
+    local = set(re.findall(r'"([a-z_]+)"', local_block.group(1)))
+    out = []
+    for k in keys:
+        if k in local:
+            if '"%s":' % k not in engine:
+                out.append("%s 列在 LOCAL_SUBSCORES，但 engine 的 _LOCAL_SCORERS 沒有它" % k)
+        elif '"%s"' % k not in prompt:
+            out.append("p4_review.md 缺少評分項 %s" % k)
+    unknown = local - set(keys)
+    out += ["LOCAL_SUBSCORES 有 %s，但它不是 QUALITY_SUBSCORES 的成員" % k
+            for k in sorted(unknown)]
+    return out
 
 
 def _contract_prompt_vars():
@@ -392,7 +439,33 @@ def _contract_doc_sync():
     return []
 
 
+def _contract_tab_order():
+    """URD 必須是第一格，而且沒有人寫死分頁索引。
+
+    分頁順序是一種宣告：第一格放什麼，等於告訴使用者這個工具是做什麼的。
+    而寫死索引是這裡最陰險的失效 —— 改了順序之後 `setCurrentIndex(1)`
+    會安靜地跳到別的分頁，`tools/shoot.py` 會把 URD 存成 `10_analysis.png`，
+    `tools/uitest_scale.py` 會重複稽核同一頁然後照樣印綠色。**全都不會拋錯。**
+    """
+    import re
+    out = []
+    app = _read("ui/app.py")
+    if not app:
+        return ["找不到 ui/app.py"]
+    order = re.findall(r"tabs\.addTab\(self\.(\w+)", app)
+    if not order:
+        out.append("ui/app.py 找不到 addTab")
+    elif order[0] != "tab_urd":
+        out.append("第一個分頁是 %s，應該是 tab_urd —— URD 才是主產物" % order[0])
+    for rel in ("ui/app.py", "tools/shoot.py", "tools/uitest_scale.py"):
+        src = _read(rel)
+        if re.search(r"tabs\.setCurrentIndex\(\s*[\dA-Z]", src):
+            out.append("%s 寫死了分頁索引，順序一改就會靜默跳到別的分頁" % rel)
+    return out
+
+
 CONTRACTS = [
+    ("分頁順序與索引", _contract_tab_order),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),
     ("schema 冒煙測試", _contract_schema_smoke),

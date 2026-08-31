@@ -46,7 +46,8 @@ SAMPLE = os.path.join(ROOT, "samples", "sample_transcript.txt")
 # 文字被壓扁則一定是。
 TEXTY = (QLabel, QLineEdit, QComboBox, QDateEdit, QPushButton)
 
-TAB_ANALYSIS, TAB_URD, TAB_TRANSCRIPT, TAB_EXPORT = 0, 1, 2, 3
+# 分頁用 widget 定位，不寫索引：順序一改，寫死的索引會讓這支腳本
+# 重複稽核同一個分頁、漏掉另一個，然後**照樣印綠色通過**。
 URD_SECTIONS = ["background", "overview", "req_list", "req_detail", "roles_scope"]
 
 # 容忍值：1px 是 Qt 在不同 style 下的捨入誤差，不是真的裁切。
@@ -150,14 +151,15 @@ def sweep(app, scale: float, width: int, height: int):
     win.project = project
     win._load_project()
     win.stack.setCurrentIndex(PAGE_WORKBENCH)
-    win.tabs.setCurrentIndex(TAB_URD)
+    win.tabs.setCurrentWidget(win.tab_urd)
     for key in URD_SECTIONS:
         win.tab_urd.outline.select(key)
         QApplication.processEvents()
         bad += audit(win, "URD/" + key)
-    for index, name in ((TAB_ANALYSIS, "Analysis"), (TAB_TRANSCRIPT, "Transcript"),
-                        (TAB_EXPORT, "Export")):
-        win.tabs.setCurrentIndex(index)
+    for tab, name in ((win.tab_analysis, "Analysis"),
+                      (win.tab_transcript, "Transcript"),
+                      (win.tab_export, "Export")):
+        win.tabs.setCurrentWidget(tab)
         QApplication.processEvents()
         bad += audit(win, name)
 

@@ -26,10 +26,20 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 218 / 218
+python tools/selfcheck.py            # 應該是 238 / 238
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
+python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
 python tools/uitest_scale.py         # 不要加 QT_QPA_PLATFORM=offscreen
+```
+
+**要進公司驗收的話，帶著 `docs/公司環境驗收清單.md` 去。**
+那份是可勾選的清單：每一項寫了為什麼要驗、通過長什麼樣、NG 時先修哪裡，
+最後有一張記錄表可以直接填完貼回來。
+
+```bash
+# 下面這些只有在公司環境跑得動
+python main.py --provider tgenie --selftest
 ```
 
 ### 這個工具現在能做什麼
@@ -117,6 +127,7 @@ python tools/uitest_scale.py                               # 動到版面／間�
 QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py     # 動到 Note 相關程式後
 python tools/uitest_flow.py                                # 動到 core/mermaid.py 或流程圖 UI 後
 python tools/uitest_attachment.py                          # 動到 pii / attachment / 任何遮罩規則後
+python tools/uitest_analysis.py                            # 動到品質評分／訪談大綱後
 ```
 
 **`uitest_scale.py` 千萬不要加 `QT_QPA_PLATFORM=offscreen`。** 它刻意走真實
@@ -245,16 +256,18 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（143 項，含三項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（238 項，含三項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
   uitest_attachment.py  附件：遮罩 / 來源分流 / 完整度降級 / 匯出標示
+  uitest_analysis.py    品質評分：本地 coverage / 扣分可追溯 / 畫面＝匯出
   sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
   使用說明.md            給 beta 使用者
   打包指南.md            給維護者
+  公司環境驗收清單.md    **開發機驗不到、只能在公司做的項目**（§9）
 URD_Studio.spec         PyInstaller 規格
 build.bat               打包腳本（含三道前置檢查）
 samples/                範例逐字稿
@@ -484,6 +497,56 @@ AI 宣稱某句話出自 L0015 這件事**必須在本地驗證**，理由同 co
  
 ---
  
+### 4.5 品質評分：哪一項該問 AI，哪一項不該
+
+AI Analysis 分頁上有四個數字，但**它們的可信度不同，畫面必須講出這件事**。
+
+| 子項 | 誰算 | 為什麼 |
+|---|---|---|
+| `coverage` | **本地**（`completeness.local_coverage()`） | 見下 |
+| `specificity` / `quantification` / `to_be_clarity` | AI | 質性判斷，本地算不出來 |
+
+Coverage 本來是 AI 評的，三個具體壞處讓它非搬回本地不可：
+
+1. **不可重現。** 它就顯示在 `n/n Sections Filled` 旁邊，而那個數字跑幾次都
+   一樣。使用者第二天重跑看到分數變了，會連帶不信任旁邊所有統計。
+2. **方向與鐵則 5 相反。** P4 拿到的是**生成後**的 URD，
+   AI 在 P3 推導（`inferred`）補得越多，Coverage 看起來越高。
+3. **與 completeness 用相反的規則。** `completeness` 明確把只有文件佐證的欄位
+   排除在 filled 之外（§11.6），但 P4 完全不知道有這條規則 ——
+   同一份 SOP 可以同時顯示「0/6 Sections Filled」與「Coverage 80」。
+
+公式是**每個 Section 等權**的 `filled / total` 平均，不是所有欄位加總 ——
+後者會讓需求條數壓過其他 Section，Coverage 變成「需求列了幾條」。
+
+其餘設計：
+
+- **`Suggestion.target_subscore`**：每則建議要說明自己在解釋哪一項的扣分。
+  沒有它的話 MiniBar 顯示 68 分而旁邊沒有任何東西解釋那 32 分 ——
+  一個全身都在做「每個結論都能點回出處」的工具，卻有四個追溯不了的裸數字。
+  低於 `SCORE_GOOD`（80）而沒有任何建議掛上來時，engine **log 一則 warn**，
+  UI 也照實寫「尚無建議解釋扣分」。不粉飾。
+- **追問題數由缺口數決定，不由分數決定**（`question_quota`）。
+  分數會飄，題數跟著飄的話那份大綱沒有人敢用。上限 12：一場訪談問得完
+  8–12 題，丟 30 題等於什麼都沒給。
+- **送進 P4 的摘要要標得出來源**：`_urd_digest()` 每個項目標 `[doc-only]`、
+  `_facts_digest()` 每段標 `[訪談]` / `[文件]`。不標的話 AI 分不出哪一則是人
+  講的、哪一則是 SOP 寫的，一份沒有訪談的執行也能拿到高分。
+- **截斷要留痕跡**（`_clip()`）。舊版直接 `[:limit]`，而 Requirement List 排在
+  字串尾端 —— 需求一多就是第一個被切掉的，AI 於是在只看得到前半段的情況下
+  評分，沒有任何訊號。現在 Requirement List 排最前面，被切到時 log 一則 warn。
+- **沒有訪談時整張評分卡片收起來**，不是給一個很低的分數。
+  「訪談品質 12 分」與「本次沒有訪談」是兩件事，前者是誤導（§11.6）。
+- **畫面上的訪談大綱與 `to_outline_markdown()` 同一個結構**：一、本地算出的
+  必問缺口；二、AI 建議追問。舊版畫面只列了第二層，螢幕顯示 6 題、
+  按匯出拿到 27 項。
+
+`ai/prompts/p4_review.md` 已明文要求 AI 不要回傳 `coverage`，但**提示詞不是保證**
+（§4.3）：`_apply_review()` 一律用 `_LOCAL_SCORERS` 的值覆寫，差距 ≥ 20 分時 log
+一則 warn。兩層防護缺一不可，`tools/uitest_analysis.py` 兩層都驗。
+
+---
+
 ## 5. t-Genie driver（`ai/tgenie.py`）
  
 ### 5.1 與原始 template 的三處刻意差異
@@ -636,6 +699,25 @@ Delete），或前一步點 ⋮ 根本沒點中（往下點會落在**下一列�
  
 ## 6. UI 規格
  
+### 6.0 分頁順序：URD 第一格，落點依有沒有訪談分流
+
+順序固定 **URD / AI Analysis / Transcript / Export**。
+
+**分頁順序是一種宣告** —— 第一格放什麼，等於告訴使用者這個工具是做什麼的。
+AI Analysis 在第一格，它讀起來像評分器；URD 在第一格，才是這個工具真正在賣的
+東西（§11.1）。舊版順序相反卻又硬跳到 index 1，等於設計上早就承認 URD 是主角，
+只是版面沒跟上。
+
+**落點不是固定的**：`_load_project()` 依 `doc.has_interview()` 決定 ——
+有訪談落 URD，沒有訪談落 AI Analysis。沒有訪談時主產出是訪談大綱，
+URD 只是一份 0/6 的草稿，落在草稿上會讓人以為那就是成果（§11.6）。
+
+**絕對不要寫 `tabs.setCurrentIndex(數字)`**，一律 `setCurrentWidget(self.tab_x)`。
+寫死索引的失效方式是這樣的：改了順序之後 UI 安靜地跳到別的分頁、
+`tools/shoot.py` 把 URD 的畫面存成 `10_analysis.png`（離屏沒字型，目視看不出來）、
+`tools/uitest_scale.py` 重複稽核同一頁再漏掉另一頁，然後**照樣印綠色通過**。
+`selfcheck` 的「分頁順序與索引」契約檢查同時守這兩件事。
+
 ### 6.1 Design tokens（`ui/theme.py`，唯一來源）
  
 背景 `#F8F9FA` / 表面 `#FFFFFF` / 邊框 `#E0E3E7` / 分隔 `#EEF0F2`；
@@ -746,6 +828,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | ScoreRing 的 caption 疊在分數上 | 同一 rect 內兩段文字對齊衝突 | caption 移到環外，改用獨立 QLabel |
 | QComboBox / QDateEdit 下拉箭頭出現殘影方塊 | `image: none` 單獨使用無效 | 需搭配 `width: 0px; height: 0px;` 再用 border 畫三角形 |
 | 真實文字被當成 placeholder 顯示成灰色 | QSS 寫了 `QLineEdit[placeholderText] { color: ... }`，該選擇器會命中所有設過 placeholder 的輸入框 | 移除該規則 |
+| 換了分頁順序之後 UI 停在錯的分頁、截圖檔名與內容對不上、縮放稽核漏掉一整頁（三者都不報錯） | `setCurrentIndex(1)` 這種字面索引，以及 `tools/` 裡各自寫死的 `TAB_* = 0, 1, 2, 3` | 一律 `setCurrentWidget(widget)`；selfcheck 加「分頁順序與索引」契約檢查 |
 | 第一個分頁標籤左緣被切 | QTabBar 預設貼齊左緣；選中態加粗後寬度超出預算 | `QTabWidget::tab-bar { left: 20px; }`，且選中態不加粗（用顏色與底線表示） |
 | Transcript 行號欄佔掉半個畫面 | HTML table 自動配寬 | 第一欄 `width="58"`、第二欄 `width="100%"` |
 | Chrome 頂端出現「不受支援的命令列旗標」 | Playwright `chromium_sandbox` 預設 False，自動加 `--no-sandbox` | `chromium_sandbox=True` + `ignore_default_args=["--enable-automation"]` |
@@ -775,11 +858,12 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（143 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（238 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**。走真實平台外掛 | 動到版面、間距、字級後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
 | `tools/uitest_attachment.py` | **附件的個資遮罩（反向驗證）** / 來源分流 / 完整度降級 / 匯出標示 | 動到 `core/pii.py`、`core/attachment.py` 或任何遮罩規則後 |
+| `tools/uitest_analysis.py` | **分數是誰算的** / 扣分有沒有人解釋 / 畫面等不等於匯出 | 動到 P4、`completeness` 或 Analysis 分頁後 |
 | `tools/sync_context.py` | 文件單一權威來源，`--check` 可驗是否落後 | 改完 CLAUDE.md |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |
 | `tools/report.py` | 把一次執行壓成可貼上的診斷報告 | 每次真實跑完 pipeline |
@@ -804,7 +888,8 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
   §8 第一列的灰色色塊就是這樣才確認的。
 - **每一支 uitest 都有一個「它在守什麼」的理由，改動前先讀它的 docstring**：
   `uitest_scale` 守「文字放不放得下」、`uitest_flow` 守「圖與文字只有一份真相」、
-  `uitest_attachment` 守「個資有沒有遮乾淨」。這三類 bug 的共同點是
+  `uitest_attachment` 守「個資有沒有遮乾淨」、`uitest_analysis` 守
+  「本地算的數字沒有被 AI 的值悄悄取代」。這幾類 bug 的共同點是
   **不會拋任何錯誤**，所以只能靠工具攔。
 - 測完清 `workspace/`、`runs/`、`__pycache__/`、`shots/`。
 - Mock 供應者可完整跑通整條 pipeline，不需要網路或 t-Genie。
@@ -830,6 +915,10 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | schema 冒煙測試 | `blank(meta)` / `to_dict` / `from_dict` 要能跑通。字串比對驗不出函式簽章，少一個參數會在 pipeline 第一步才炸 |
  
 ### 進公司環境的第一次執行順序
+
+> **可勾選的完整版在 `docs/公司環境驗收清單.md`**，含每一項的判讀方式、
+> NG 時的處置、以及一張記錄表。下面留的是順序與理由。
+> 兩份不一致時以那份清單為準 —— 它是實際帶去公司的那一份。
 
 這台開發機連不到 t-Genie，所有 t-Genie 相關的東西都是「已實作，未驗證」。
 到公司之後**照這個順序跑**，理由是讓每一步的失敗都便宜 ——

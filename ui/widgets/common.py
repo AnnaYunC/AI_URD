@@ -232,7 +232,15 @@ class ScoreRing(QWidget):
 
 # --------------------------------------------------------------------------
 class MiniBar(QWidget):
-    """子項分數橫條。左標籤、右數值、下方細條。"""
+    """子項分數橫條。左標籤、右數值、下方細條，最後一行是 meta。
+
+    meta 這一行是刻意加的，它回答使用者看到分數時的第一個問題：
+    **「這個數字是誰算的、那些扣掉的分扣在哪裡？」**
+
+    畫面上同時存在兩種可信度完全不同的數字 —— 本地決定性計算的（跑幾次都
+    一樣）與 AI 評的（會飄）—— 兩者長得一模一樣的話，使用者第二天重跑看到
+    分數變了，會連帶不信任旁邊那些本來絕對可靠的統計。
+    """
 
     def __init__(self, title: str, desc: str = "", parent=None):
         super().__init__(parent)
@@ -250,11 +258,21 @@ class MiniBar(QWidget):
         lay.addWidget(self.bar)
         if desc:
             lay.addWidget(label(desc, "Faint"))
+        # 獨立一行而不是接在 desc 後面：接在後面的話字級一大就會超出欄寬，
+        # 而 QLabel 被壓縮時是**靜默**裁掉尾巴的（§8）。
+        self.meta = label("", "Faint")
+        self.meta.setWordWrap(True)
+        self.meta.setVisible(False)
+        lay.addWidget(self.meta)
 
     def set_value(self, v: int):
         self._v = v
         self.val.setText(str(v))
         self.bar.set_value(v)
+
+    def set_meta(self, text: str):
+        self.meta.setText(text or "")
+        self.meta.setVisible(bool(text))
 
 
 class _Bar(QWidget):

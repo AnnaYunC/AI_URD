@@ -37,8 +37,9 @@ SAMPLE = os.path.join(ROOT, "samples", "sample_transcript.txt")
 
 WIN_W, WIN_H = 1440, 900
 
-# Workbench 的分頁索引，對應 ui/app.py 的 _build_workbench()
-TAB_ANALYSIS, TAB_URD, TAB_TRANSCRIPT, TAB_EXPORT = 0, 1, 2, 3
+# 分頁一律用 widget 定位，**不要寫索引**。寫死索引的話，ui/app.py 改了
+# 分頁順序這裡不會報錯 —— 只會把 URD 的畫面存成 10_analysis.png，
+# 而離屏截圖沒有字型，目視完全看不出來。
 
 # URD 分頁要逐一截圖的 section
 URD_SECTIONS = [
@@ -156,7 +157,7 @@ def main() -> int:
     win._load_project()
     win.stack.setCurrentIndex(PAGE_WORKBENCH)
 
-    win.tabs.setCurrentIndex(TAB_URD)
+    win.tabs.setCurrentWidget(win.tab_urd)
     for key, name in URD_SECTIONS:
         win.tab_urd.outline.select(key)
         QApplication.processEvents()
@@ -165,10 +166,10 @@ def main() -> int:
             win.tab_urd.evidence.show_evidence(win.tab_urd.doc.field(key).evidence)
         shot(win, name)
 
-    for index, name in ((TAB_ANALYSIS, "10_analysis"),
-                        (TAB_TRANSCRIPT, "11_transcript"),
-                        (TAB_EXPORT, "12_export")):
-        win.tabs.setCurrentIndex(index)
+    for tab, name in ((win.tab_analysis, "10_analysis"),
+                      (win.tab_transcript, "11_transcript"),
+                      (win.tab_export, "12_export")):
+        win.tabs.setCurrentWidget(tab)
         shot(win, name)
 
     # --- Terms 確認對話框（獨立於 pipeline，用示範資料渲染）---

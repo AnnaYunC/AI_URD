@@ -183,11 +183,17 @@ class MainWindow(QMainWindow):
         self.tab_urd = URDTab()
         self.tab_transcript = TranscriptTab()
         self.tab_export = ExportPage()
-        tabs.addTab(self.tab_analysis, "AI Analysis")
+        # URD 放第一格。分頁順序是一種宣告：第一格放什麼，等於告訴使用者
+        # 這個工具是做什麼的。AI Analysis 在第一格，它讀起來像評分器；
+        # URD 在第一格，才是這個工具真正在賣的東西 —— 一份可追溯的文件（§11.1）。
         tabs.addTab(self.tab_urd, "URD")
+        tabs.addTab(self.tab_analysis, "AI Analysis")
         tabs.addTab(self.tab_transcript, "Transcript")
         tabs.addTab(self.tab_export, "Export")
-        tabs.setCurrentIndex(1)
+        # **不要寫 setCurrentIndex(數字)。** 順序一動就會靜默跳到別的分頁，
+        # 不報錯、看不出來 —— 與 engine 的 ST_* off-by-one 同一類坑。
+        # 真正的落點在 _load_project() 依有沒有訪談決定，這裡只是開檔前的預設。
+        tabs.setCurrentWidget(self.tab_urd)
         self.tabs = tabs
 
         self.tab_urd.goto_line.connect(self._goto_line)
@@ -275,6 +281,11 @@ class MainWindow(QMainWindow):
             except Exception as e:                              # noqa: BLE001
                 self.processing.append_log(
                     "error", tr("%s 分頁載入失敗：%s: %s") % (name, type(e).__name__, e))
+        # 沒有訪談逐字稿時，主產出是訪談大綱（在 AI Analysis 分頁），
+        # 不是 URD —— 那時候的 URD 只是一份 0/6 的草稿，落在上面會讓人
+        # 以為那就是成果。這正是 §11.6 禁止的「變弱而畫面照舊」。
+        self.tabs.setCurrentWidget(
+            self.tab_urd if doc.has_interview() else self.tab_analysis)
         self.top.title.setText("%s　·　%s" % (doc.meta.title, doc.meta.urd_id))
         self.top.btn_save.setVisible(True)
         self.top.btn_new.setVisible(True)

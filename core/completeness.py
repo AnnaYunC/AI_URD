@@ -149,6 +149,27 @@ def compute(doc: URDDocument) -> DocStat:
     return ds
 
 
+def local_coverage(doc: URDDocument) -> int:
+    """Coverage 子項 —— **本地決定性計算，不問 AI**（見 schema.LOCAL_SUBSCORES）。
+
+    定義：六大 Section 各自的 `filled / total`，**每個 Section 等權**再取平均。
+
+    刻意不用「全部欄位加總」的算法：需求一多，req_list 與 req_detail 的
+    分母（等於需求條數）就會壓過 background 那四個欄位，Coverage 變成
+    「需求列了幾條」而不是「六大 Section 是否都問到」——
+    那與 QUALITY_SUBSCORES 裡寫給使用者看的說明不符。
+
+    `filled` 的定義直接沿用 `_bump()`：有內容、且**不是只有文件佐證**。
+    所以只有一份 SOP 的執行會得到 0 分，而不是像 AI 評分那樣給出 80 分
+    卻與旁邊的 `0/6 Sections Filled` 互相矛盾（§11.6）。
+    """
+    ds = compute(doc)
+    ratios = [s.ratio for s in ds.sections if s.total > 0]
+    if not ratios:
+        return 0
+    return int(round(100.0 * sum(ratios) / len(ratios)))
+
+
 def summary_line(ds: DocStat) -> str:
     n_total = sum(1 for s in ds.sections if s.total > 0)
     line = "%d/%d Sections Filled     %d Extracted · %d Inferred · %d Missing" % (

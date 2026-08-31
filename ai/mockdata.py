@@ -345,29 +345,35 @@ ROLES_NFR = {
 }
 
 REVIEW = {
-    "subscores": {"coverage": 82, "specificity": 74, "quantification": 68, "to_be_clarity": 79},
+    # 沒有 coverage：它由 completeness.local_coverage() 在本地算。
+    "subscores": {"specificity": 74, "quantification": 68, "to_be_clarity": 79},
     "summary": "這場訪談對現況流程與痛點的掌握相當扎實，且取得了平均核准天數與案件量等關鍵量化資訊。"
                "主要缺口在於非功能性需求多為推導而非受訪者明確表述，以及上線時程與例外核准層級尚未釐清。",
     "suggestions": [
         {"severity": "high", "title": "上線目標時程完全未討論",
          "detail": "六條需求的 Expected Completion Date 全為空白。沒有時程就無法排優先序，"
                    "也無法讓 IT 評估資源。建議下次會議前先與 PM 確認是否有法遵或組織調整的硬期限。",
-         "target_section": "req_list", "target_field": ""},
+         "target_section": "req_list", "target_field": "",
+         "target_subscore": "To-Be Clarity"},
         {"severity": "high", "title": "例外核准路徑未定義",
          "detail": "REQ-02 提到薪資超出級距要走例外核准，但由誰核准、要幾關、是否需要 HR 主管以上層級，"
                    "逐字稿中沒有任何線索。這會直接影響核准引擎的設計。",
-         "target_section": "req_detail", "target_field": ""},
+         "target_section": "req_detail", "target_field": "",
+         "target_subscore": "specificity"},
         {"severity": "medium", "title": "Performance 與 Availability 為 AI 推導",
          "detail": "這兩項受訪者並未表述，目前數值是依同類系統慣例推導而來，已標為 Inferred。"
                    "下次訪談請直接詢問可接受的等待時間與維護時窗。",
-         "target_section": "nfr", "target_field": "nfr_performance"},
+         "target_section": "nfr", "target_field": "nfr_performance",
+         "target_subscore": "quantification"},
         {"severity": "medium", "title": "多語 Offer Letter 需求僅一句帶過",
          "detail": "REQ-06 僅來自「日本那邊還要日文版」一句，其他廠區語言需求、範本維護者、"
                    "法律用語審核流程都未觸及，目前信心度為中。",
-         "target_section": "req_detail", "target_field": ""},
+         "target_section": "req_detail", "target_field": "",
+         "target_subscore": "specificity"},
         {"severity": "low", "title": "缺少現行 Excel 試算表的欄位清單",
          "detail": "薪資組成的實際欄位只有口頭概述，取得現行試算表可讓 Requirement Detail 的 Data Fields 更精確。",
-         "target_section": "req_detail", "target_field": ""},
+         "target_section": "req_detail", "target_field": "",
+         "target_subscore": "specificity"},
     ],
     "strategy": [
         {"section": "Background & Objective",

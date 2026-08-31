@@ -42,6 +42,10 @@ STEPS = [
 (ST_PRE, ST_TERMS, ST_EXTRACT, ST_CONSOLIDATE,
  ST_DETAIL, ST_NARRATIVE, ST_ROLES, ST_REVIEW) = range(len(STEPS))
 
+# 分數門檻。MiniBar 的顏色也用同一組（ui/widgets/common.py），
+# 改這裡要同步改那裡 —— 兩邊不一致會出現「綠色的條配一則 high 建議」。
+SCORE_GOOD, SCORE_FAIR = 80, 60
+
 DETAIL_BATCH = 3
 TERMS_SAMPLE_CHARS = 12000      # 詞語辨識只需要看到足夠的上下文，不必送全文
 
@@ -74,14 +78,48 @@ def _fit(text: str, budget: int = PROMPT_BUDGET) -> tuple[str, int]:
     return text[:keep] + "\n…（內容過長，已截斷 %d 字）" % over, over
 
 
-def _urd_digest(doc: URDDocument, limit: int = 5000) -> str:
-    """給 P4 Review 用的 URD 摘要。
+_CLIP_MARK = "\n…（後續內容超出長度預算，已截斷）"
+
+
+def _clip(text: str, limit: int):
+    """截斷時**留下痕跡**，回傳 ``(text, clipped)``。
+
+    舊版直接 ``[:limit]``，沒有任何訊號。Review 的輸入被切掉一半時，
+    AI 照樣會給出四個看起來很正常的分數，而那是在只看得到前半段的
+    情況下打的 —— 沒有人會發現。這正是 §12 說的「不會拋錯的失敗」。
+    """
+    if len(text) <= limit:
+        return text, False
+    return text[:limit] + _CLIP_MARK, True
+
+
+def _urd_digest(doc: URDDocument, limit: int = 5000):
+    """給 P4 Review 用的 URD 摘要。回傳 ``(text, clipped)``。
 
     不要直接丟 ``json.dumps(doc.to_dict())``：那會把每一則 evidence 的原文引文
     都塞進去，對「評估訪談品質」毫無幫助，卻佔掉大半預算。
     Review 真正需要知道的是「哪些欄位有內容、來源是什麼、信心多高」。
+
+    兩處刻意的順序與標記，各自防一個靜默失效：
+
+    * **Requirement List 排在最前面。** 舊版把它接在字串尾端，需求一多就是
+      第一個被 ``[:limit]`` 切掉的東西 —— 而需求正是 Specificity 與
+      Quantification 主要的評分依據。
+    * **只有文件佐證的項目標 ``[doc-only]``。** 不標的話 AI 看不出這個欄位是
+      從 SOP 讀來的，會把它算成訪談成果；而 ``completeness`` 明確把這類項目
+      排除在 filled 之外（§11.6）。同一份文件兩套規則，數字就會互相矛盾。
     """
-    L: List[str] = []
+    def mark(items) -> str:
+        return " [doc-only]" if doc.is_document_only(items) else ""
+
+    L: List[str] = ["## Requirement List"]
+    for r in doc.requirements:
+        L.append("- %s %s [%s/%s]%s 完成日:%s ｜ %s"
+                 % (r.id, r.item, r.priority, r.source, mark(r.evidence),
+                    r.expected_completion_date or "(空)", r.description[:120]))
+        L.append("    scenario: %s" % (r.scenario_description[:160] or "(未取得)"))
+        L.append("    AC: %d 條，evidence: %d 則"
+                 % (len(r.acceptance_criteria), len(r.evidence)))
     for spec in schema.SECTIONS:
         if spec.kind in ("requirement_list", "requirement_detail"):
             continue
@@ -93,33 +131,52 @@ def _urd_digest(doc: URDDocument, limit: int = 5000) -> str:
                 brief = "；".join(str(x) for x in val[:4])
             else:
                 brief = str(val or "")
-            L.append("- %s [%s/%s] %s"
-                     % (fs.label, f.source, f.confidence, brief[:220]))
-    L.append("## Requirement List")
-    for r in doc.requirements:
-        L.append("- %s %s [%s/%s] 完成日:%s ｜ %s"
-                 % (r.id, r.item, r.priority, r.source,
-                    r.expected_completion_date or "(空)", r.description[:120]))
-        L.append("    scenario: %s" % (r.scenario_description[:160] or "(未取得)"))
-        L.append("    AC: %d 條，evidence: %d 則"
-                 % (len(r.acceptance_criteria), len(r.evidence)))
-    return "\n".join(L)[:limit]
+            L.append("- %s [%s/%s]%s %s"
+                     % (fs.label, f.source, f.confidence, mark(f.evidence),
+                        brief[:220]))
+    return _clip("\n".join(L), limit)
 
 
-def _facts_digest(facts: List[dict], limit: int = 6000) -> str:
-    """給 P4 用的事實摘要：只留 text，丟掉 evidence 引文。"""
+def _facts_digest(facts: List[dict], iv_chunks: Optional[int] = None,
+                  limit: int = 6000):
+    """給 P4 用的事實摘要：只留 text，丟掉 evidence 引文。回傳 ``(text, clipped)``。
+
+    ``iv_chunks`` 是逐字稿貢獻的段數。``facts`` 是逐字稿段落先、附件段落後
+    依序 append 的（見 ``run()``），所以索引小於它的就來自訪談。
+
+    為什麼要標：舊版把兩種來源混在同一串裡只編流水號，**AI 完全分不出
+    哪一則是人講的、哪一則是 SOP 寫的**。評「訪談品質」時把文件內容也算進去，
+    等於一份沒有訪談的執行也能拿到高分。
+    """
     L: List[str] = []
     for i, chunk in enumerate(facts):
         if not isinstance(chunk, dict):
             continue
+        tag = "訪談" if (iv_chunks is None or i < iv_chunks) else "文件"
         for key, items in chunk.items():
             if not isinstance(items, list) or not items:
                 continue
             texts = [_text_of(it) for it in items]
             texts = [t for t in texts if t]
             if texts:
-                L.append("[%d] %s: %s" % (i + 1, key, "；".join(texts)[:400]))
-    return "\n".join(L)[:limit]
+                L.append("[%s %d] %s: %s" % (tag, i + 1, key, "；".join(texts)[:400]))
+    return _clip("\n".join(L), limit)
+
+
+# 本地計算的子項 → 計算函式。key 必須是 schema.LOCAL_SUBSCORES 的成員。
+_LOCAL_SCORERS = {"coverage": completeness.local_coverage}
+
+_SUBSCORE_KEYS = {k for k, _t, _d in schema.QUALITY_SUBSCORES}
+
+
+def _norm_subscore(v) -> str:
+    """把 AI 回的 target_subscore 收斂成合法 key，認不出來就留空。
+
+    實測 AI 會回 "To-Be Clarity" 這種顯示用標題。留空是安全的降級：
+    建議照樣顯示，只是不掛到某一條分數上。
+    """
+    s = str(v or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return s if s in _SUBSCORE_KEYS else ""
 
 
 def _norm_source(v, default: str = schema.SRC_INFERRED) -> str:
@@ -350,6 +407,10 @@ class PipelineWorker(QObject):
                     self.counters.emit(dict(self._counts))
                 else:
                     self.log.emit("warn", "第 %d 段擷取失敗，已略過" % (i + 1))
+            # 逐字稿貢獻了幾段。附件的 facts 接在後面 append，
+            # P4 靠這個界線分辨「這則事實是人講的還是文件寫的」。
+            iv_facts = len(facts)
+
             # ---- 1b Extract（參考附件）----
             # 附件走另一份提示詞：文件沒有痛點也沒有需求，硬要它擠出來
             # 會產生一條沒有人要求過的需求（§11.5）。
@@ -459,9 +520,29 @@ class PipelineWorker(QObject):
 
             # ---- 6 Review ----
             self.step_started.emit(ST_REVIEW, STEPS[ST_REVIEW][0])
+            # 追問題數由**缺口數**決定，不由分數決定：分數會飄，缺口不會。
+            # 一場訪談實際問得完 8–12 題，所以上限 12 —— 丟 30 題給使用者
+            # 等於什麼都沒給。
+            #
+            # 我們要的就是 UI 與匯出那一份大綱的同一個數字，所以直接呼叫
+            # `outline_gaps()`，不另外拿 completeness 的統計換算 ——
+            # 兩個數字平常相等，但一旦分歧就是「畫面說 12 項、提示詞說 9 項」
+            # 這種沒人會發現的不一致。局部 import：`export.render` 只依賴 core，
+            # 但放在模組層會讓 ai → export 的相依在 import 時就成立，沒必要。
+            from export.render import outline_gaps
+            gap_count = len(outline_gaps(doc))
+            urd_txt, urd_cut = _urd_digest(doc)
+            facts_txt, facts_cut = _facts_digest(facts, iv_facts)
+            if urd_cut or facts_cut:
+                self.log.emit("warn", "Review 的輸入過長已截斷（%s），評分只看得到前半段"
+                              % "、".join([n for n, c in (("URD", urd_cut),
+                                                          ("原始事實", facts_cut)) if c]))
             d = self._call(load_prompt("p4_review",
-                                       urd=_urd_digest(doc),
-                                       facts=_facts_digest(facts),
+                                       urd=urd_txt,
+                                       facts=facts_txt,
+                                       coverage=completeness.local_coverage(doc),
+                                       gap_count=gap_count,
+                                       question_quota=max(3, min(12, gap_count)),
                                        output_lang=self.output_lang.prompt_name), "p4_review")
             self._apply_review(doc, d)
             self._counts["open_questions"] = len(doc.field("open_questions").value or [])
@@ -649,11 +730,38 @@ class PipelineWorker(QObject):
             a.suggestions.append(Suggestion(
                 severity=s.get("severity", schema.SEV_MEDIUM), title=s.get("title", ""),
                 detail=s.get("detail", ""), target_section=s.get("target_section", ""),
-                target_field=s.get("target_field", "")))
+                target_field=s.get("target_field", ""),
+                target_subscore=_norm_subscore(s.get("target_subscore"))))
         for s in data.get("strategy") or []:
             a.strategy.append(StrategyItem(section=s.get("section", ""),
                                            question=s.get("question", ""),
                                            rationale=s.get("rationale", "")))
+
+        # -- 本地計算的子項一律覆寫 AI 的值（schema.LOCAL_SUBSCORES）--------
+        # 提示詞已經要求 AI 不要回傳 coverage，但提示詞不是保證（§4.3 整張表
+        # 都在講這件事）。這裡是本地把關，與 `_strip_doc_wants()` 同一個模式。
+        for key in schema.LOCAL_SUBSCORES:
+            fn = _LOCAL_SCORERS.get(key)
+            if fn is None:
+                continue
+            ai_v = a.subscores.get(key)
+            a.subscores[key] = fn(doc)
+            if isinstance(ai_v, int) and abs(ai_v - a.subscores[key]) >= 20:
+                self.log.emit("warn", "AI 自行給了 %s %d 分，與本地計算的 %d 分差距過大，"
+                                      "已採用本地值" % (key, ai_v, a.subscores[key]))
+
+        # -- 低分必須有人解釋 ---------------------------------------------
+        # 這是我們唯一會發現「模型開始不聽話」的管道：MiniBar 顯示 68 分卻
+        # 一則對應的建議都沒有時，使用者只會看到一個無法追問的數字。
+        explained = {s.target_subscore for s in a.suggestions if s.target_subscore}
+        for key, title, _desc in schema.QUALITY_SUBSCORES:
+            if key in schema.LOCAL_SUBSCORES:
+                continue
+            v = a.subscores.get(key, 0)
+            if v < SCORE_GOOD and key not in explained:
+                self.log.emit("warn", "%s 只有 %d 分，但 AI 沒有給出對應的改善建議"
+                              % (title, v))
+
         doc.analysis = a
 
         for key, val in (("open_questions", data.get("open_questions")),

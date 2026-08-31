@@ -45,7 +45,7 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 目前 218 / 218
+python tools/selfcheck.py                                # 目前 238 / 238
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
@@ -53,6 +53,7 @@ python tools/uitest_scale.py                             # 動到版面／間距
 QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py   # 動到人工補充（Note）
 python tools/uitest_flow.py                              # 動到 core/mermaid.py 或流程圖
 python tools/uitest_attachment.py                        # 動到 pii / attachment / 遮罩規則
+python tools/uitest_analysis.py                          # 動到品質評分／訪談大綱
 ```
 
 第三行不能省：`compileall` 抓不到 NameError 與漏掉的 import。
@@ -62,7 +63,8 @@ python tools/uitest_attachment.py                        # 動到 pii / attachme
 「文字放不放得下」這一整類 bug 就完全量不到。
 
 這幾支工具防的都是**不會拋錯**的失敗：圖與文字不同步、個資沒遮乾淨、
-文字被壓扁、文件被當成需求。程式一切正常、畫面看起來也正常，
+文字被壓扁、文件被當成需求、本地算的分數被 AI 的值悄悄取代。
+程式一切正常、畫面看起來也正常，
 所以只能靠工具攔。**它們不是可選的。**
 
 **每加一項功能，同時在 `tools/selfcheck.py` 加一條標記。這一步不是可選的。**

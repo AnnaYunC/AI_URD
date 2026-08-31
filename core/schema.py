@@ -363,11 +363,26 @@ def default_value(spec: FieldSpec) -> Any:
 # AI Analysis 區塊
 # --------------------------------------------------------------------------
 QUALITY_SUBSCORES = [
-    ("coverage", "Coverage", "六大 Section 是否都問到"),
+    ("coverage", "Coverage", "六大 Section 的必填欄位有訪談佐證的比例"),
     ("specificity", "Specificity", "回答是否具體、可執行"),
     ("quantification", "Quantification", "是否有頻率、人數、工時等量化資訊"),
     ("to_be_clarity", "To-Be Clarity", "期望結果是否明確"),
 ]
+
+# 本地決定性計算、**不問 AI** 的子項（鐵則 6）。
+#
+# Coverage 問的是「六大 Section 的必填欄位有沒有訪談佐證」——
+# 那是純粹的字典查詢，`completeness.local_coverage()` 一行就算得出來。
+# 交給 AI 有三個具體壞處，全部實測得到：
+#   1. 同一份逐字稿跑兩次分數會飄，而它就顯示在 `n/n Sections Filled` 旁邊，
+#      使用者分不出哪個穩定、哪個會變。
+#   2. AI 拿到的是**生成後**的 URD，P3 推導（inferred）填得越多分數越高 ——
+#      方向與鐵則 5（source 誠實）相反。
+#   3. AI 看不到「只有文件佐證」這件事，會把 SOP 讀來的欄位算成已覆蓋，
+#      而 completeness 明確把它們排除在 filled 之外。同一畫面兩套規則。
+# 這裡的 key 不會出現在 p4_review.md 的 JSON 結構裡；engine 在
+# `_apply_review()` 收到 AI 的值也一律覆寫掉。
+LOCAL_SUBSCORES = frozenset({"coverage"})
 
 SEV_HIGH, SEV_MEDIUM, SEV_LOW = "high", "medium", "low"
 
@@ -379,6 +394,13 @@ class Suggestion:
     detail: str = ""             # 為何重要
     target_section: str = ""     # SectionSpec.key
     target_field: str = ""       # FieldSpec.key（可空）
+    # 這則建議在解釋哪一個子項的扣分。QUALITY_SUBSCORES 的 key，可空。
+    #
+    # 分數不帶出處的話，MiniBar 顯示 68 分、旁邊沒有任何東西解釋那 32 分
+    # 扣在哪裡 —— 一個全身都在做「每個結論都能點回出處」的工具，
+    # 卻有四個追溯不了的裸數字。刻意複用既有的 Suggestion 而不新增結構：
+    # 它已經有 target_section / target_field，接上第三個維度即可。
+    target_subscore: str = ""
 
 
 @dataclass

@@ -1,4 +1,15 @@
-"""AI Analysis — 訪談品質評分、改善建議與下次訪談策略。"""
+"""AI Analysis — 訪談品質評分、改善建議與下次訪談的題目。
+
+三件事在這裡刻意做得和別的分頁不一樣，都是為了同一個理由：
+**畫面上不能讓「本地算的」和「AI 評的」看起來一樣可信。**
+
+1. Coverage 標「本地計算」，其餘三項標「AI 評估」並附上幾則建議在解釋它。
+2. 沒有訪談逐字稿時**整張評分卡片收起來**。「訪談品質 0 分」與「本次沒有
+   訪談」是兩件事，前者是誤導（§11.6）。
+3. 下方的「訪談大綱」與 `export/render.to_outline_markdown()` 是同一個結構：
+   一、本地算出的必問缺口；二、AI 建議追問。舊版只顯示第二層，使用者在
+   畫面上看到 6 題、按匯出卻拿到 27 項。
+"""
 
 from __future__ import annotations
 
@@ -9,10 +20,19 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                              QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from core.schema import QUALITY_SUBSCORES, SECTION_BY_KEY, URDDocument
+from core.schema import (LOCAL_SUBSCORES, QUALITY_SUBSCORES, SECTION_BY_KEY,
+                         URDDocument)
+from export.render import outline_gaps
 from . import theme as T
 from .widgets.common import (ClickableFrame, MiniBar, Pill, ScoreRing, card, hline,
                              body_text, label)
+
+SUBSCORE_TITLE = {k: t for k, t, _d in QUALITY_SUBSCORES}
+
+# 低於這個分數就該有一則建議解釋它。與 ai/engine.py 的 SCORE_GOOD 同一個值：
+# engine 在那裡 log warn，這裡在畫面上呈現，兩邊不一致會出現
+# 「顯示 0 項扣分、log 卻說沒有解釋」這種對不上的狀況。
+SCORE_GOOD = 80
 
 
 def _section_title(key: str) -> str:
@@ -42,8 +62,18 @@ class AnalysisTab(QWidget):
         lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
         lay.setSpacing(T.S4)
 
+        # ---- 沒有訪談時的替代卡片 ----
+        self.no_iv, nl = card(padding=T.S5, spacing=T.S2)
+        nl.addWidget(label(tr("本次沒有訪談逐字稿"), "Overline"))
+        nl.addWidget(body_text(tr(
+            "訪談品質沒有東西可以評 —— 參考文件說明的是「流程現在長什麼樣」，"
+            "不是「誰需要改成什麼」。\n"
+            "下方的訪談大綱才是本次真正可以帶去用的產物。")))
+        self.no_iv.setVisible(False)
+        lay.addWidget(self.no_iv)
+
         # ---- Quality score ----
-        score_card, sl = card(padding=T.S5, spacing=T.S4)
+        self.score_card, sl = card(padding=T.S5, spacing=T.S4)
         row = QHBoxLayout(); row.setSpacing(T.S6)
 
         left = QVBoxLayout(); left.setSpacing(T.S2)
@@ -68,7 +98,7 @@ class AnalysisTab(QWidget):
         sl.addWidget(hline())
         self.lb_summary = body_text("")
         sl.addWidget(self.lb_summary)
-        lay.addWidget(score_card)
+        lay.addWidget(self.score_card)
 
         # ---- Suggestions ----
         lay.addWidget(label("SUGGESTIONS", "Overline"))
@@ -77,17 +107,23 @@ class AnalysisTab(QWidget):
         sw = QWidget(); sw.setStyleSheet("background:transparent;"); sw.setLayout(self.sug_holder)
         lay.addWidget(sw)
 
-        # ---- Strategy ----
+        # ---- 訪談大綱 ----
+        # 名稱與 Export 頁、與 to_outline_markdown() 統一。舊版這裡叫
+        # 「INTERVIEW STRATEGY」、旁邊的按鈕叫「匯出訪談大綱」——
+        # 同一個東西兩個名字，使用者不會知道那是同一份。
         head = QHBoxLayout()
-        head.addWidget(label("INTERVIEW STRATEGY", "Overline"), 1)
-        btn = QPushButton(tr("匯出訪談大綱"))
+        head.addWidget(label(tr("訪談大綱 · NEXT INTERVIEW"), "Overline"), 1)
+        btn = QPushButton(tr("匯出"))
         btn.setObjectName("Pill")
         btn.clicked.connect(self.export_strategy.emit)
         head.addWidget(btn)
         lay.addLayout(head)
-        self.stg_holder = QVBoxLayout()
-        self.stg_holder.setSpacing(T.S2)
-        tw = QWidget(); tw.setStyleSheet("background:transparent;"); tw.setLayout(self.stg_holder)
+        self.lb_outline_sub = label(tr("下次見使用者時要問的問題。"), "Faint")
+        self.lb_outline_sub.setWordWrap(True)
+        lay.addWidget(self.lb_outline_sub)
+        self.outline_holder = QVBoxLayout()
+        self.outline_holder.setSpacing(T.S2)
+        tw = QWidget(); tw.setStyleSheet("background:transparent;"); tw.setLayout(self.outline_holder)
         lay.addWidget(tw)
 
         lay.addStretch(1)
@@ -98,9 +134,19 @@ class AnalysisTab(QWidget):
     def set_document(self, doc: URDDocument):
         self.doc = doc
         a = doc.analysis
+        has_iv = doc.has_interview()
+        self.score_card.setVisible(has_iv)
+        self.no_iv.setVisible(not has_iv)
+
         self.ring.set_value(a.total)
-        for key, _t, _d in QUALITY_SUBSCORES:
-            self.bars[key].set_value(a.subscores.get(key, 0))
+        counts = {}
+        for s in a.suggestions:
+            if s.target_subscore:
+                counts[s.target_subscore] = counts.get(s.target_subscore, 0) + 1
+        for key, _title, _desc in QUALITY_SUBSCORES:
+            v = a.subscores.get(key, 0)
+            self.bars[key].set_value(v)
+            self.bars[key].set_meta(self._meta_for(key, v, counts.get(key, 0)))
         self.lb_summary.setText(a.summary or tr("尚無評語。"))
 
         self._clear(self.sug_holder)
@@ -110,18 +156,95 @@ class AnalysisTab(QWidget):
         if not a.suggestions:
             self.sug_holder.addWidget(label(tr("尚無建議。"), "Faint"))
 
-        self._clear(self.stg_holder)
-        last = None
-        for s in a.strategy:
-            if s.section != last:
-                last = s.section
-                lb = QLabel(_section_title(s.section))
-                lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s; margin-top:%dpx;"
-                                 % (T.FS_SM, T.TEXT_2, T.S2))
-                self.stg_holder.addWidget(lb)
-            self.stg_holder.addWidget(self._strategy_row(s))
-        if not a.strategy:
-            self.stg_holder.addWidget(label(tr("尚無追問建議。"), "Faint"))
+        self._fill_outline(doc)
+
+    # -- 訪談大綱 ------------------------------------------------------
+    def _fill_outline(self, doc: URDDocument):
+        """與 `export/render.to_outline_markdown()` 同一個結構。
+
+        兩個入口顯示不同內容的話，使用者不會知道該信哪一份 —— §11.6a 已經
+        為了這件事把 Analysis 的按鈕與 Export 頁接到同一個函式，但畫面本身
+        當時還是只列了 AI 那一層。
+        """
+        self._clear(self.outline_holder)
+        gaps = outline_gaps(doc)
+        unconf = [g for g in gaps if g["kind"] == "unconfirmed"]
+        missing = [g for g in gaps if g["kind"] == "missing"]
+        strategy = doc.analysis.strategy
+
+        self.lb_outline_sub.setText(tr(
+            "下次見使用者時要問的問題。必問 %d 項　·　AI 建議追問 %d 題。")
+            % (len(gaps), len(strategy)))
+
+        if gaps:
+            self.outline_holder.addWidget(
+                self._sub_header(tr("一、必問（本地計算，不是 AI 推測）")))
+            for g in unconf + missing:
+                self.outline_holder.addWidget(self._gap_row(g))
+        else:
+            self.outline_holder.addWidget(
+                self._sub_header(tr("一、必問（本地計算，不是 AI 推測）")))
+            self.outline_holder.addWidget(
+                label(tr("沒有缺口：每個必填欄位都有訪談佐證。"), "Faint"))
+
+        self.outline_holder.addWidget(self._sub_header(tr("二、AI 建議追問")))
+        if strategy:
+            last = None
+            for s in strategy:
+                if s.section != last:
+                    last = s.section
+                    lb = QLabel(_section_title(s.section))
+                    lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s; margin-top:%dpx;"
+                                     % (T.FS_SM, T.TEXT_2, T.S2))
+                    self.outline_holder.addWidget(lb)
+                self.outline_holder.addWidget(self._strategy_row(s))
+        else:
+            self.outline_holder.addWidget(label(tr("尚無追問建議。"), "Faint"))
+
+    def _meta_for(self, key: str, value: int, n_sug: int) -> str:
+        if key in LOCAL_SUBSCORES:
+            return tr("本地計算 · 每次跑都一樣")
+        if n_sug:
+            return tr("AI 評估 · %d 則建議在解釋這個分數") % n_sug
+        if value < SCORE_GOOD:
+            # 不粉飾。這個狀態代表 AI 沒有照提示詞辦事（engine 同時會 log 一則
+            # warn），使用者有權知道這個分數目前沒有任何東西支撐。
+            return tr("AI 評估 · 尚無建議解釋扣分")
+        return tr("AI 評估")
+
+    @staticmethod
+    def _sub_header(text: str) -> QWidget:
+        lb = QLabel(text)
+        lb.setWordWrap(True)
+        lb.setStyleSheet("font-size:%dpx; font-weight:700; color:%s; margin-top:%dpx;"
+                         % (T.FS_MD, T.TEXT, T.S3))
+        return lb
+
+    def _gap_row(self, g: dict) -> QWidget:
+        f = QFrame()
+        f.setObjectName("GapRow")
+        f.setStyleSheet(
+            "QFrame#GapRow { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QFrame#GapRow QLabel { background: transparent; border: none; }"
+            % (T.SURFACE, T.BORDER, T.R_INPUT))
+        l = QHBoxLayout(f)
+        l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
+        l.setSpacing(T.S3)
+        chk = QCheckBox(); chk.setChecked(True)
+        l.addWidget(chk, 0, Qt.AlignTop)
+        if g["kind"] == "unconfirmed":
+            pill = Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT)
+        else:
+            pill = Pill(tr("沒有資料"), T.TEXT_2, T.GREY_SOFT, bold=False)
+        l.addWidget(pill, 0, Qt.AlignTop)
+        col = QVBoxLayout(); col.setSpacing(2)
+        q = QLabel("%s — %s" % (g["field"], g["section"])); q.setWordWrap(True)
+        q.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_MD))
+        r = QLabel(g["why"]); r.setWordWrap(True)
+        r.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
+        col.addWidget(q); col.addWidget(r)
+        l.addLayout(col, 1)
+        return f
 
     @staticmethod
     def _clear(lay):
@@ -142,6 +265,10 @@ class AnalysisTab(QWidget):
         l.setSpacing(T.S2)
         head = QHBoxLayout(); head.setSpacing(T.S3)
         head.addWidget(Pill.severity(s.severity))
+        # 分數 → 建議是雙向的：MiniBar 那邊寫「N 則建議在解釋這個分數」，
+        # 這邊寫這則建議屬於哪一項。少了任何一邊都會變成單向的死路。
+        if s.target_subscore in SUBSCORE_TITLE:
+            head.addWidget(Pill.plain(SUBSCORE_TITLE[s.target_subscore]))
         t = QLabel(s.title)
         t.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
         t.setWordWrap(True)
