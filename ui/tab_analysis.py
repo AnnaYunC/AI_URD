@@ -201,7 +201,7 @@ class AnalysisTab(QWidget):
         sc = asp.scheme()
 
         self.lb_outline_sub.setText(tr(
-            "下次見使用者時要問的問題，依**面向**分組 —— "
+            "下次見使用者時要問的問題，依面向分組 —— "
             "會議通常是一類問完再換下一類。必問 %d 項　·　AI 建議追問 %d 題。")
             % (len(gaps), len(strategy)))
 

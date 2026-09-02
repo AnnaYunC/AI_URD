@@ -58,7 +58,7 @@ class FindDialog(QDialog):
         lay.addWidget(self.list, 1)
 
         hint = label(tr("找到之後按 Enter 或雙擊就會跳到那個章節。"
-                        "這裡**只找不改** —— 要換掉一個講錯的專有名詞，"
+                        "這裡只找不改 —— 要換掉一個講錯的專有名詞，"
                         "請在下一次分析的「專有名詞校正」那一步做，"
                         "那裡才會連逐字稿與佐證引文一起改。"), "Faint")
         hint.setWordWrap(True)

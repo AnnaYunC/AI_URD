@@ -57,7 +57,7 @@ CHECKS = [
     # --- ui ---
     ("ui/app.py", "from .w_terms import TermsDialog", "app 匯入對話框"),
     ("ui/app.py", "def _on_terms_proposed", "對話框接線"),
-    ("ui/tab_urd.py", "不能當證據用", "未驗證引文標示"),
+    ("ui/tab_urd.py", "def _bad_notice", "查無此句改成欄位層級的品質警訊"),
     ("ui/w_export.py", "def _open_in_browser", "在瀏覽器中開啟"),
     ("ai/tgenie.py", "chromium_sandbox=True", "消除 Chrome 提示列"),
 
@@ -154,7 +154,13 @@ CHECKS = [
     ("ui/widgets/priority_editor.py", "self._combo.hidePopup()", "藏下拉之前先關清單（不然滑鼠 grab 會留下來）"),
     ("ui/tab_urd.py", "def _on_item_changed", "需求清單的完成日可以就地編輯"),
     ("ui/tab_urd.py", 'self._sub(lay, "Item", req.item, "item")', "需求的標題改得動"),
-    ("ui/tab_urd.py", "以下不是佐證", "查無此句的引文另外分組"),
+    ("ui/tab_urd.py", "evcheck.cited(items)", "佐證面板只列真的佐證"),
+    ("core/evidence.py", "def cited", "把「是佐證」與「查不到」分開的唯一入口"),
+    ("export/render.py", "def _md_evidence", "Markdown 只列真的佐證"),
+    ("export/render.py", "def _html_evidence", "HTML 只列真的佐證"),
+    ("export/render.py", "def _qevidence", "PDF 只列真的佐證"),
+    ("export/docx_writer.py", "def _evidence", "DOCX 只列真的佐證"),
+    ("tools/uitest_attachment.py", "def test_export_evidence", "匯出的佐證有回歸測試"),
     ("ui/tab_urd.py", "AI 標註 %s", "查無此句的行號只說「AI 標註了它」"),
     ("ui/tab_urd.py", "def _line_text", "把 AI 標註那一行的原文貼出來對照"),
     ("core/aspect.py", "def of_field", "面向由本地查表決定，不問 AI"),
@@ -633,6 +639,46 @@ def _contract_doc_sync():
     return []
 
 
+def _contract_no_markdown_in_ui():
+    """畫面字串裡不可以有 Markdown 的強調語法（兩個星號）。
+
+    QLabel 與 tooltip 都不吃 Markdown —— 那兩個星號會**原樣印在畫面上**。
+    tooltip 吃的是 HTML、QLabel 要 setTextFormat(RichText)；與其在每一處
+    決定該用哪一種，不如在畫面字串裡就不要用強調語法：要強調就把那句話
+    寫成獨立的一句。（Markdown 只用在匯出的檔案裡，那裡是真的會被渲染的。）
+
+    2026-09-03 實測踩到：佐證面板上出現「但**在逐字稿裡找不到**，」。
+    這種錯誤不拋例外，離屏截圖也看不出來（那邊沒有字型）。
+    """
+    import re
+    out = []
+    star = "*" * 2
+    # 正規式用 chr() 組出來：這個檔案本身經歷過好幾輪 patch script，
+    # 而反斜線在那些工具鏈裡會被吃掉一層（見外層 CLAUDE.md §0.2 陷阱 1）。
+    bs = chr(92)
+    pat = re.compile("tr" + bs + "(" + bs + 's*((?:"(?:[^"' + bs + bs + "]|"
+                     + bs + bs + '.)*"' + bs + "s*)+)", re.S)
+    for rel in sorted(_ui_files()):
+        src = _read(rel)
+        for m in pat.finditer(src):
+            if star in m.group(1):
+                line = src[:m.start()].count(chr(10)) + 1
+                out.append("%s:%d 的畫面字串含 Markdown 星號（QLabel 不會渲染它）"
+                           % (rel, line))
+    return out
+
+
+def _ui_files():
+    base = os.path.join(ROOT, "ui")
+    for root, _d, files in os.walk(base):
+        if "__pycache__" in root:
+            continue
+        for fn in files:
+            if fn.endswith(".py"):
+                rel = os.path.relpath(os.path.join(root, fn), ROOT)
+                yield rel.replace(chr(92), "/")
+
+
 def _contract_no_model_switch():
     """模型選擇必須保持「不存在」。
 
@@ -748,6 +794,7 @@ def _contract_no_qss_line_height():
 CONTRACTS = [
     ("分頁順序與索引", _contract_tab_order),
     ("模型選擇必須維持移除", _contract_no_model_switch),
+    ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),

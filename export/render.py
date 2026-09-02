@@ -70,10 +70,8 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
                     L.append("*[%s]*" % tag)
                 L.append("")
                 L.extend(_md_value(fs, f))
-                if with_evidence and f.evidence:
-                    L.append("")
-                    for e in f.evidence:
-                        L.append("> `%s` %s：%s" % (e.line_ref, _who(doc, e), e.quote))
+                if with_evidence:
+                    L.extend(_md_evidence(doc, f.evidence))
                 L.append("")
         L.extend(_md_notes(doc, spec.key))
         L.append("")
@@ -81,6 +79,29 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
     if with_handoff:
         L.append(_handoff_block(doc, ds))
     return "\n".join(L).rstrip() + "\n"
+
+
+def _md_evidence(doc: URDDocument, items) -> List[str]:
+    """佐證的 Markdown。**只列對得回原文的那些。**
+
+    以前是把 `f.evidence` 整串印出來 —— 包含對不回原文的。收到這份 URD 的人
+    會看到一段標著 `L0016` 的引文，回頭查逐字稿卻找不到，而 Markdown 連
+    「未能對回原文」的標記都沒有。那不是標示不清，那是給了假的出處。
+
+    查不到的改成一行警訊：告訴讀者這一欄的依據站不住腳，但不假裝它是引文。
+    """
+    from core import evidence as evcheck
+    good, bad = evcheck.cited(items), evcheck.unverified(items)
+    out: List[str] = []
+    if good:
+        out.append("")
+        for e in good:
+            out.append("> `%s` %s：%s" % (e.line_ref, _who(doc, e), e.quote))
+    if bad:
+        out.append("")
+        out.append("> ⚠ AI 另外引用了 %d 句話，但**在逐字稿裡找不到**，"
+                   "已不列為佐證。採用這一欄之前請自行確認。" % len(bad))
+    return out
 
 
 def _md_notes(doc: URDDocument, target: str) -> List[str]:
@@ -166,9 +187,8 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
             out.append("")
         if r.flow_mermaid:
             out += ["```mermaid", mermaid.strip_layout(r.flow_mermaid), "```", ""]
-        if with_evidence and r.evidence:
-            for e in r.evidence:
-                out.append("> `%s` %s：%s" % (e.line_ref, _who(doc, e), e.quote))
+        if with_evidence:
+            out.extend(_md_evidence(doc, r.evidence))
             out.append("")
         out.extend(_md_notes(doc, "req:%s" % r.id))
     return out
@@ -238,6 +258,7 @@ font-weight:700;vertical-align:middle}
       border-left:3px solid var(--gy);border-radius:6px;font-size:13px}
 .note b{color:#5F6368;font-size:11px;letter-spacing:.04em}
 .note .stamp{color:#9AA0A6;font-size:11px;margin-left:6px}
+.ev-warn{color:#B06000;font-size:12px;margin:6px 0 0 14px}
 .note .note-title{font-weight:600;color:#1F2328;margin-top:4px}
 table{width:100%;border-collapse:collapse;background:var(--sf);border:1px solid var(--bd);
 border-radius:8px;overflow:hidden;margin:10px 0}
@@ -313,9 +334,7 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
                      % _h(mark.strip("（）"))) if mark else ""))
                 P.append(_html_value(fs, f))
                 if with_evidence:
-                    for e in f.evidence:
-                        P.append("<blockquote><code>%s</code> %s：%s</blockquote>"
-                                 % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)))
+                    P.append(_html_evidence(doc, f.evidence))
         P.append(_html_notes(doc, spec.key))
     P.append('<div class="foot">由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，'
              '請於採用前確認。</div>' % _h(m.date))
@@ -395,6 +414,18 @@ def _html_flow(text: str, label: str = "") -> str:
     return "".join(out)
 
 
+def _html_evidence(doc: URDDocument, items) -> str:
+    """HTML 的佐證。**只列對得回原文的。** 理由同 `_md_evidence`。"""
+    from core import evidence as evcheck
+    good, bad = evcheck.cited(items), evcheck.unverified(items)
+    out = ["<blockquote><code>%s</code> %s：%s</blockquote>"
+           % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)) for e in good]
+    if bad:
+        out.append('<p class="ev-warn">⚠ AI 另外引用了 %d 句話，但在逐字稿裡'
+                   '找不到，已不列為佐證。採用這一欄之前請自行確認。</p>' % len(bad))
+    return "".join(out)
+
+
 def _html_notes(doc: URDDocument, target: str) -> str:
     """人工補充的 HTML。中性灰 + 左側細邊條，與 Extracted/Inferred 的配色區隔。"""
     out = []
@@ -446,9 +477,7 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
         if r.flow_mermaid:
             b.append(_html_flow(r.flow_mermaid, "%s 流程" % r.id))
         if with_evidence:
-            for e in r.evidence:
-                b.append("<blockquote><code>%s</code> %s：%s</blockquote>"
-                         % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)))
+            b.append(_html_evidence(doc, r.evidence))
         b.append(_html_notes(doc, "req:%s" % r.id))
         b.append("</div>")
         out.append("".join(b))
@@ -677,6 +706,18 @@ def _qnote(nt) -> str:
             % (_h(stamp), title, _h(nt.text or "").replace("\n", "<br>")))
 
 
+def _qevidence(doc: URDDocument, items) -> str:
+    """QTextDocument 版的佐證。**只列對得回原文的。**"""
+    from core import evidence as evcheck
+    good, bad = evcheck.cited(items), evcheck.unverified(items)
+    out = [_qquote(e, doc) for e in good]
+    if bad:
+        out.append('<p style="font-size:12px; color:#B06000;">'
+                   '⚠ AI 另外引用了 %d 句話，但在逐字稿裡找不到，已不列為佐證。'
+                   '採用這一欄之前請自行確認。</p>' % len(bad))
+    return "".join(out)
+
+
 def _qnotes_for(doc: URDDocument, target: str) -> str:
     return "".join(_qnote(nt) for nt in doc.notes_for(target)
                    if not nt.is_empty())
@@ -765,8 +806,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                              % (tag, "".join('<li style="font-size:12px;">%s</li>' % _h(x)
                                              for x in items), tag))
                 if with_evidence:
-                    for e in r.evidence:
-                        P.append(_qquote(e, doc))
+                    P.append(_qevidence(doc, r.evidence))
                 for nt in doc.notes_for("req:%s" % r.id):
                     if not nt.is_empty():
                         P.append(_qnote(nt))
@@ -790,8 +830,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                     P.append('<p style="font-size:13px;">%s</p>'
                              % _h(f.value).replace("\n", "<br>"))
                 if with_evidence:
-                    for e in f.evidence:
-                        P.append(_qquote(e, doc))
+                    P.append(_qevidence(doc, f.evidence))
         # 章節層級的人工補充，四種輸出格式都要有，缺一種就會讓使用者
         # 以為補充沒存進去。
         P.append(_qnotes_for(doc, spec.key))

@@ -285,64 +285,74 @@ def test_edit_box(win, app):
 
 
 def test_evidence_grouping(win, app):
-    """查無此句的引文要另外分一組，而且行號要標明是「AI 宣稱」。
+    """**佐證面板裡只能有佐證。**
 
-    使用者問了兩次：「既然不是證據，為什麼還混在證據裡？怎麼又有行號？」
-    混在一起就是在暗示它們是同一種東西；直接印 `L0016` 則是在說
-    「內容就在那一行」，而點過去發現不是 —— 於是連帶不信任其他
-    真的對得上的佐證。
+    使用者問了三次「既然不是證據，為什麼放在證據裡？」。前兩次的回應都是
+    「留著但標清楚」—— 先加標籤、再分組、再貼原文。第三次他說「非常奇怪」，
+    那個疑問本身就是答案：對不回原文的引文放在標題寫著「佐證」的面板裡，
+    無論加什麼標籤，都還是在暗示它是同一種東西。
+
+    現在它們是**欄位層級的品質警訊**：面板頂端一行字說有幾則、按「查看」
+    才展開細節。欄位卡片上另外掛一個 pill —— 使用者要判斷的是
+    「這一欄能不能用」，那才是他要的訊號。
     """
-    print("\n[佐證面板：查無此句要另外分組]")
+    print("\n[佐證面板裡只有佐證]")
     from PyQt5.QtWidgets import QLabel
-    from core.schema import Evidence
-    from ui.tab_urd import EvidencePanel
-
+    from core import evidence as evcheck
     from core import transcript as tr
+    from core.schema import Evidence, SECTIONS
+    from ui.tab_urd import EvidencePanel, FieldCard
+
     tsc = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    real_line = tsc.lines[15]
+    items = [
+        Evidence(source_id="T1", line_ref=tsc.lines[3].ref, speaker="A",
+                 quote=tsc.lines[3].text, verified=True),
+        Evidence(source_id="T1", line_ref=real_line.ref, speaker="B",
+                 quote="這句話根本不在逐字稿裡", verified=False),
+        Evidence(source_id="T1", line_ref=tsc.lines[5].ref, speaker="C",
+                 quote=tsc.lines[5].text, verified=True),
+    ]
+    check(len(evcheck.cited(items)) == 2 and len(evcheck.unverified(items)) == 1,
+          "cited / unverified 分得開")
+
     panel = EvidencePanel()
     panel.set_document(win.tab_urd.doc, tsc)
-    items = [
-        Evidence(source_id="T1", line_ref="L0005", speaker="A", quote="真的有這句",
-                 verified=True),
-        Evidence(source_id="T1", line_ref="L0016", speaker="B", quote="查不到的那句",
-                 verified=False),
-        Evidence(source_id="T1", line_ref="L0009", speaker="C", quote="也有這句",
-                 verified=True),
-    ]
     panel.show_evidence(items)
     app.processEvents()
     texts = [lb.text() for lb in panel.findChildren(QLabel)]
     joined = " ".join(texts)
 
-    check(any("以下不是佐證" in t for t in texts),
-          "**有一條明確的分隔標題說「以下不是佐證」**", str(texts[:4]))
-    check("AI 標註 L0016" in joined,
-          "查不到的那一則，行號標明是 **AI 標註的**（不宣稱它推論自那一行）",
-          joined[:120])
-    check("推論" not in joined,
-          "**不寫「AI 藉由 L0016 推論」** —— 我們驗證不了那個因果關係")
-    check("L0016" not in [t for t in texts if t.startswith("L")],
-          "不會有一個看起來就是真行號的 L0016")
+    check("這句話根本不在逐字稿裡" not in joined,
+          "**查不到的引文不會出現在面板的佐證清單裡**", joined[:120])
+    check(real_line.ref not in [t.strip() for t in texts],
+          "也不會出現一個看起來像佐證出處的行號")
+    check(any("不列為佐證" in t for t in texts),
+          "但有一行字說明「有幾則被排除了」", str(texts[:6]))
+    check(tsc.lines[3].text[:10] in joined, "真的佐證照樣列出來")
 
-    # 順序：對得上的排前面
-    order = [i for i, t in enumerate(texts) if t in ("L0005", "L0009")]
-    warn_at = next((i for i, t in enumerate(texts) if "以下不是佐證" in t), 10 ** 9)
-    check(all(i < warn_at for i in order),
-          "對得回原文的兩則都排在分隔線之前", "%s vs %s" % (order, warn_at))
+    # 展開之後才看得到細節，而且要附上 AI 標註那一行的原文
+    panel._show_bad_for_test = True
+    bad = getattr(panel, "_bad", [])
+    check(len(bad) == 1, "面板記得被排除的是哪幾則")
+    check(panel._line_text(real_line.ref) == real_line.display(),
+          "查得到 AI 標註那一行的原文（展開時要貼出來比對）")
+    check(panel._line_text("L9999") == "", "行號是假的時候回空字串，不硬湊")
 
-    # **把那一行的原文貼出來** —— 使用者要判斷的是「這則到底要不要理」，
-    # 與其用文案描述 AI 可能做了什麼，不如把可以比對的東西擺在旁邊。
-    real = tsc.line("L0016")
-    check(real is not None, "測試逐字稿裡有 L0016")
-    if real:
-        check(any(real.text[:12] in t for t in texts),
-              "**L0016 的原文有被貼出來**，使用者兩秒鐘就能自己判斷",
-              real.text[:30])
-    panel.show_evidence([Evidence(source_id="T1", line_ref="L9999",
-                                  quote="行號也是假的", verified=False)])
+    # 欄位卡片上的警訊
+    doc = win.tab_urd.doc
+    spec = next(sp for sp in SECTIONS if sp.key == "background")
+    fs = spec.fields[0]
+    f = doc.field(fs.key)
+    keep = list(f.evidence)
+    f.evidence = items
+    card = FieldCard(fs, f, doc=doc)
     app.processEvents()
-    t2 = " ".join(lb.text() for lb in panel.findChildren(QLabel))
-    check("沒有這個行號" in t2, "行號本身是假的時候也照實說", t2[:100])
+    pills = [lb.text() for lb in card.findChildren(QLabel) if "查無此句" in lb.text()]
+    check(bool(pills), "**欄位卡片上看得到「N 則引用查無此句」**", str(pills))
+    check("2" in card.lb_ev.text(),
+          "佐證則數只算真的佐證（3 則裡只有 2 則算數）", card.lb_ev.text())
+    f.evidence = keep
 
 
 def test_source_bar(win, app):

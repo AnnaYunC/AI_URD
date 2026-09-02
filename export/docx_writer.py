@@ -252,8 +252,6 @@ def _quote(doc, ev):
     pf.space_after = Pt(2)
     _run(p, ev.line_ref, size=8, bold=True, color="1A73E8", mono=True)
     _run(p, "　%s：%s" % (ev.speaker, ev.quote), size=9, color=C_MUTED)
-    if not getattr(ev, "verified", True):
-        _run(p, "　[引文未能對回原文]", size=8, color=C_AMBER, bold=True)
 
 
 # --------------------------------------------------------------------------
@@ -310,8 +308,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
                 else:
                     _para(d, str(f.value))
                 if with_evidence:
-                    for e in f.evidence:
-                        _quote(d, e)
+                    _evidence(d, f.evidence)
         _notes(d, doc_model, spec.key)
 
     _para(d, "", space_before=16)
@@ -322,6 +319,26 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
 
     d.save(path)
     return path
+
+
+def _evidence(doc, items):
+    """佐證。**只列對得回原文的。**
+
+    以前是整串印出來，對不回原文的只在後面加一句「[引文未能對回原文]」——
+    但它仍然長得像一則引文、仍然帶著行號。收到這份 DOCX 的人會拿那個行號
+    回去查逐字稿，然後找不到。查不到的改成一行警訊，不假裝它是引文。
+    """
+    from core import evidence as evcheck
+    good, bad = evcheck.cited(items), evcheck.unverified(items)
+    for e in good:
+        _quote(doc, e)
+    if bad:
+        from docx.shared import Pt
+        p = doc.add_paragraph()
+        p.paragraph_format.left_indent = Pt(14)
+        _run(p, "⚠ AI 另外引用了 %d 句話，但在逐字稿裡找不到，已不列為佐證。"
+                "採用這一欄之前請自行確認。" % len(bad),
+             size=8, color=C_AMBER, bold=True)
 
 
 def _notes(d, doc_model: URDDocument, target: str):
@@ -388,7 +405,6 @@ def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
             _flow(d, r.flow_mermaid)
 
         if with_evidence:
-            for e in r.evidence:
-                _quote(d, e)
+            _evidence(d, r.evidence)
 
         _notes(d, doc_model, "req:%s" % r.id)

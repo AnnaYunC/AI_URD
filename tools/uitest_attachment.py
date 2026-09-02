@@ -352,6 +352,37 @@ def test_pipeline_and_export(tmp):
         page.deleteLater()
 
 
+def test_export_evidence():
+    """四種匯出都不可以把「查無此句」的引文當成佐證印出來。
+
+    這一項比畫面更嚴重：收到 URD 的人**沒有工具可以查證**，他看到一段標著
+    `L0016` 的引文就會當成真的。舊版的 Markdown 甚至連「未能對回原文」的
+    標記都沒有 —— 那不是標示不清，那是給了假的出處。
+    """
+    print("\n[匯出：只列真的佐證]")
+    from core import transcript as tr
+    from core.schema import Evidence, URDDocument
+    from export import render
+
+    doc = URDDocument.blank()
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    f = doc.field("background")
+    f.value, f.source = "測試內容", "extracted"
+    f.evidence = [
+        Evidence(source_id="T1", line_ref=t.lines[3].ref, speaker="A",
+                 quote=t.lines[3].text, verified=True),
+        Evidence(source_id="T1", line_ref="L0016", speaker="B",
+                 quote="這句話並不存在於逐字稿", verified=False),
+    ]
+    for name, out in (("Markdown", render.to_markdown(doc)),
+                      ("HTML", render.to_html(doc)),
+                      ("Qt 預覽（＝PDF）", render.to_qt_preview(doc))):
+        check("這句話並不存在於逐字稿" not in out,
+              "%s 沒有把查不到的引文當佐證印出來" % name)
+        check("不列為佐證" in out, "%s 有一行警訊說明被排除了幾則" % name)
+        check(t.lines[3].text[:10] in out, "%s 真的佐證照樣印" % name)
+
+
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="urd_att_")
     try:
@@ -360,6 +391,7 @@ def main() -> int:
         test_doc_cannot_want()
         test_downgrade()
         test_pipeline_and_export(tmp)
+        test_export_evidence()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print()

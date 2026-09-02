@@ -31,6 +31,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView
                              QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from core import completeness
+from core import evidence as evcheck
 from core import mermaid as MM
 from core import settings
 from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
@@ -350,6 +351,16 @@ class FieldCard(QFrame):
             warn.setToolTip(tr("這一欄的佐證全部來自參考文件，沒有任何訪談佐證。"
                                "文件記載的是現況，不等於有人提出的需求，請務必向使用者確認。"))
             row.addWidget(warn)
+        # 引文對不回原文是**這個欄位的可信度問題**，不是某一則佐證的問題，
+        # 所以標記在欄位上（使用者要看的是「這一欄能不能用」）。
+        n_bad = len(evcheck.unverified(self.fld.evidence))
+        if n_bad:
+            warn = Pill(tr("%d 則引用查無此句") % n_bad, T.AMBER, T.AMBER_SOFT)
+            warn.setToolTip(tr(
+                "AI 引用了 %d 句話來支持這一欄，但那些話在逐字稿裡找不到。\n"
+                "它們已經不列為佐證。點這一欄，右側面板可以展開看細節。\n\n"
+                "要採用這一欄的內容，請自己回逐字稿確認一次。") % n_bad)
+            row.addWidget(warn)
         self.lb_conf = QLabel(self._conf_text())
         self.lb_conf.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
         row.addWidget(self.lb_conf)
@@ -513,7 +524,9 @@ class FieldCard(QFrame):
         self._refresh_foot()
 
     def _refresh_foot(self):
-        n = len(self.fld.evidence)
+        # **只算真的佐證。** 把查不到的也算進去的話，一個「3 則佐證」的欄位
+        # 可能一則都站不住腳 —— 那個數字會變成誤導。
+        n = len(evcheck.cited(self.fld.evidence))
         self.lb_ev.setText(tr("%d 則佐證") % n if n else tr("無佐證"))
         st = self.fld.status
         confirmed = st == ST_CONFIRMED
@@ -1181,6 +1194,92 @@ class EvidencePanel(QWidget):
         self.doc = doc
         self.transcript = transcript
 
+    def _bad_notice(self, n: int) -> QWidget:
+        """「有 N 則引用查不到」的一行警訊，附一顆展開的按鈕。
+
+        它是**這個欄位的品質問題**，不是一則佐證，所以長得跟佐證卡片不一樣：
+        沒有卡片外框、沒有行號、沒有引文，只有一句話和一顆按鈕。
+        """
+        w = QFrame()
+        w.setObjectName("BadEv")
+        w.setStyleSheet(
+            "QFrame#BadEv { background:%s; border:none; border-left:2px solid %s;"
+            " border-radius:%dpx; }"
+            "QFrame#BadEv QLabel { background: transparent; border: none; }"
+            % (T.AMBER_SOFT, T.AMBER_ACCENT, T.R_INPUT))
+        l = QVBoxLayout(w)
+        l.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
+        l.setSpacing(T.S1)
+        lb = QLabel(tr("AI 另外引用了 %d 句話，但在逐字稿裡找不到，"
+                       "已不列為佐證。") % n)
+        lb.setWordWrap(True)
+        lb.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_XS, T.AMBER))
+        l.addWidget(lb)
+        btn = QPushButton(tr("查看 AI 引用了什麼"))
+        btn.setObjectName("Ghost")
+        btn.clicked.connect(self._show_bad)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(btn); row.addStretch(1)
+        holder = QWidget(); holder.setStyleSheet("background:transparent;")
+        holder.setLayout(row)
+        l.addWidget(holder)
+        return w
+
+    def _show_bad(self):
+        """展開細節：AI 引用了什麼、它標的那一行原文又是什麼。
+
+        **不刪掉這些內容** —— 那是 AI 寫出該欄位的依據，使用者有權知道
+        它站不住腳。但它的位置在這裡，不在佐證清單裡。
+        """
+        from PyQt5.QtWidgets import QDialog, QDialogButtonBox, QScrollArea
+        bad = getattr(self, "_bad", []) or []
+        if not bad:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(tr("AI 引用但查不到的句子"))
+        dlg.resize(T.sp(560), T.sp(420))
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
+        lay.setSpacing(T.S3)
+        cap = QLabel(tr("以下是 AI 宣稱引用、但比對不到逐字稿原文的句子。"
+                        "它們不是佐證，只是讓你知道上面那個欄位是根據什麼寫的。"
+                        "常見原因：把兩句話拼在一起、改寫成書面語、或記錯行號。"))
+        cap.setWordWrap(True)
+        cap.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_SM, T.TEXT_2))
+        lay.addWidget(cap)
+        body = QWidget(); body.setStyleSheet("background:transparent;")
+        bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(T.S3)
+        for ev in bad:
+            head = QLabel(tr("AI 標註 %s") % (ev.line_ref or tr("某一行")))
+            head.setStyleSheet("font-family:%s; font-size:%dpx; font-weight:700; color:%s;"
+                               % (T.FONT_MONO, T.FS_XS, T.AMBER))
+            bl.addWidget(head)
+            q = QLabel(); q.setWordWrap(True); q.setTextFormat(Qt.RichText)
+            q.setText(rich_body(ev.quote, size=T.FS_SM))
+            q.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            bl.addWidget(q)
+            real = self._line_text(ev.line_ref)
+            cap2 = QLabel(tr("%s 的原文") % ev.line_ref if real
+                          else tr("逐字稿裡沒有這個行號"))
+            cap2.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_XS, T.TEXT_3))
+            bl.addWidget(cap2)
+            if real:
+                orig = QLabel(); orig.setWordWrap(True); orig.setTextFormat(Qt.RichText)
+                orig.setText(rich_body(real, size=T.FS_SM, color=T.TEXT_2))
+                orig.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                orig.setStyleSheet("background:%s; border-radius:%dpx; padding:%dpx;"
+                                   % (T.SURFACE_ALT, T.R_INPUT, T.S2))
+                bl.addWidget(orig)
+            bl.addWidget(hline())
+        bl.addStretch(1)
+        sc = QScrollArea(); sc.setWidgetResizable(True); sc.setWidget(body)
+        sc.setFrameShape(QFrame.NoFrame)
+        lay.addWidget(sc, 1)
+        box = QDialogButtonBox(QDialogButtonBox.Close)
+        box.rejected.connect(dlg.reject)
+        lay.addWidget(box)
+        dlg.exec_()
+
     def _line_text(self, ref: str) -> str:
         """AI 標註的那一行，逐字稿裡實際寫的是什麼。查不到就回空字串。
 
@@ -1205,29 +1304,27 @@ class EvidencePanel(QWidget):
             self.hint.setText(tr("這個欄位沒有逐字稿佐證，內容可能為 AI 推導或人工填寫，請留意。"))
             self.hint.setVisible(True)
             return
-        self.hint.setVisible(False)
-        # **對得回原文的排前面，查不到的全部排到最後並且另外分一組。**
+        # **這個面板只列佐證。** 對不回原文的引文不是佐證 —— 放在這裡
+        # （就算加了「查無此句」的標籤、就算排到最後面）仍然是在暗示它們
+        # 是同一種東西。使用者連續問了三次「既然不是證據，為什麼放在
+        # 證據裡？」，那個疑問本身就是答案。
         #
-        # 使用者的問題是「查無此句既然不是證據，為什麼還混在證據裡、
-        # 而且還有行號？」—— 混在一起就是在暗示它們是同一種東西。
-        # 分開之後，上半段是可以拿去用的佐證，下半段是「AI 說過但我們查不到」
-        # 的紀錄。留著它是因為刪掉等於幫 AI 湮滅它說過的話（鐵則 5），
-        # 但它必須在一條線的下面。
-        good = [e for e in items if getattr(e, "verified", True)]
-        bad = [e for e in items if not getattr(e, "verified", True)]
-        for ev in good + bad:
-            if bad and ev is bad[0]:
-                self.vl.insertWidget(self.vl.count() - 1, hline())
-                warn_head = QLabel(tr(
-                    "以下不是佐證　·　AI 宣稱有這 %d 句話，但逐字稿裡找不到")
-                    % len(bad))
-                warn_head.setWordWrap(True)
-                warn_head.setStyleSheet(
-                    "font-size:%dpx; font-weight:700; color:%s;"
-                    "background:%s; border-radius:%dpx; padding:%dpx %dpx;"
-                    % (T.FS_XS, T.AMBER, T.AMBER_SOFT, T.R_INPUT, T.S2, T.S3))
-                self.vl.insertWidget(self.vl.count() - 1, warn_head)
-            ok = getattr(ev, "verified", True)
+        # 它們改成**欄位層級的品質警訊**：面板頂端一行字說明有幾則、
+        # 按「查看」才展開細節（含 AI 標註那一行的原文）。
+        good = evcheck.cited(items)
+        bad = evcheck.unverified(items)
+        self._bad = bad
+        if bad:
+            self.vl.insertWidget(self.vl.count() - 1, self._bad_notice(len(bad)))
+        if not good:
+            self.hint.setText(tr(
+                "這個欄位沒有可用的佐證，內容可能為 AI 推導或人工填寫，請留意。")
+                if not bad else tr(
+                "這個欄位沒有任何站得住腳的佐證 —— AI 引用的 %d 句話都"
+                "對不回逐字稿。請把上面的內容當作未經證實的推論看待。") % len(bad))
+            self.hint.setVisible(True)
+        for ev in good:
+            ok = True
             kind = _evidence_kind(getattr(self, "doc", None), ev)
             kfg, kbg, klabel = T.EVIDENCE_KIND_COLORS.get(
                 kind, T.EVIDENCE_KIND_COLORS["interview"])
@@ -1266,20 +1363,6 @@ class EvidencePanel(QWidget):
             head.addWidget(ref); head.addWidget(sp); head.addStretch(1)
             if kind == "document":
                 head.addWidget(Pill(klabel, kfg, kbg))
-            if not ok:
-                # 使用者問過「這是什麼意思？點回去 L0016 根本不是這段話，
-                # 那為什麼還放在證據裡？」—— 標籤太短，講不清楚它的性質。
-                # 這則佐證**不是證據**，是「AI 宣稱有、但我們查不到」的紀錄。
-                # 留著而不是刪掉，是因為刪掉就等於幫 AI 湮滅它說過的話；
-                # 但畫面必須講明它不能當證據用（§4.2、鐵則 5）。
-                warn = Pill(tr("查無此句"), T.AMBER, T.AMBER_SOFT)
-                warn.setToolTip(tr(
-                    "AI 說這句話出自 %s，但我們拿它去比對逐字稿**找不到**。\n"
-                    "常見原因：AI 把兩句話拼在一起、改寫成書面語、或根本記錯行號。\n\n"
-                    "**這一則不能當證據用。** 它留在這裡只是為了讓你知道\n"
-                    "「AI 是根據這句話寫出上面那個欄位的」—— 要採用該欄位的話，\n"
-                    "請自己回逐字稿確認一次。") % (ev.line_ref or "某一行"))
-                head.addWidget(warn)
             l.addLayout(head)
             # 引文用 14px 而不是閱讀字級：右欄只有 330px，16px 每行剩不到
             # 20 個字，行寬過短一樣難讀。行距則照樣要有。
@@ -1289,25 +1372,6 @@ class EvidencePanel(QWidget):
             q.setText(rich_body(ev.quote, size=T.FS_MD))
             q.setTextInteractionFlags(Qt.TextSelectableByMouse)
             l.addWidget(q)
-            if not ok:
-                # **把那一行的原文直接貼出來。** 使用者的問題其實是
-                # 「那我到底要不要理它？」—— 與其用文案去描述 AI 可能做了
-                # 什麼，不如把可以比對的東西擺在旁邊，兩秒鐘就能自己判斷。
-                # 這是本地決定性的查表，不必問 AI（鐵則 6）。
-                real = self._line_text(ev.line_ref)
-                cap = QLabel(tr("%s 的原文") % ev.line_ref if real
-                             else tr("逐字稿裡沒有這個行號"))
-                cap.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_XS, T.TEXT_3))
-                l.addWidget(cap)
-                if real:
-                    orig = QLabel()
-                    orig.setWordWrap(True)
-                    orig.setTextFormat(Qt.RichText)
-                    orig.setText(rich_body(real, size=T.FS_SM, color=T.TEXT_2))
-                    orig.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                    orig.setStyleSheet("background:%s; border-radius:%dpx; padding:%dpx;"
-                                       % (T.SURFACE_ALT, T.R_INPUT, T.S2))
-                    l.addWidget(orig)
             f.clicked.connect(lambda r=ev.line_ref: self.goto_line.emit(r))
             # 引文本身是可選取的（使用者要複製原文），所以同樣會吃掉點擊。
             forward_text_clicks(f, lambda r=ev.line_ref: self.goto_line.emit(r))
