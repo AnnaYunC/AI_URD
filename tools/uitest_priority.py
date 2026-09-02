@@ -297,6 +297,80 @@ def audit_custom_entry():
     return out
 
 
+def audit_custom_flow():
+    """自訂值：選「自訂…」-> 打字 -> **值不可以被別的訊號吃掉**。
+
+    2026-09-03 回報「自訂選不了、也不能打字」。根因是 `editingFinished`：
+    它在按 Enter、焦點離開、**以及清單彈出／關閉造成的失焦**時都會發，
+    而第三種會在使用者開始打字之前就把編輯器收掉並 commit 回舊值。
+
+    改成只認 Enter 與「真的離開」（FocusOut 且理由不是彈出視窗或切換
+    應用程式）。這裡用 `QFocusEvent` 指定 reason 來驗，不必靠實際焦點 ——
+    表格儲存格裡的焦點在測試環境本來就不穩。
+    """
+    from PyQt5.QtCore import QEvent, Qt
+    from PyQt5.QtGui import QFocusEvent
+    from PyQt5.QtTest import QTest
+    from core import priority as pri
+    from ui.widgets.priority_editor import CUSTOM_ITEM, PriorityEditor
+
+    def spin(n=12):
+        for _ in range(n):
+            QApplication.processEvents()
+            QTest.qWait(10)
+
+    out = []
+    ed = PriorityEditor("必要")
+    ed.resize(220, 40)
+    ed.show()
+    QTest.qWaitForWindowExposed(ed)
+    spin()
+
+    ed._show_editor(popup=False)
+    spin()
+    if ed._combo.isHidden():
+        out.append("點一下沒有進入編輯")
+
+    ed._combo.activated.emit(ed._combo.count() - 1)      # 選「自訂…」
+    spin()
+    if ed.value() != "必要":
+        out.append("選了「%s」竟然就把值改掉了（%r）" % (CUSTOM_ITEM, ed.value()))
+    if ed._combo.isHidden():
+        out.append("選了「%s」之後編輯器被收掉了" % CUSTOM_ITEM)
+    if ed._combo.currentText() != "必要":
+        out.append("輸入框裡不是原值（%r）—— 使用者要能直接覆寫"
+                   % ed._combo.currentText())
+
+    ed._combo.lineEdit().setText("法規要求")
+    spin(20)                                             # 讓延後的訊號都跑完
+    if ed._combo.currentText() != "法規要求":
+        out.append("打進去的字被吃掉了（剩 %r）" % ed._combo.currentText())
+    if ed._combo.isHidden():
+        out.append("打字的時候編輯器被收掉了")
+
+    # 彈出視窗造成的失焦不算「輸入完了」
+    ed._combo.lineEdit().setFocus()
+    spin(3)
+    QApplication.sendEvent(ed._combo.lineEdit(),
+                           QFocusEvent(QEvent.FocusOut, Qt.PopupFocusReason))
+    spin(10)
+    if ed._combo.isHidden() or ed._combo.currentText() != "法規要求":
+        out.append("彈出視窗造成的失焦把編輯收掉了（%r）" % ed._combo.currentText())
+
+    # 真的離開才 commit
+    QApplication.sendEvent(ed._combo.lineEdit(),
+                           QFocusEvent(QEvent.FocusOut, Qt.MouseFocusReason))
+    spin(10)
+    if ed.value() != "法規要求":
+        out.append("離開之後沒有收下自訂值（得到 %r）" % ed.value())
+    elif not pri.scheme().is_custom(ed.value()):
+        out.append("自訂值沒有被標成 custom")
+    if not ed._combo.isHidden():
+        out.append("離開之後沒有退回 pill")
+    ed.close()
+    return out
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -310,7 +384,7 @@ def main() -> int:
 
     print("platform=%s  字型 %d 種" % (app.platformName(), len(families)))
 
-    custom_bad = audit_custom_entry()
+    custom_bad = audit_custom_entry() + audit_custom_flow()
     if custom_bad:
         print("[NG] 自訂入口：%d 處" % len(custom_bad))
         for x in custom_bad:

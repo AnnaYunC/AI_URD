@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from core.i18n import tr
-from PyQt5.QtCore import QSize, Qt, pyqtSignal
+from PyQt5.QtCore import QTimer, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QKeySequence
 from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -702,8 +702,7 @@ class RequirementTable(QFrame):
         self._apply_row_heights()
         self.tb.itemSelectionChanged.connect(self._on_sel)
         self.tb.itemChanged.connect(self._on_item_changed)
-        self.tb.cellDoubleClicked.connect(
-            lambda r, _c: self.row_activated.emit(self.doc.requirements[r].id))
+        self.tb.cellDoubleClicked.connect(self._on_double_click)
         lay.addWidget(self.tb)
 
     def _fill(self):
@@ -836,6 +835,25 @@ class RequirementTable(QFrame):
         l.addWidget(w, 0, Qt.AlignVCenter)
         l.addStretch(1)
         return holder
+
+    def _on_double_click(self, row: int, col: int):
+        """雙擊：日期欄就地編輯，其餘跳到 Requirement Detail。
+
+        **跳轉必須延後送出。** 接收端會 `show_section()` 重建整個章節，
+        而那會把「正在處理這個滑鼠事件的表格」砍掉 —— 控制權回到 Qt 手上時
+        底層 C++ 物件已經不存在，整個程式當場結束。這與流程圖 `NodeItem`
+        （§7.1）、優先級下拉（§8）是同一類問題，只是這次藏在「雙擊」裡。
+        實測會直接 crash，而且不留任何訊息。
+
+        日期欄不跳轉：那一格是**唯一可以就地編輯**的，跳走等於編不到
+        （2026-09-03 使用者回報「requirement list 還是都不能編輯」）。
+        """
+        if not (0 <= row < len(self.doc.requirements)):
+            return
+        if col == 3:
+            return                    # 讓 QTableWidget 自己進入編輯狀態
+        rid = self.doc.requirements[row].id
+        QTimer.singleShot(0, lambda: self.row_activated.emit(rid))
 
     def _on_item_changed(self, item):
         """就地編輯完成日之後寫回 model。
@@ -1304,6 +1322,11 @@ class EvidencePanel(QWidget):
             self.hint.setText(tr("這個欄位沒有逐字稿佐證，內容可能為 AI 推導或人工填寫，請留意。"))
             self.hint.setVisible(True)
             return
+        # **每次都要先關掉提示。** 它是上一個欄位留下來的狀態 ——
+        # 不關的話，一個佐證齊全的欄位會頂著「這個欄位沒有任何站得住腳的
+        # 佐證」那句話（2026-09-03 使用者回報）。這種殘留不會拋錯，
+        # 只是畫面在說謊。
+        self.hint.setVisible(False)
         # **這個面板只列佐證。** 對不回原文的引文不是佐證 —— 放在這裡
         # （就算加了「查無此句」的標籤、就算排到最後面）仍然是在暗示它們
         # 是同一種東西。使用者連續問了三次「既然不是證據，為什麼放在

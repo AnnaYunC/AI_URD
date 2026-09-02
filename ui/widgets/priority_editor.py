@@ -139,8 +139,15 @@ class PriorityEditor(QWidget):
         # 延到事件迴圈的下一輪，彈出視窗已經完整關掉，就沒有這個風險。
         cb.activated.connect(self._on_activated)
         cb.lineEdit().returnPressed.connect(lambda: self._defer(self._commit))
-        cb.lineEdit().editingFinished.connect(
-            lambda: self._defer(self._commit_if_editing))
+        # **不要接 editingFinished。** 它在三種情況下都會發：按 Enter、
+        # 焦點離開、以及**清單彈出／關閉造成的失焦**。第三種是致命的 ——
+        # 使用者選了「自訂…」之後，關閉清單所產生的那一發會在他開始打字
+        # 之前就把編輯器收掉並 commit 回舊值。症狀是「自訂選不了、
+        # 打了字按 Enter 值又變回去」（2026-09-03 回報）。
+        #
+        # 改成只認兩件事：按 Enter（returnPressed），以及**真的**離開這個
+        # 控制項（FocusOut，而且理由不是彈出視窗或切換應用程式）。
+        # `FocusOut.reason()` 分得出來，不必猜。
         return cb
 
     def _on_activated(self, index: int):
@@ -221,22 +228,49 @@ class PriorityEditor(QWidget):
             self._combo.showPopup()
 
     def _commit_if_editing(self):
-        # **清單彈出時不可以 commit。** 清單是另一個視窗，彈出會讓 lineEdit
-        # 失焦而觸發 editingFinished —— 舊的寫法會在那一刻把編輯器收掉，
-        # 使用者看到的是「清單閃一下就不見」。
-        if self._combo.isVisible() and not self._combo.view().isVisible():
-            self._commit()
+        """`editingFinished` 來的時候該不該收掉編輯器。
+
+        三道守門，每一道都對應一個實際壞掉過的情境：
+
+        * 編輯器已經收起來了 -> 不做事。
+        * **清單還開著** -> 不做事。清單是另一個視窗，彈出會讓 lineEdit
+          失焦而觸發 editingFinished，舊寫法會在那一刻把編輯器收掉，
+          使用者看到「清單閃一下就不見」。
+        * **lineEdit 還有焦點 -> 不做事。** 選了「自訂…」之後我們把游標放
+          回輸入框，但關閉清單所產生的那個 editingFinished 是**延後**送到的
+          —— 它會在使用者開始打字之前就把編輯器收掉並 commit 回舊值。
+          症狀正是 2026-09-03 回報的「自訂不能選、也不能打字」：
+          打完 Enter，值卻變回原本的。
+          焦點還在輸入框就代表使用者還在輸入，真的離開時 Qt 會再送一次。
+
+        判斷可見狀態一律用 `isHidden()`，不要用 `isVisible()` ——
+        後者受祖先影響（§6.4 踩過的雷）。
+        """
+        if self._combo.isHidden():
+            return
+        if self._combo.view().isVisible():
+            return
+        self._commit()
+
+    # 這兩個失焦理由不代表使用者輸入完了：
+    #   PopupFocusReason      —— 下拉清單彈出／關閉
+    #   ActiveWindowFocusReason —— 切到別的應用程式（Alt-Tab）
+    _IGNORED_FOCUS = (Qt.PopupFocusReason, Qt.ActiveWindowFocusReason)
 
     def eventFilter(self, obj, ev):
-        """Esc 取消編輯，退回唯讀的 pill。
+        """Esc 取消編輯；真的離開控制項時才收掉編輯器。
 
         清單開著的時候第一下 Esc 由 QComboBox 自己吃掉（關清單），
         第二下才輪到這裡 —— 這是 Qt 既有的行為，順著它就好。
         """
-        if (ev.type() == QEvent.KeyPress and ev.key() == Qt.Key_Escape
-                and self._combo.isVisible() and not self._combo.view().isVisible()):
+        t = ev.type()
+        if (t == QEvent.KeyPress and ev.key() == Qt.Key_Escape
+                and not self._combo.isHidden()
+                and not self._combo.view().isVisible()):
             self._show_read_only()
             return True
+        if t == QEvent.FocusOut and ev.reason() not in self._IGNORED_FOCUS:
+            self._defer(self._commit_if_editing)
         return super().eventFilter(obj, ev)
 
     def _commit(self):

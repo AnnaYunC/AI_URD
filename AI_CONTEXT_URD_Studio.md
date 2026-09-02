@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 400 / 400
+python tools/selfcheck.py            # 應該是 407 / 407
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -351,6 +351,26 @@ AST 掃描代替 —— 但要記得那條路徑因此完全沒被驗證過。
 11. **切換版面時用 `setParent(None)` 移除舊 widget，不要只用 `deleteLater()`**。
     deleteLater 要等事件迴圈，中間會出現疊字。
 12. **不引入 PyQtWebEngine**。理由與替代方案見 §7。
+14. **絕對不要在一個 widget 自己的事件處理途中，做會導致它被銷毀的事。**
+    這是這個專案**發生最多次**的當機（四次，每次換一個地方）：
+
+    | 哪裡 | 怎麼死的 |
+    |---|---|
+    | 流程圖 `NodeItem.mousePressEvent` | emit -> 接收端 `rebuild()` -> `scene.clear()` 砍掉 self |
+    | 優先級下拉的 `activated` | commit -> `hide()` 那顆 QComboBox（而它的彈出視窗還在關） |
+    | 優先級 `_show_read_only()` | 彈出清單還開著就 hide -> 滑鼠 grab 留在看不見的視窗上，**整個程式沒反應** |
+    | 需求清單 `cellDoubleClicked` | emit -> 接收端 `show_section()` 重建章節 -> 砍掉整張表 |
+
+    症狀有兩種：`RuntimeError: wrapped C/C++ object ... has been deleted`
+    直接讓行程結束（**Python 的 try/except 攔不到**，它是從 C++ 呼叫回來的
+    虛擬函式裡拋的），或者更難查的「程式還活著但收不到任何輸入」。
+
+    **做法一律相同：把通知延到事件迴圈的下一輪**
+    （`QTimer.singleShot(0, ...)`，見 `FlowScene.defer()`、
+    `PriorityEditor._defer()`、`RequirementTable._on_double_click()`）。
+    延後之後，滑鼠事件已經完整結束，重建才發生。
+    順帶：**藏一個有彈出視窗的控制項之前，先 `hidePopup()`。**
+
 13. **一份 URD = 一次執行 = 一組自足的證據集。** 所有輸入在該次執行內被
     完整讀入並落盤，**不跨執行保留、不建索引、不檢索**。讓工具變成系統的不是
     入口數量，是跨次執行的狀態累積。判準與例外見 §11.3。
@@ -410,7 +430,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（400 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（407 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -471,6 +491,7 @@ Evidence.source_id                # 預設 "T1"，舊的 .urdproj 直接相容
 |---|---|
 | `expected_completion_date` | **需求清單就地雙擊**。提示詞明文禁止 AI 推測日期，所以那一格永遠是空的，而它是使用者一定會填的東西 —— 為了一個日期跳到別的章節是多餘的 |
 | `id` | **不能改**。它是這份文件對外溝通的鍵，改掉會讓所有引用它的地方對不上 |
+| 其他欄位的**雙擊** | 跳到 Requirement Detail。**但跳轉必須延後送出**（鐵則 14）—— 接收端會重建整個章節，當場 emit 等於在表格自己的滑鼠事件裡把它砍掉 |
 | 其餘全部 | **Requirement Detail** 的「編輯」。含 `item` / `description` / `scenario_description` 與七個清單 |
 
 2026-09-02 之前 `item` 與 `description` **沒有任何地方改得動**：清單整張唯讀，
@@ -1559,6 +1580,9 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 改寫 `to_outline_markdown()` 時整段替換，連帶砍掉「已從文件掌握的現況」與「本次使用的來源」兩個章節 | 整段替換沒有逐條核對原本有什麼 | `uitest_attachment` 當場叫出三項 —— **這正是那些 uitest 存在的理由**：少兩個章節不會拋錯，匯出的檔案照樣產得出來 |
 | 畫面上出現「但**在逐字稿裡找不到**，」這種帶星號的字 | QLabel 與 tooltip 都不吃 Markdown，兩個星號會原樣印出來。tooltip 吃的是 HTML、QLabel 要 `setTextFormat(RichText)` | **畫面字串一律不用強調語法**（要強調就寫成獨立的一句）；selfcheck 加「畫面字串不得含 Markdown」契約 —— 這種錯誤不拋例外，離屏截圖也看不出來（那邊沒有字型）|
 | 匯出的 Markdown 把對不回原文的引文跟真的引文排在一起，**連標記都沒有** | 匯出直接印 `f.evidence` 整串 | 四種格式一律走 `evidence.cited()`（§4.2a）|
+| 佐證全部對得上，面板卻顯示「這個欄位沒有任何站得住腳的佐證」 | 改寫 `show_evidence()` 時把無條件的 `hint.setVisible(False)` 一起弄丟了，上一個欄位的提示就留在畫面上 | 每次進來先關掉提示。殘留不拋錯，只是畫面在說謊 |
+| 需求清單雙擊之後整個程式結束（exit 5，沒有任何輸出）| `cellDoubleClicked` 當場 emit `row_activated`，接收端 `show_section()` 重建章節 —— 等於在表格自己的滑鼠事件裡把它砍掉（鐵則 14）| 跳轉改用 `QTimer.singleShot(0, ...)`；**日期欄根本不跳**，那一格是唯一可以就地編輯的，跳走等於編不到 |
+| 優先級選了「自訂…」卻打不了字，打了按 Enter 值又變回去 | `editingFinished` 在**清單彈出／關閉造成的失焦**時也會發，而那一發是延後送到的 —— 它會在使用者開始打字之前就把編輯器收掉並 commit 回舊值 | 不再接 `editingFinished`。只認 Enter，以及 `FocusOut` 且 `reason()` 不是 `PopupFocusReason` / `ActiveWindowFocusReason` —— **理由分得出來，不必猜** |
 | 第一個分頁標籤左緣被切 | QTabBar 預設貼齊左緣；選中態加粗後寬度超出預算 | `QTabWidget::tab-bar { left: 20px; }`，且選中態不加粗（用顏色與底線表示） |
 | Transcript 行號欄佔掉半個畫面 | HTML table 自動配寬 | 第一欄 `width="58"`、第二欄 `width="100%"` |
 | Chrome 頂端出現「不受支援的命令列旗標」 | Playwright `chromium_sandbox` 預設 False，自動加 `--no-sandbox` | `chromium_sandbox=True` + `ignore_default_args=["--enable-automation"]` |
@@ -1596,7 +1620,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（400 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（407 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

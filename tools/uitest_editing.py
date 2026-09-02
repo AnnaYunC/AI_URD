@@ -355,6 +355,117 @@ def test_evidence_grouping(win, app):
     f.evidence = keep
 
 
+def test_hint_reset(win, app):
+    """佐證齊全的欄位不可以頂著上一個欄位留下來的警告。
+
+    2026-09-03 回報：「儘管佐證中全部都是可對應的，上面還是顯示
+    這個欄位沒有任何站得住腳的佐證」。改寫 `show_evidence()` 時把
+    無條件的 `hint.setVisible(False)` 一起弄丟了 —— 殘留不會拋錯，
+    只是畫面在說謊。
+    """
+    print("\n[佐證面板的提示不可以殘留]")
+    from core.schema import Evidence
+    from core import transcript as tr
+    from ui.tab_urd import EvidencePanel
+    tsc = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    panel = EvidencePanel()
+    panel.set_document(win.tab_urd.doc, tsc)
+
+    # 先看一個「全部查不到」的欄位 —— 提示應該出現
+    panel.show_evidence([Evidence(source_id="T1", line_ref="L0016",
+                                  quote="查不到", verified=False)])
+    app.processEvents()
+    check(not panel.hint.isHidden(), "全部查不到時有提示")
+
+    # 再看一個佐證齊全的欄位 —— 提示必須消失
+    panel.show_evidence([Evidence(source_id="T1", line_ref=tsc.lines[3].ref,
+                                  quote=tsc.lines[3].text, verified=True)])
+    app.processEvents()
+    check(panel.hint.isHidden(),
+          "**換到佐證齊全的欄位時，上一個欄位的警告要消失**",
+          panel.hint.text()[:40])
+
+
+def test_req_list_edit(win, app):
+    """需求清單：日期欄就地編輯，其他欄跳到細節 —— 而且跳轉必須延後。
+
+    2026-09-03 回報「requirement list 還是都不能編輯」。兩件事疊在一起：
+    雙擊日期欄會先觸發跳轉，而跳轉會 `show_section()` 重建整個章節 ——
+    等於在表格自己的滑鼠事件裡把它砍掉。實測直接讓行程結束
+    （exit 5、沒有任何輸出），跟流程圖 `NodeItem` 是同一類問題。
+
+    這裡不送真實滑鼠事件：這支工具的視窗是 `WA_DontShowOnScreen` 的，
+    那種環境下的滑鼠事件本來就不可靠。改成驗分流邏輯 ＋ 編輯觸發，
+    兩者合起來等價，而且是決定性的。
+    """
+    print("\n[需求清單的就地編輯]")
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QAbstractItemView
+    from ui.tab_urd import RequirementTable
+
+    win.tab_urd.show_section("req_list")
+    app.processEvents()
+    tables = win.tab_urd.findChildren(RequirementTable)
+    check(bool(tables), "找得到需求清單")
+    if not tables:
+        return
+    tb = tables[0]
+    table = tb.tb
+
+    check(bool(table.item(0, 3).flags() & Qt.ItemIsEditable),
+          "完成日那一格可以編輯")
+    check(not (table.item(0, 0).flags() & Qt.ItemIsEditable),
+          "ID 那一格不能編輯（它是對外溝通的鍵）")
+    trig = int(table.editTriggers())
+    check(trig & int(QAbstractItemView.DoubleClicked),
+          "雙擊是編輯觸發之一", str(trig))
+
+    # 分流：日期欄不跳、其他欄跳（而且是延後的）
+    jumped = []
+    tb.row_activated.connect(lambda rid: jumped.append(rid))
+    tb._on_double_click(0, 3)
+    app.processEvents()
+    check(not jumped, "**雙擊日期欄不會跳走**（跳走就編不到了）", str(jumped))
+    before_sec = win.tab_urd.current
+    tb._on_double_click(0, 1)
+    check(win.tab_urd.current == before_sec,
+          "雙擊其他欄時，跳轉不是當場送出的")
+    # 觀察「章節有沒有換過去」而不是自己的 lambda：真正的接收端會
+    # `show_section()` 重建章節，那會把這張表連同它的訊號一起銷毀，
+    # 後面掛的 slot 因此不一定收得到。章節才是使用者看得到的結果。
+    from PyQt5.QtTest import QTest
+    for _ in range(6):
+        app.processEvents()
+        QTest.qWait(10)
+    check(win.tab_urd.current == "req_detail",
+          "**延後一輪之後才跳** —— 那時候表格已經處理完事件了",
+          win.tab_urd.current)
+    win.tab_urd.show_section("req_list")
+    app.processEvents()
+    tb = win.tab_urd.findChildren(RequirementTable)[0]
+    table = tb.tb
+
+    # 真的進得了編輯狀態
+    ok = table.edit(table.model().index(0, 3),
+                    QAbstractItemView.DoubleClicked, None)
+    app.processEvents()
+    check(ok and table.state() == QAbstractItemView.EditingState,
+          "雙擊日期欄真的進入編輯狀態", "edit=%s state=%d"
+          % (ok, int(table.state())))
+    table.setState(QAbstractItemView.NoState)
+    app.processEvents()
+
+    # 改完要寫回 model 並發 changed
+    fired = []
+    tb.changed.connect(lambda: fired.append(1))
+    table.item(0, 3).setText("2027-01-15")
+    app.processEvents()
+    check(tb.doc.requirements[0].expected_completion_date == "2027-01-15",
+          "改完的日期寫回 model",
+          tb.doc.requirements[0].expected_completion_date)
+    check(bool(fired), "而且發出 changed（完整度統計與存檔標記才會更新）")
+
+
 def test_source_bar(win, app):
     """每張欄位卡片都有左側色條，顏色代表**來源**。
 
@@ -494,6 +605,8 @@ def main() -> int:
     test_note_title()
     test_edit_box(win, app)
     test_evidence_grouping(win, app)
+    test_hint_reset(win, app)
+    test_req_list_edit(win, app)
     test_source_bar(win, app)
     test_score_denominator(win)
     test_role_label(win, app)
