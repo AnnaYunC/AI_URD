@@ -211,6 +211,30 @@ def test_landing():
     win._load_project()
     check(win.tabs.currentWidget() is win.tab_analysis,
           "沒有訪談時落在 AI Analysis（主產物是訪談大綱）")
+
+    # 跑完 pipeline 要自動離開 Processing 頁。一次分析十幾到二十分鐘，
+    # 使用者不會盯著看；回到位子上還要再按一次「進入工作台」是多餘的步驟。
+    # 2026-09-02 公司實測回報：「跑完停留在 pipeline 畫面，需要人點選 URD」。
+    from ui.app import PAGE_PROCESSING, PAGE_WORKBENCH
+    win._goto(PAGE_PROCESSING)
+    win._on_finished(_mock_project()["p"])
+    check(win.stack.currentIndex() == PAGE_WORKBENCH,
+          "跑完自動進工作台，不用再按一次按鈕",
+          "現在停在第 %d 頁" % win.stack.currentIndex())
+    check(win.tabs.currentWidget() is win.tab_urd, "而且落在 URD 分頁")
+
+    # 反過來：有分頁載入失敗時要留在 Processing —— 那些錯誤訊息只印在
+    # 它的 log 裡，自動切走等於把唯一的線索藏起來。
+    win._goto(PAGE_PROCESSING)
+    orig = win.tab_export.set_project
+    win.tab_export.set_project = lambda *_a, **_k: (_ for _ in ()).throw(
+        RuntimeError("故意壞掉"))
+    try:
+        win._on_finished(_mock_project()["p"])
+        check(win.stack.currentIndex() == PAGE_PROCESSING,
+              "有分頁載入失敗時留在 Processing 讓人看得到錯誤")
+    finally:
+        win.tab_export.set_project = orig
     win.close()
 
 

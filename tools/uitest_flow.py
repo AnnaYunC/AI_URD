@@ -75,6 +75,112 @@ def test_reject():
     check(MM.parse("") is not None, "空字串回空 Flow 而不是 None")
 
 
+def test_dialects():
+    """AI 實際寫得出來的 Mermaid 方言都要畫得出圖。
+
+    **這一整組守的是「使用者看到程式碼而不是圖」。** parse() 回 None 時
+    匯出會靜默退回 Mermaid 原始碼 —— 不拋錯、不留 log，只是圖沒了。
+    2026-09-02 公司實測就是這個症狀（「不是所有的流程圖都轉成圖片」）。
+    """
+    print("\n[AI 寫得出來的方言都要解析得動]")
+    cases = [
+        ("鏈式連線 A --> B --> C", "flowchart LR\n A[收件] --> B[審核] --> C[入帳]", 3, 2),
+        ("分號結尾", "graph TD;\n A[收件] --> B[審核];\n B --> C[入帳];", 3, 2),
+        ("省略方向", "flowchart\n A --> B", 2, 1),
+        ("鏈式帶標籤",
+         "flowchart TD\n A[申請] --> B{核准?}\n B -- 是 --> C[入系統] --> D[通知]\n"
+         " B -- 否 --> A", 4, 4),
+        ("pipe 標籤", "flowchart LR\n A --> |是| B\n A -->|否| C", 3, 2),
+        ("虛線與粗線", "flowchart LR\n A -. 補件 .-> B\n B ==> C\n C == 是 ==> D", 4, 3),
+        ("平行四邊形／六角／不對稱",
+         "flowchart LR\n A[/輸入/] --> B{{子流程}} --> C>備註] --> D(((結束)))", 4, 3),
+        ("classDef / class / direction",
+         "flowchart LR\n A --> B\n classDef hot fill:#f00;\n class A hot;", 2, 1),
+    ]
+    for name, text, n_nodes, n_edges in cases:
+        flow = MM.parse(text)
+        check(flow is not None, "%s 解析得動" % name)
+        if flow is None:
+            continue
+        check(len(flow.nodes) == n_nodes and len(flow.edges) == n_edges,
+              "%s 節點／連線數正確" % name,
+              "得到 %d/%d，期望 %d/%d"
+              % (len(flow.nodes), len(flow.edges), n_nodes, n_edges))
+        again = MM.parse(MM.dumps(flow))
+        check(again is not None and len(again.edges) == n_edges,
+              "%s 往返後不掉連線" % name)
+
+    br = MM.parse("flowchart LR\n A[人資收到<br/>需求單] --> B[確認]")
+    check(br is not None and br.nodes[0].text == "人資收到 需求單",
+          "節點文字的 <br/> 被換成空白",
+          "" if br is None else br.nodes[0].text)
+    lab = MM.parse("flowchart TD\n A --> B -- 是 --> C")
+    check(lab is not None and [e.label for e in lab.edges] == ["", "是"],
+          "鏈式中間的標籤掛在正確的那一段上")
+
+
+def test_link_mode():
+    """連線模式：點兩個節點要真的連起來，而且不可以炸掉。
+
+    這一項守的是 2026-09-02 公司實測的當機：
+
+        RuntimeError: wrapped C/C++ object of type NodeItem has been deleted
+
+    根因是「在 item 自己的滑鼠事件裡 emit，接收端 rebuild 把它 delete 掉」。
+    所以這裡**必須走真實的滑鼠事件**（QTest.mouseClick），不能直接呼叫
+    `_on_node_clicked` —— 那條捷徑永遠不會重現這個 bug。
+
+    負向控制（2026-09-02 實測）：把 `mousePressEvent` 改回「先 emit 再
+    呼叫 super()」，這支工具會直接**整個行程掛掉**（exit -1073740791），
+    traceback 與公司現場那份一字不差。異常是從 C++ 呼叫回 Python 的
+    虛擬函式裡拋出來的，Python 端的 try/except 攔不到 —— 所以
+    「跑得完」本身就是這一項的判準。
+    """
+    print("\n[連線模式（守 NodeItem 被刪掉的當機）]")
+    from PyQt5.QtCore import QPoint, Qt
+    from PyQt5.QtTest import QTest
+    from ui.widgets.flow_editor import FlowEditorDialog
+
+    dlg = FlowEditorDialog("flowchart LR\n A[甲] --> B[乙]\n C[丙]")
+    dlg.show()
+    QTest.qWaitForWindowExposed(dlg)
+    dlg.view.fit()
+    QApplication.processEvents()
+
+    def click(nid):
+        item = dlg.view.scene_obj.nodes[nid]
+        p = dlg.view.mapFromScene(item.center())
+        QTest.mouseClick(dlg.view.viewport(), Qt.LeftButton, Qt.NoModifier,
+                         QPoint(int(p.x()), int(p.y())))
+        QApplication.processEvents()          # 延後的訊號在這裡才真的送出
+
+    dlg._on_tool("link")
+    check(dlg._mode == "link", "按下連線後進入連線模式")
+    crashed = ""
+    try:
+        click("B")
+        click("C")
+    except RuntimeError as e:                 # noqa: BLE001
+        crashed = str(e)
+    check(not crashed, "點兩個節點不會炸掉", crashed)
+    check(dlg.flow.has_edge("B", "C"), "B -> C 真的連起來了")
+    check(MM.parse(MM.dumps(dlg.flow)) is not None, "連完之後序列化回去仍可解析")
+    check(dlg._mode != "link", "連完自動退出連線模式")
+
+    # 拖曳不該被當成點擊 —— 否則使用者挪一下節點就變成選了連線起點。
+    dlg._on_tool("link")
+    item = dlg.view.scene_obj.nodes["A"]
+    p = dlg.view.mapFromScene(item.center())
+    QTest.mousePress(dlg.view.viewport(), Qt.LeftButton, Qt.NoModifier,
+                     QPoint(int(p.x()), int(p.y())))
+    QTest.mouseMove(dlg.view.viewport(), QPoint(int(p.x()) + 40, int(p.y()) + 30))
+    QTest.mouseRelease(dlg.view.viewport(), Qt.LeftButton, Qt.NoModifier,
+                       QPoint(int(p.x()) + 40, int(p.y()) + 30))
+    QApplication.processEvents()
+    check(dlg._link_src is None, "拖曳節點不會被當成連線起點")
+    dlg.close()
+
+
 def test_layout():
     print("\n[排版]")
     text = "flowchart LR\n" + "\n".join(
@@ -162,6 +268,44 @@ def test_image():
     check(ink > 100, "圖片有內容（取樣到 %d 個非白點）" % ink)
 
 
+def test_qt_sizing():
+    """QTextDocument（PDF 與 Export inline 預覽）的圖片尺寸。
+
+    守兩件 2026-09-02 公司實測回報的「PDF 圖片會跑版」：
+
+    1. **只給 width 不給 height**：QTextDocument 不會按比例算高度，
+       它用圖片的原始像素高 —— 一張 1520x740 的圖寫成 `width="640"`
+       會被畫成 640 寬、740 高，整張縱向拉長。
+    2. **寬度超出紙張**：A4 直式扣掉左右邊界只剩約 500pt，
+       沿用畫面預覽的寬度會讓圖被裁掉右半邊。
+
+    兩件事都不會拋錯，也不會出現在任何 log 裡。
+    """
+    print("\n[QTextDocument 的圖片尺寸（PDF 跑版）]")
+    import re
+    app = QApplication.instance() or QApplication(sys.argv[:1])       # noqa: F841
+    from export import flow_image, render
+
+    text = mockdata.NARRATIVE["as_is_flow"]["value"]
+    got = flow_image.png_sized(text, width=760)
+    check(got is not None and got[1] > 0 and got[2] > 0,
+          "png_sized 回得出像素尺寸")
+
+    html = render._qt_flow(text, 480)
+    m = re.search(r'width="(\d+)"\s+height="(\d+)"', html)
+    check(m is not None, "img 同時帶 width 與 height", html[:80])
+    if m and got:
+        w, h = int(m.group(1)), int(m.group(2))
+        want_h = int(round(w * got[2] / float(got[1])))
+        check(w <= 480, "寬度不超過呼叫端給的上限（%d）" % w)
+        check(abs(h - want_h) <= 1, "高度按原圖比例算（%d，期望 %d）" % (h, want_h))
+
+    check(render._qt_flow(text, 480) != render._qt_flow(text, 900),
+          "上限不同就畫得不一樣（PDF 才不會沿用畫面的寬度）")
+    check("<pre" in render._qt_flow("這不是流程圖", 480),
+          "畫不出來時退回 Mermaid 原始碼，不是空白")
+
+
 def test_terminals():
     """**流程圖一定要有起點與終點。**
 
@@ -227,9 +371,12 @@ def main() -> int:
     app = QApplication(sys.argv[:1])                        # noqa: F841
     test_roundtrip()
     test_reject()
+    test_dialects()
     test_layout()
+    test_link_mode()
     test_edit_ops()
     test_image()
+    test_qt_sizing()
     test_terminals()
     test_alt_text()
     print()

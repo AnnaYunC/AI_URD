@@ -682,11 +682,14 @@ class PipelineWorker(QObject):
         from core import mermaid as mm
         code = getattr(self.output_lang, "code", "") or lang.DEFAULT
         added = 0
+        unparsed: List[str] = []
 
-        def norm(text: str) -> str:
+        def norm(text: str, where: str) -> str:
             nonlocal added
             flow = mm.parse(text)
             if flow is None or not flow.nodes:
+                if str(text or "").strip():
+                    unparsed.append(where)
                 return text
             added += mm.ensure_terminals(flow, code)
             mm.auto_layout(flow)
@@ -695,12 +698,19 @@ class PipelineWorker(QObject):
         for key, f in doc.fields.items():
             spec = FIELD_SPEC_BY_KEY.get(key)
             if spec is not None and spec.kind == "mermaid" and f.value:
-                f.value = norm(str(f.value))
+                f.value = norm(str(f.value), key)
         for r in doc.requirements:
             if r.flow_mermaid:
-                r.flow_mermaid = norm(r.flow_mermaid)
+                r.flow_mermaid = norm(r.flow_mermaid, r.id)
         if added:
             self.log.emit("info", "流程圖補上 %d 個起訖節點" % added)
+        if unparsed:
+            # **這是唯一會發現「圖變成一段程式碼」的管道。** parse 失敗時
+            # 匯出會靜默退回 Mermaid 原始碼，畫面上不會有任何錯誤 ——
+            # 使用者只會覺得「有些流程圖沒有變成圖」。
+            self.log.emit("warn", "有 %d 張流程圖解析不了（%s），匯出時會退回顯示"
+                                  "Mermaid 原始碼。請到 runs/ 看 AI 產出的語法。"
+                          % (len(unparsed), "、".join(unparsed[:6])))
 
     def _verify_facts(self, facts: List[dict]) -> dict:
         """就地驗證 P1 產出的所有 evidence，並修正可修正的 line_ref。

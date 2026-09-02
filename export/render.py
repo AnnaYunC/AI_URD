@@ -19,6 +19,10 @@ from core.schema import (resolve_source, SECTIONS, Requirement, URDDocument, SRC
 
 BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
 
+# QTextDocument 版面裡流程圖的預設最大寬度（畫面預覽用）。
+# PDF 另外給更窄的值 —— A4 扣掉左右邊界只剩約 500pt，見 `_qt_flow`。
+QT_FLOW_W = 620
+
 
 # ==========================================================================
 # Markdown
@@ -625,21 +629,38 @@ def _qnotes_for(doc: URDDocument, target: str) -> str:
                    if (nt.text or "").strip())
 
 
-def _qt_flow(text: str) -> str:
+def _qt_flow(text: str, max_w: int = QT_FLOW_W) -> str:
     """QTextDocument 的流程圖。實測它吃 data URI 的 <img>，所以不必註冊 resource。
 
     這條路徑同時服務 Export 分頁的 inline 預覽與 PDF 匯出（`pdf_writer` 走的是
     同一份 `to_qt_preview`），所以兩邊看到的圖一定一致。
+
+    **width 與 height 必須成對給。** QTextDocument 只給 width 時，height 會
+    用圖片的原始像素高度而不是按比例縮放 —— 一張寬 1520 的圖寫成
+    `width="640"` 會被畫成 640 寬、900 高，整張縱向拉長。而 `max_w` 要由
+    呼叫端給：PDF 的可印寬度（A4 扣掉邊界約 500pt）比畫面預覽窄得多，
+    用同一個數字會讓圖片超出紙張右緣被裁掉。兩件事疊起來就是使用者
+    2026-09-02 回報的「PDF 圖片會跑版」。
     """
-    uri = flow_image.data_uri(text, width=760)
+    uri, w, h = flow_image.data_uri_sized(text, width=760)
     if not uri:
         return ('<pre style="background-color:#FAFBFC; color:#5F6368; '
                 'font-size:11px;">%s</pre>' % _h(mermaid.strip_layout(text)))
-    return '<p><img src="%s" width="640"></p>' % uri
+    if w <= 0 or h <= 0:
+        return '<p><img src="%s" width="%d"></p>' % (uri, max_w)
+    show_w = min(max_w, w)
+    show_h = max(1, int(round(show_w * h / float(w))))
+    return '<p><img src="%s" width="%d" height="%d"></p>' % (uri, show_w, show_h)
 
 
 def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
-                  with_appendix: bool = True) -> str:
+                  with_appendix: bool = True, flow_width: int = QT_FLOW_W) -> str:
+    """`flow_width` 是流程圖的最大顯示寬度。
+
+    畫面預覽與 PDF 走同一份 HTML，但**可用寬度差很多**：預覽是幾百 px 的
+    QTextBrowser，PDF 是 A4 扣掉左右邊界後約 500pt。給同一個數字的話，
+    寬的那一邊留白、窄的那一邊被裁 —— 所以由呼叫端決定。
+    """
     m = doc.meta
     ds = completeness.compute(doc)
     P = ['<body style="font-family:\'Noto Sans TC\'; color:#1F2328;">']
@@ -670,6 +691,11 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                              _qpill(r.priority) + " " + _qpill(r.source)))
                 P.append('<p style="font-size:13px;">%s</p>'
                          % (_h(r.scenario_description) or "<i>未取得</i>"))
+                # 需求層級的流程圖。Markdown / HTML / DOCX 一直都有，
+                # 只有這條路徑漏了 —— 於是 PDF 與 Export 的 inline 預覽
+                # 少掉整整一類內容，而且不會有任何錯誤訊息。
+                if r.flow_mermaid:
+                    P.append(_qt_flow(r.flow_mermaid, flow_width))
                 for title, items, ordered in (("Actors", r.actors, False),
                                               ("Preconditions", r.preconditions, False),
                                               ("Main Flow", r.main_flow, True),
@@ -706,7 +732,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                 elif fs.kind == "table":
                     P.append(_qtable(fs.columns or [], f.value))
                 elif fs.kind == "mermaid":
-                    P.append(_qt_flow(f.value))
+                    P.append(_qt_flow(f.value, flow_width))
                 else:
                     P.append('<p style="font-size:13px;">%s</p>'
                              % _h(f.value).replace("\n", "<br>"))

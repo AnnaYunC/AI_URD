@@ -72,8 +72,15 @@ class TGenieConfig:
     max_prompt_chars: int = 20000
 
     # --- 模型選擇 ---
-    # 預設模型是 Flash 等級（輕量快速），適合問答但不適合長逐字稿 + 嚴格 JSON 契約
-    # + 逐字精確引文這種吃能力的任務。找不到指定的模型時沿用預設，絕不中斷。
+    # **留空 = 用 t-Genie 自己的預設模型，程式完全不去動它。**
+    #
+    # 曾經指定 "Claude Opus 4.6"（理由：長逐字稿 + 嚴格 JSON 契約 + 逐字精確
+    # 引文吃模型能力）。2026-09-02 公司實測後改回預設：使用者實際比較過
+    # 兩者的產出，認為預設模型的品質不輸，而 Opus 一次完整 pipeline 要跑
+    # 20 分鐘 —— 而這個工具的第一順位是可用性（每天用得下去），不是
+    # 「理論上最強的模型」。要換回去只要改這一個字串。
+    #
+    # 填了但找不到那個模型時沿用預設，絕不中斷。
     preferred_model: str = ""
     model_button_keywords: tuple = ("gemini", "claude", "gpt", "model")
     model_button_max_width: int = 400          # 模型鈕比一般按鈕窄，用來排除誤判
@@ -127,6 +134,47 @@ class TGenieConfig:
         TGenieConfig._overlay(cfg, BASE_CONFIG_PATH)
         TGenieConfig._overlay(cfg, path or USER_CONFIG_PATH)
         return cfg
+
+    @staticmethod
+    def provenance(keys=("preferred_model", "stop_button", "url")) -> str:
+        """每個關鍵設定「最後是被哪一個檔案決定的」。
+
+        **這一段解決的是一整類靜默失效。** 個人覆寫檔在第一次執行時就被種到
+        ``%LOCALAPPDATA%\\URD Studio\\config\\``，之後隨程式散佈的預設檔怎麼改
+        都蓋不過它。於是「我明明把 preferred_model 改成空字串了」與
+        「程式還是在切模型」可以同時為真，而且**沒有任何錯誤訊息** ——
+        看起來就只是程式沒聽話。
+
+        所以 selftest 直接把兩層各自的值印出來，不必猜。
+        """
+        def read(p):
+            if not p or not os.path.exists(p):
+                return None
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    return json.load(f) or {}
+            except (OSError, ValueError):
+                return {}
+
+        base, user = read(BASE_CONFIG_PATH), read(USER_CONFIG_PATH)
+        out = ["隨程式散佈：%s" % BASE_CONFIG_PATH,
+               "個人覆寫　：%s%s" % (USER_CONFIG_PATH,
+                                     "" if user is not None else "（不存在）")]
+        cfg = TGenieConfig.load()
+        for k in keys:
+            src = "程式預設"
+            if base is not None and k in base:
+                src = "隨程式散佈"
+            if user is not None and k in user:
+                src = "個人覆寫  <- 這一份說了算"
+            out.append("  %-16s = %-22r 來自 %s"
+                       % (k, getattr(cfg, k, None), src))
+        if user is not None and base is not None:
+            diff = [k for k in user if k in base and user[k] != base[k]]
+            if diff:
+                out.append("  個人覆寫與預設不同的鍵：%s" % "、".join(sorted(diff)))
+                out.append("  想回到預設值就刪掉個人覆寫檔，下次啟動會重新種一份。")
+        return "\n".join(out)
 
     def save(self, path: str = USER_CONFIG_PATH):
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -183,8 +231,14 @@ class TGenieProvider(AIProvider):
         self._page.goto(self.cfg.url, wait_until="domcontentloaded")
         self._ensure_logged_in()
         self.model_in_use = self._select_model()
-        if self.model_in_use:
-            self._log("info", "AI 模型：%s" % self.model_in_use)
+        want = (self.cfg.preferred_model or "").strip()
+        # 一定要說出「有沒有指定」。只印模型名的話，使用者無從分辨
+        # 「程式指定了這個」與「這是 t-Genie 自己的預設」——
+        # 而個人覆寫檔可以讓設定檔改了卻不生效（見 provenance()）。
+        self._log("info", "AI 模型：%s（%s）"
+                  % (self.model_in_use or "無法判斷",
+                     ("指定 %s，來源見 --selftest" % want) if want
+                     else "未指定，用 t-Genie 的預設"))
 
     def _open_context(self):
         # chromium_sandbox=True 是關鍵：Playwright 預設是 False，會加上 --no-sandbox，
@@ -546,9 +600,15 @@ class TGenieProvider(AIProvider):
 
         流程：hover 行 -> 點 ⋮ -> 點選單裡的 Delete -> 點行內的 ✓ 確認。
         ✓ 在左、✗ 在右，兩顆都很小，位置由 confirm_dx_from_right 決定。
+
+        **每一步都要確認前一步真的成功。** 全程盲點的話，失敗只會表現成
+        「已刪除 0 個」而沒有任何線索（2026-09-02 公司實測就是這樣：
+        探測數字全對，但一個都沒刪掉）。所以每一步結束時記一行 trace，
+        失敗時整串交給呼叫端印出來。
         """
         cfg = self.cfg
         page = self._page
+        trace = self._del_trace = []
         row_box = row.bounding_box()
         title_box = row.locator(cfg.conversation_title).first.bounding_box()
         if not row_box or not title_box:
@@ -556,6 +616,8 @@ class TGenieProvider(AIProvider):
 
         cy = row_box["y"] + row_box["height"] / 2
         right = row_box["x"] + row_box["width"]
+        trace.append("列 x=%d y=%d %dx%d"
+                     % (row_box["x"], row_box["y"], row_box["width"], row_box["height"]))
 
         page.mouse.move(title_box["x"] + title_box["width"] / 2, cy)
         page.wait_for_timeout(700)
@@ -563,10 +625,21 @@ class TGenieProvider(AIProvider):
         page.mouse.click(right - cfg.menu_dx_from_right, cy)
         page.wait_for_timeout(800)
 
-
         dot_x = right - cfg.menu_dx_from_right
         menu = page.locator(cfg.delete_menu)
-        if menu.count() and menu.first.is_visible(timeout=1000):
+        n_menu = menu.count()
+        n_text = page.locator(cfg.delete_menu_item_text).count()
+        trace.append("點 ⋮ 於 x=%d y=%d -> %s 命中 %d，畫面上的 Delete 命中 %d"
+                     % (dot_x, cy, cfg.delete_menu, n_menu, n_text))
+
+        if n_menu == 0 and n_text == 0:
+            # 兩種都找不到就代表 ⋮ 根本沒點中。這時候**絕對不能往下盲點**：
+            # 下一步的落點會掉到別的地方，而刪除不可逆。
+            raise RuntimeError(
+                "點了 ⋮ 之後選單與 Delete 都不存在，代表 ⋮ 沒被點中。"
+                "請調整 menu_dx_from_right（目前 %d）。" % cfg.menu_dx_from_right)
+
+        if n_menu and menu.first.is_visible(timeout=1000):
             mb = menu.first.bounding_box()
             page.mouse.click(mb["x"] + mb["width"] / 2,
                              mb["y"] + mb["height"] * cfg.delete_menu_item_ratio)
@@ -580,16 +653,72 @@ class TGenieProvider(AIProvider):
             #
             # 所以先確認畫面上真的存在一個 Delete 元素，確認不了就放棄這一列。
             # 少刪幾個對話的代價，遠小於刪錯一個。
-            if page.locator(cfg.delete_menu_item_text).count() == 0:
+            if n_text == 0:
                 raise RuntimeError(
                     "刪除選單沒有出現，且畫面上找不到 Delete 項目；"
                     "為避免誤刪，略過這一列。請跑 --cleanup 看 DOM 探測結果。")
+            trace.append("選單定位不到，改用備援落點 dx=%d dy=%d"
+                         % (cfg.delete_menu_fallback_dx, cfg.delete_menu_fallback_dy))
             page.mouse.click(dot_x + cfg.delete_menu_fallback_dx,
                              cy + cfg.delete_menu_fallback_dy)
         page.wait_for_timeout(800)
 
-        page.mouse.click(right - cfg.confirm_dx_from_right, cy)
+        # **點完 Delete 一定要確認選單真的關掉了才准按確認鍵。**
+        # 選單還開著代表 Delete 沒被點中，這時候往 x=right-62 盲點，
+        # 落點會在選單或下一列對話上 —— 而那一步不可逆。
+        # 這道守門是「數字全對卻一個都沒刪掉」時唯一分辨得出原因的地方。
+        still = page.locator(cfg.delete_menu_item_text).count()
+        trace.append("點 Delete 之後畫面上的 Delete 還剩 %d 個" % still)
+        if still and still >= n_text:
+            raise RuntimeError(
+                "點了 Delete 但選單沒有關掉（仍命中 %d 個），代表沒點中。"
+                "為避免下一步的確認鍵落到別的地方，停在這裡。"
+                "請調整 delete_menu_item_ratio（目前 %s）或備援落點。"
+                % (still, cfg.delete_menu_item_ratio))
+
+        confirm_x = right - cfg.confirm_dx_from_right
+        trace.append("點確認鍵於 x=%d y=%d" % (confirm_x, cy))
+        page.mouse.click(confirm_x, cy)
         page.wait_for_timeout(800)
+
+    def _delete_diagnosis(self, row) -> str:
+        """刪除失敗時，把「下一次該改哪個數字」直接算給使用者看。
+
+        只在**已經放棄這一列之後**才呼叫：掃描 DOM 會破壞 hover 狀態
+        （§5.5），在成功路徑上做會把 ⋮ 弄不見。這裡已經失敗了，無所謂。
+
+        印的是列內每一個可點元件的實際位置，換算成「距離行右緣多少 px」——
+        那正好就是 `menu_dx_from_right` / `confirm_dx_from_right` 要填的值。
+        使用者只要把這幾行貼回來，我們就能給出正確的設定，不必再猜。
+        """
+        out = ["--- 刪除步驟 trace ---"]
+        out += ["  " + t for t in getattr(self, "_del_trace", []) or ["（沒有）"]]
+        out.append("--- 列內可點元件（dx = 距離行右緣） ---")
+        try:
+            box = row.bounding_box()
+            right = box["x"] + box["width"] if box else 0
+            els = row.locator("button, svg, [role='button'], [role='menuitem']")
+            n = min(els.count(), 14)
+            if not n:
+                out.append("  找不到任何可點元件 —— hover 狀態可能已經掉了")
+            for i in range(n):
+                b = els.nth(i).bounding_box()
+                if not b or b["width"] <= 0:
+                    continue
+                cx = b["x"] + b["width"] / 2
+                txt = ""
+                try:
+                    txt = (els.nth(i).inner_text(timeout=300) or "").strip()[:16]
+                except Exception:                         # noqa: BLE001
+                    pass
+                out.append("  dx=%-5d 大小 %dx%d %s"
+                           % (right - cx, b["width"], b["height"], txt))
+        except Exception as e:                            # noqa: BLE001
+            out.append("  掃描失敗：%s" % e)
+        out.append("目前設定：menu_dx_from_right=%d，confirm_dx_from_right=%d"
+                   % (self.cfg.menu_dx_from_right, self.cfg.confirm_dx_from_right))
+        out.append("把上面幾行貼回來就能校正這兩個數字（在 tgenie_profile.json）。")
+        return "\n".join(out)
 
     def cleanup_conversations(self, force: bool = False) -> int:
         """刪除本次執行建立的對話。
@@ -642,11 +771,16 @@ class TGenieProvider(AIProvider):
                 self._delete_one(row)
             except Exception as e:                        # noqa: BLE001
                 self._log("warn", "刪除失敗，停止清理：%s" % e)
+                self._log("warn", self._delete_diagnosis(row))
                 break
 
             after = self._marked_rows().count()
             if after >= remaining:                        # 沒減少就是沒刪成功
+                # 三步都「看起來成功」卻沒少一列，剩下的可能性只有
+                # 「確認鍵的位置不對」。把落點與列內元件的實際幾何印出來，
+                # 使用者跑一次就能給我們正確的 confirm_dx_from_right。
                 self._log("warn", "刪除後數量未減少（%d），停止清理" % after)
+                self._log("warn", self._delete_diagnosis(row))
                 break
             done += remaining - after
         if done:
@@ -766,9 +900,15 @@ class TGenieProvider(AIProvider):
         try:
             self.start()
             report.append("[OK] 開啟瀏覽器與登入")
-            report.append("[%s] 使用中的模型：%s"
+            want = (self.cfg.preferred_model or "").strip()
+            report.append("[%s] 使用中的模型：%s（設定：%s）"
                           % ("OK" if self.model_in_use else "--",
-                             self.model_in_use or "無法判斷"))
+                             self.model_in_use or "無法判斷",
+                             want or "不指定，用 t-Genie 的預設"))
+            # 設定的來源要印出來。個人覆寫檔在第一次執行時就被種下，
+            # 之後改隨程式散佈的預設完全沒有效果 —— 而那是靜默的。
+            report.append("--- 設定檔來源 ---")
+            report.append(TGenieConfig.provenance())
 
             # --- 停止鈕語意探測。這一項要在送出任何東西之前做。---
             #

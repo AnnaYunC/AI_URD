@@ -122,7 +122,22 @@ CHECKS = [
     ("ai/tgenie.py", "def probe_buttons", "hover 前後按鈕探測"),
     ("ai/tgenie.py", "def _overlay", "設定疊加式載入"),
     ("config/tgenie_profile.json", "stop-tooltip", "停止鈕 selector 已設定"),
-    ("config/tgenie_profile.json", "Claude Opus", "指定模型已設定"),
+    # preferred_model 現在刻意留空（用 t-Genie 的預設，見 AI_CONTEXT §5.4），
+    # 所以標記改成「這個鍵存在」而不是「值是某個模型名」——
+    # 鍵不見了才是真的壞掉（疊加式載入會靜默退回程式預設）。
+    ("config/tgenie_profile.json", "preferred_model", "模型設定的鍵還在"),
+    ("ai/tgenie.py", "def provenance", "設定值的來源印得出來（個人覆寫會蓋掉預設）"),
+    ("main.py", "def _reset_config", "個人設定可以一鍵還原成預設"),
+    ("ai/tgenie.py", "def _delete_diagnosis", "刪除失敗時印得出該改哪個偏移量"),
+    ("ai/tgenie.py", "點了 Delete 但選單沒有關掉", "確認鍵之前先驗證 Delete 真的點中"),
+    ("core/mermaid.py", "def _split_chain", "支援 A --> B --> C 的鏈式連線"),
+    ("core/mermaid.py", "def _split_statements", "支援分號分隔的敘述"),
+    ("ui/widgets/flow_canvas.py", "def defer", "訊號延後送出，rebuild 不會刪掉還在處理事件的 item"),
+    ("export/flow_image.py", "def png_sized", "圖片尺寸拿得到（PDF 才能按比例縮放）"),
+    ("export/render.py", "QT_FLOW_W", "QTextDocument 的流程圖寬度上限"),
+    ("export/pdf_writer.py", "flow_width=", "PDF 的流程圖寬度跟著紙張走"),
+    ("tools/uitest_flow.py", "def test_link_mode", "連線模式的當機有回歸測試"),
+    ("tools/uitest_flow.py", "def test_dialects", "AI 寫得出來的 Mermaid 方言有回歸測試"),
     ("main.py", "--cleanup", "手動清理對話參數"),
     ("main.py", "def _cleanup", "清理對話實作"),
 
@@ -296,6 +311,8 @@ CHECKS = [
      "進公司要驗的項目有寫成可勾選的清單"),
     ("ui/app.py", "self.tab_urd if doc.has_interview() else self.tab_analysis",
      "沒有訪談時落在訪談大綱那一頁"),
+    ("ui/app.py", "if not self._load_project():", "跑完自動進工作台（載入失敗才留在 Processing）"),
+    ("ai/engine.py", "張流程圖解析不了", "流程圖解析失敗會 log warn，不會靜默退回原始碼"),
 
     # --- 內文可讀性（行距 / 行寬 / 框線噪音）---
     # 這一組守的是同一種失敗：**版面照樣畫得出來，只是沒有人讀得下去。**

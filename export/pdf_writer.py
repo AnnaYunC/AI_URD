@@ -33,19 +33,24 @@ def write(doc: URDDocument, path: str, *, with_evidence: bool = True,
     from PyQt5.QtGui import QPageLayout, QPageSize, QTextDocument
     from PyQt5.QtPrintSupport import QPrinter
 
-    body = render.to_qt_preview(doc, with_evidence=with_evidence,
-                                with_appendix=with_appendix)
-    # to_qt_preview 已含 <body>，這裡只取內容避免巢狀 body
-    if "<body" in body:
-        body = body.split(">", 1)[1] if body.startswith("<body") else body
-        body = body.replace("</body>", "")
-
     printer = QPrinter(QPrinter.HighResolution)
     printer.setOutputFormat(QPrinter.PdfFormat)
     printer.setOutputFileName(path)
     layout = QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait,
                          QMarginsF(16, 14, 16, 14), QPageLayout.Millimeter)
     printer.setPageLayout(layout)
+
+    # 流程圖的寬度要跟**紙**走，不是跟畫面走。A4 直式扣掉左右各 16mm
+    # 之後只剩約 500pt；沿用畫面預覽的寬度會讓圖超出右緣被裁掉，
+    # 而 QTextDocument 不會為此發出任何警告。
+    page_w = printer.pageRect(QPrinter.Point).width()
+    body = render.to_qt_preview(doc, with_evidence=with_evidence,
+                                with_appendix=with_appendix,
+                                flow_width=max(240, int(page_w) - 8))
+    # to_qt_preview 已含 <body>，這裡只取內容避免巢狀 body
+    if "<body" in body:
+        body = body.split(">", 1)[1] if body.startswith("<body") else body
+        body = body.replace("</body>", "")
 
     td = QTextDocument()
     td.setDefaultStyleSheet("body { font-size: 10pt; }")

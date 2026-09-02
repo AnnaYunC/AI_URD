@@ -5,6 +5,7 @@
     python main.py --selftest             # 只做連線與 selector 自我檢測
     python main.py --report               # 產生最近一次執行的診斷報告
     python main.py --cleanup              # 刪除本工具在 t-Genie 建立的對話
+    python main.py --reset-config         # 把個人設定檔還原成隨程式散佈的預設
 """
 
 from __future__ import annotations
@@ -109,6 +110,51 @@ def _cleanup(args) -> int:
     return 0
 
 
+CONFIG_FILES = ("tgenie_profile.json", "priority_scheme.json")
+
+
+def _reset_config() -> int:
+    """把個人設定檔換回隨程式散佈的預設。
+
+    **為什麼需要這個。** 個人覆寫檔在第一次執行時就被種到
+    ``%LOCALAPPDATA%\\URD Studio\\config\\``，而讀取是疊加式的 ——
+    個人檔說了算。於是「我把預設檔改了」與「程式行為沒變」可以同時為真，
+    而且沒有任何錯誤訊息（2026-09-02 換模型時就踩到）。
+    手動去那個資料夾刪檔對使用者太苛刻，給一個指令。
+
+    舊檔備份成 ``*.bak``，不直接刪 —— 裡面可能有使用者自己量過的 selector。
+    """
+    import shutil
+    from core.project import resource_path, user_config_dir
+
+    lines = ["個人設定目錄：%s" % user_config_dir()]
+    for name in CONFIG_FILES:
+        dst = os.path.join(user_config_dir(), name)
+        src = resource_path("config", name)
+        if not os.path.exists(src):
+            lines.append("  %s：找不到預設檔，略過" % name)
+            continue
+        try:
+            if os.path.exists(dst):
+                shutil.copy2(dst, dst + ".bak")
+                lines.append("  %s：舊檔備份為 %s.bak" % (name, name))
+            shutil.copy2(src, dst)
+            lines.append("  %s：已還原成預設" % name)
+        except OSError as e:
+            lines.append("  %s：還原失敗 %s" % (name, e))
+    lines.append("")
+    lines.append("下次啟動就會用新的設定。")
+    text = "\n".join(lines)
+    print(text)
+    try:
+        from ui import w_diagnostic
+        w_diagnostic.show("還原個人設定", "舊檔已備份成 .bak，需要時可以改回來。",
+                          text, user_config_dir())
+    except Exception:                                 # noqa: BLE001
+        pass                                          # 沒有 GUI 也要能跑
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     # 預設用真實的 t-Genie：使用者雙擊 exe 不會帶參數，若預設是 mock
@@ -121,6 +167,8 @@ def main() -> int:
                     help="產生最近一次執行的診斷報告，不開啟 UI")
     ap.add_argument("--cleanup", action="store_true",
                     help="刪除 t-Genie 側欄中由本工具建立的對話，不開啟 UI")
+    ap.add_argument("--reset-config", action="store_true", dest="reset_config",
+                    help="把個人設定檔還原成隨程式散佈的預設（舊檔備份為 .bak）")
     args, qt_args = ap.parse_known_args()
 
     # 把隨程式散佈的預設設定種一份到個人目錄，讓使用者有可編輯的位置。
@@ -128,10 +176,13 @@ def main() -> int:
     # 只在檔案不存在時複製，已存在的個人修改原樣保留。
     try:
         from core.project import seeded_user_config
-        for _name in ("tgenie_profile.json", "priority_scheme.json"):
+        for _name in CONFIG_FILES:
             seeded_user_config(_name)
     except Exception:                                 # noqa: BLE001
         pass                                          # 種不下去不該擋住啟動
+
+    if args.reset_config:
+        return _reset_config()
 
     if args.cleanup:
         return _cleanup(args)

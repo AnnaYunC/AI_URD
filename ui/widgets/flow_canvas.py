@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from typing import List, Optional
 
-from PyQt5.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt5.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPainter,
                          QPainterPath, QPainterPathStroker, QPen, QPolygonF)
 from PyQt5.QtWidgets import (QGraphicsItem, QGraphicsObject, QGraphicsScene,
@@ -28,6 +28,10 @@ from .. import theme as T
 
 NODE_W, NODE_H = MM.NODE_W, MM.NODE_H
 MARGIN = 28
+
+# 按下與放開超過這個距離就當成拖曳，不是點擊。與 common.CLICK_SLOP 同一個道理：
+# 使用者想把節點挪一點位置，不該被判定成「選了連線的起點」。
+CLICK_SLOP = 6
 
 
 def _shape_colors(shape: str):
@@ -43,9 +47,9 @@ def _shape_colors(shape: str):
 class NodeItem(QGraphicsObject):
     """一個流程節點。位置就是 `Node.x/y`，拖動後直接寫回 model。"""
 
+    # 只有 `moved` 直接掛在 item 上：它不會導致 scene 重建，所以安全。
+    # 點擊與雙擊走 `FlowScene.defer()`，理由見下面 mousePressEvent 的註解。
     moved = pyqtSignal()
-    edit_requested = pyqtSignal(str)          # node id
-    clicked = pyqtSignal(str)                 # node id（連線模式用）
 
     def __init__(self, node: MM.Node, interactive: bool, parent=None):
         super().__init__(parent)
@@ -111,15 +115,41 @@ class NodeItem(QGraphicsObject):
             self.moved.emit()
         return super().itemChange(change, value)
 
+    # 通知一律**經由 scene 延後送出**，絕不在事件處理中直接 emit。
+    #
+    # 為什麼：接收端（連線模式、改名、刪除）做完事情都會 `rebuild()`，
+    # 而 rebuild 的第一步是 `scene.clear()` —— 它會 delete 掉正在處理這個
+    # 滑鼠事件的 `self`。控制權回到 Qt 手上時底層 C++ 物件已經不存在：
+    #
+    #     RuntimeError: wrapped C/C++ object of type NodeItem has been deleted
+    #
+    # 2026-09-02 公司實測踩到的就是這個，症狀是「按下連線就整個程式跳掉」。
+    # scene 的生命週期比 item 長，所以延後的訊號由它發，不由 item 發。
     def mouseDoubleClickEvent(self, e):
         if self._interactive:
-            self.edit_requested.emit(self.node.id)
+            self._notify("node_activated")
         e.accept()
 
     def mousePressEvent(self, e):
-        if self._interactive:
-            self.clicked.emit(self.node.id)
+        self._press = e.screenPos()
         super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        # 點擊在**放開**時才算數：按下就算的話，正在被移動的節點會在拖曳
+        # 開始的瞬間就被當成連線起點，而畫布同時還在處理拖曳。
+        super().mouseReleaseEvent(e)
+        if not self._interactive:
+            return
+        p = getattr(self, "_press", None)
+        if p is not None and (abs(e.screenPos().x() - p.x()) > CLICK_SLOP
+                              or abs(e.screenPos().y() - p.y()) > CLICK_SLOP):
+            return                                # 這是拖曳，不是點擊
+        self._notify("node_clicked")
+
+    def _notify(self, signal_name: str):
+        scene = self.scene()
+        if scene is not None and hasattr(scene, "defer"):
+            scene.defer(signal_name, self.node.id)
 
 
 def _fit(text: str, rect: QRectF, font: QFont) -> str:
@@ -277,8 +307,6 @@ class FlowScene(QGraphicsScene):
         for n in self.flow.nodes:
             item = NodeItem(n, self._interactive)
             item.moved.connect(self._on_moved)
-            item.edit_requested.connect(self.node_activated.emit)
-            item.clicked.connect(self.node_clicked.emit)
             self.addItem(item)
             self.nodes[n.id] = item
         for e in self.flow.edges:
@@ -292,6 +320,29 @@ class FlowScene(QGraphicsScene):
             self.edges.append(item)
         self.setSceneRect(self.itemsBoundingRect().adjusted(
             -MARGIN, -MARGIN, MARGIN, MARGIN))
+
+    def defer(self, signal_name: str, *args):
+        """把訊號延到事件迴圈的下一輪再送。
+
+        **這是整個編輯器最重要的一行防護。** 接收端會 `rebuild()`，
+        而 rebuild 會 delete 掉發出訊號的那個 item；直接 emit 等於在
+        item 自己的事件處理途中把它砍掉，回到 Qt 手上就是 RuntimeError。
+        延後之後，滑鼠事件已經完整結束，scene 重建才發生。
+
+        `try/except RuntimeError` 是因為 scene 本身也可能先被關掉
+        （使用者按 Esc 關對話框），那時候什麼都不必做。
+        """
+        sig = getattr(self, signal_name, None)
+        if sig is None:
+            return
+
+        def fire():
+            try:
+                sig.emit(*args)
+            except RuntimeError:
+                pass                              # scene 已經被關掉了
+
+        QTimer.singleShot(0, fire)
 
     def _bow_for(self, src: NodeItem, dst: NodeItem) -> float:
         """直線會穿過第三個節點就回一個弧度，否則 0。
@@ -326,7 +377,10 @@ class FlowScene(QGraphicsScene):
         if self._interactive:
             for it in self.items(e.scenePos()):
                 if isinstance(it, EdgeItem):
-                    self.edge_activated.emit(it.edge.src, it.edge.dst)
+                    # 同樣要延後：`_relabel_edge` 會開 QInputDialog（巢狀
+                    # 事件迴圈）然後 rebuild，直接 emit 等於在事件處理途中
+                    # 把 `it` 砍掉。
+                    self.defer("edge_activated", it.edge.src, it.edge.dst)
                     e.accept()
                     return
         super().mouseDoubleClickEvent(e)

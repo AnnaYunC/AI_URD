@@ -19,14 +19,14 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
  
 ---
  
-## 0.1 現在走到哪裡（2026-08-31 交接快照）
+## 0.1 現在走到哪裡（2026-09-02 交接快照）
 
 **接手第一件事：跑一次驗收,確認你拿到的是綠的。**
 
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 313 / 313
+python tools/selfcheck.py            # 應該是 327 / 327
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -54,6 +54,30 @@ python main.py --provider tgenie --selftest
 
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-02 這一輪做了什麼（**第一次公司實測的回歸**）
+
+使用者帶著 `docs/公司環境驗收清單.md` 進公司跑了第一次真實 t-Genie。
+**前四項通過，後四項 NG。** 這一輪處理的就是那四項，全部已修並在開發機
+驗證（含負向控制）。
+
+| 現場回報 | 一句話根因 | 狀態 |
+|---|---|---|
+| 想改回預設模型，Opus 一次要跑 20 分鐘 | 取捨：品質沒有輸，但等待本身是可用性問題 | `preferred_model` 留空（§5.4） |
+| 跑完停在 pipeline 畫面，要人自己點 URD | `_on_finished()` 沒有換頁 | 自動進工作台（§8） |
+| 按「連線」整個工具跳掉 | 在 item 的滑鼠事件裡 emit，接收端 rebuild 把它 delete 掉 | `FlowScene.defer()`（§7.1） |
+| 不是所有流程圖都變成圖片 | 解析器不認得 AI 常寫的 Mermaid 方言，失敗後**靜默**退回原始碼 | 補方言 ＋ log warn（§7.1、§8） |
+| PDF 圖片跑版 | `<img>` 只給 width，QTextDocument 用原圖高度；而 640 比 A4 可印寬度還寬 | 寬高成對 ＋ 寬度跟著紙走（§8） |
+| `--cleanup` 數字全對卻一個都沒刪掉 | 三步全程盲點，失敗沒有任何線索 | 每步驗證 ＋ `_delete_diagnosis()`（§5.5） |
+
+**`--cleanup` 是唯一沒有真正修好的一項**，因為根因只有在公司環境看得到。
+改的是「讓下一次進公司就能定案」：每一步都先確認前一步成功才往下走
+（不再盲點，避免誤刪），失敗時把列內每個可點元件「距離行右緣多少 px」
+印出來 —— 那正好就是 `menu_dx_from_right` / `confirm_dx_from_right` 要填的值。
+
+順帶補了兩個一直存在但沒人發現的洞：**PDF 與 Export 預覽從來沒有畫過
+需求層級的流程圖**（Markdown / HTML / DOCX 三種都有），以及
+**個人覆寫設定檔會讓改設定完全沒有效果**（`--reset-config` ＋ selftest 印來源）。
 
 ### 2026-08-31 這一輪做了什麼（UI 可讀性與版面）
 
@@ -87,23 +111,27 @@ python main.py --provider tgenie --selftest
 流程圖編輯器、參考附件的七種格式（含使用者機器上的真實 xlsx / pptx / pdf / docx）、
 四個縮放級距、個資遮罩的反向驗證。
 
-**已實作但完全沒被驗證過**：`ai/tgenie.py` 的每一行。開發機連不到 t-Genie，
-所以真實 AI 的行為（提示詞遵守度、selector 是否還有效、模型是否被重設）
-一項都沒驗過。§9「進公司環境的第一次執行順序」寫了該怎麼一步一步驗。
+**已在公司環境跑過（2026-09-02，真實 t-Genie）**：`--selftest` 全綠、
+一份短逐字稿走完八個步驟（約 20 分鐘）、同一份跑兩次 Coverage 59 vs 60
+（本地計算，差異來自兩次生成的 URD 不同，不是評分不穩）。
+**`ai/tgenie.py` 因此不再是「完全沒被驗證過」** —— 送出、完成判定、
+模型選擇、SSO session 都真的動過了。
 
-**特別要留意的三處未驗證**（都屬於「模型到底聽不聽話」，本地擋得住後果，
-但擋不住品質下降 —— 只有在公司跑過才知道）：
+**仍然沒被驗證過**：
 
-1. `p1_extract_doc.md` 要求 AI「痛點與需求一律留空陣列」。
-   本地有 `_strip_doc_wants()` 把關（§4.1b），但**AI 到底聽不聽話還不知道**。
-   第一次真跑完，去 `runs/<ts>/` 看 `p1_extract_doc_*_response.txt`。
-2. `p3b_narrative.md` 對流程圖新增了六條規則（節點是動作不是東西、
-   判斷點寫問句、重做迴圈要畫回去、起訖要有意義的名字…）。
-   起訖節點本地有 `engine._normalize_flows()` 補所以一定會有，
-   **但「AI 自己畫了沒有、名字取得好不好」只能看 response**。
+1. **`--cleanup` 的刪除路徑**。探測數字全對（「標題含標記者」＝「可定位的列數」）
+   但一個都沒刪掉。已改成每步驗證＋失敗時印出該改哪個偏移量（§5.5），
+   **但正確的數值只有在公司量得到**。
+2. **這一輪所有的修復**。連線當機、Mermaid 方言、PDF 圖片、自動進工作台
+   四項都只在開發機驗過（含負向控制）；真實 AI 產出的 Mermaid 會不會又出現
+   沒見過的方言，要跑過才知道 —— 現在至少會 log 一則 warn 告訴你。
+3. `p1_extract_doc.md` 的「痛點與需求一律留空陣列」。本地有
+   `_strip_doc_wants()` 把關（§4.1b），但**AI 聽不聽話還沒看過 response**。
+4. `p3b_narrative.md` 的流程圖六條規則。起訖節點本地一定會補，
+   **但「AI 自己畫了沒有、名字取得好不好」只能看 response**；
    log 出現「流程圖補上 N 個起訖節點」就代表 AI 沒自己畫。
-3. Teams 逐字稿的 `<v Speaker>` 解析只在合成樣本上驗過，
-   還沒拿真的 Teams 匯出 `.vtt` 跑過。
+5. Teams 逐字稿的 `<v Speaker>` 解析只在合成樣本上驗過。
+6. **Windows 打包**（§10 第 1 項，beta 唯一阻塞項）。
 
 ### 下一步
 
@@ -111,10 +139,14 @@ python main.py --provider tgenie --selftest
 這個新相依（已加進 `.spec` 的 hiddenimports，但沒在乾淨機器驗過）。
 那件事只能在公司環境做。其餘待辦見 §10，沒有一項是阻塞的。
 
+**進公司時帶三件事回來**（都只有使用者拿得到，比繼續猜有價值得多）：
+
+1. `--cleanup` 失敗時 log 裡那一段 `dx=...` 的清單 —— 有了它就能一次定案。
+2. 一份真實長度的逐字稿跑出來的 URD。目前所有版面數字都是拿 mock 的
+   **6 條需求**量的，真實 URD 可能 20 條，捲動與列高是完全不同的問題。
+3. 真實（或去識別化）的 Teams `.vtt` 匯出檔。
+
 視覺取捨已全數定案並實作（白色頁面、需求清單兩行摘要），見 §6.5b。
-**下一輪最有價值的不是繼續改版面，是拿真實素材跑一次** —— 目前所有版面
-數字都是拿 mock 的 6 條需求量的，真實 URD 可能 20 條，捲動與列高的行為
-會完全不同。缺的東西列在 §10 待辦的最後。
 
 ---
 
@@ -253,7 +285,7 @@ AST 掃描代替 —— 但要記得那條路徑因此完全沒被驗證過。
 ## 2. 檔案地圖
  
 ```
-main.py                 進入點；--provider mock|tgenie，--selftest
+main.py                 進入點；--provider mock|tgenie，--selftest / --report / --cleanup / --reset-config
 core/
   schema.py             資料模型 + SECTIONS 規格（權威定義，UI 由此驅動渲染）
   transcript.py         txt/vtt/docx 解析、行號、chunk、PII 遮罩
@@ -300,7 +332,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（313 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（327 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -633,13 +665,34 @@ launch = dict(channel=..., headless=...,
 啟用沙箱不只消除提示列，安全性也更好——用的是使用者自己的 Chrome，本來就該啟用。
 **不要用 `--disable-infobars`**，Chrome 早就忽略它了。
  
-### 5.4 模型選擇（`preferred_model`）
+### 5.4 模型選擇（`preferred_model`）—— **目前刻意留空**
  
-t-Genie 的預設模型是 Flash 等級（輕量快速），適合問答但不適合我們的任務 ——
-長逐字稿、嚴格 JSON 契約、逐字精確的引文，這些都吃模型能力。
-`config/tgenie_profile.json` 的 `preferred_model` 設為 `"Claude Opus 4.6"`。
+**現況（2026-09-02 公司實測後拍板）：`preferred_model` 設為空字串，
+程式完全不去動 t-Genie 的模型選擇。**
+
+原本指定 `"Claude Opus 4.6"`，理由是長逐字稿、嚴格 JSON 契約、逐字精確引文
+都吃模型能力。使用者實際兩邊跑過之後改回預設：產出品質沒有輸，而 Opus
+一次完整 pipeline 要 **20 分鐘**。取捨順序是可用性 > UI/UX > 功能完整性，
+一個每天要用的工具，二十分鐘的等待本身就是可用性問題。
+
+**要換回去只要改一個字串**，下面整套機制原封不動 —— 這一節講的是
+「填了值之後會發生什麼」，不是「一定要填」。
+
+#### 個人覆寫檔會讓你改了設定卻沒有效果
+
+這是換模型當下真的踩到的：`config/tgenie_profile.json` 改成空字串之後，
+程式仍然在切 Opus。因為個人覆寫檔（`%LOCALAPPDATA%\URD Studio\config\`）
+在第一次執行時就被種下，而載入是疊加式的 —— **個人檔說了算**。
+於是「我明明改了」與「程式沒變」同時為真，而且沒有任何錯誤訊息。
+
+兩道解法都已實作，缺一不可：
+
+* `TGenieConfig.provenance()` 把兩層各自的值與來源印出來，
+  `--selftest` 一定會印。看到「來自 個人覆寫 <- 這一份說了算」就知道原因。
+* `python main.py --reset-config` 一鍵還原（舊檔備份成 `.bak`，不直接刪 ——
+  裡面可能有使用者自己量過的 selector）。
  
-**最重要的一點：開新對話會整頁重新載入，模型被重設回預設值。**
+**填了值的話，最重要的一點：開新對話會整頁重新載入，模型被重設回預設值。**
  
 這是實測抓到的缺陷。`_select_model()` 若只在 `start()` 呼叫一次，
 則一次分析中只有第一則訊息用到指定的模型，
@@ -709,7 +762,21 @@ Delete），或前一步點 ⋮ 根本沒點中（往下點會落在**下一列�
 對話，且不可逆。所以走備援之前先確認畫面上真的有 Delete 元素
 （`delete_menu_item_text`），確認不了就放棄這一列。
 
-**每刪一次都驗證數量真的減少**，沒減少就停 —— 否則 selector 失準時會無限點擊。
+**每一步都要確認前一步真的成功，不准連續盲點。**
+2026-09-02 公司實測的症狀是：探測數字全對（「標題含標記者」＝「可定位的列數」），
+但一個都沒刪掉，而且**沒有任何線索**。三步全程盲點的話，失敗只會表現成
+「已刪除 0 個」。現在的規則是：
+
+* 點完 ⋮ 之後，`delete_menu` 與畫面上的 Delete **兩者都命中 0 就直接放棄這一列**
+  （代表 ⋮ 根本沒點中，再往下點會落到別的地方，而刪除不可逆）。
+* 點完 Delete 之後，**選單必須關掉**才准按確認鍵。還開著代表沒點中，
+  這時候往 `x = right - 62` 盲點，落點可能在下一列對話上。
+* 失敗時呼叫 `_delete_diagnosis()`：印出刪除步驟的 trace，
+  以及列內每一個可點元件「距離行右緣多少 px」—— 那正好就是
+  `menu_dx_from_right` / `confirm_dx_from_right` 要填的值。
+  它只在**已經放棄這一列之後**才跑，因為掃描 DOM 會破壞 hover 狀態。
+
+**每刪一次也要驗證數量真的減少**，沒減少就停 —— 否則 selector 失準時會無限點擊。
 每一輪都要**重新查詢**對話列：刪掉一列之後側欄會重排，舊的 locator handle
 會指向錯的元素。
 
@@ -1101,11 +1168,13 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 
 | 主題 | 決定 |
 |---|---|
+| 方言容忍 | AI 寫得出來的 Mermaid 比想像的多樣：`A --> B --> C` 鏈式、`;` 分隔、省略方向、`[/…/]`／`{{…}}`／`>…]` 形狀、節點文字裡的 `<br/>`。**這些全部要吃下來**（`_split_statements` / `_split_chain` / `_WRAPS`）—— 少吃一種，那張圖就在匯出裡變成一段程式碼，而且不拋錯、沒有 log。2026-09-02 公司實測回報的「不是所有的流程圖都轉成圖片」就是這個 |
 | 解析不了時 | `parse()` 回 `None`，**呼叫端一律退回純文字**。AI 偶爾會產 `subgraph`，那時候寧可讓人用文字改，也不能把看不懂的內容吃掉 —— 那是資料遺失 |
 | 分層排版 | 流程圖幾乎一定有回邊（`D -- 否 --> B` 的重做迴圈）。先 DFS 找出回邊並在分層時忽略，否則最長路徑會無限遞迴 |
 | 長鏈折行 | AI 產的 as-is 常是 9–12 個節點的長鏈，不折行會排成 2000px 寬的一直線。`WRAP_RANKS=4` 折成格狀，而且**蛇行**（偶數帶由左而右、奇數帶由右而左），折行處才會是短的垂直跳接而不是橫跨整張圖的對角線 |
 | 已排好的位置 | `auto_layout()` 只動 `placed=False` 的節點。使用者拖過的位置不能因為多加一個節點就被打亂 —— 那會讓人不敢碰編輯器 |
 | 連線繞行 | 直線會穿過第三個節點時改走弧線。判斷用**實際幾何**（`_bow_for`）而不是「是不是回邊」：使用者拖動之後，原本安全的直線也可能開始穿過別人 |
+| 事件安全 | **絕對不要在 item 的滑鼠事件裡直接 emit 訊號。** 接收端做完事都會 `rebuild()`，而 rebuild 的第一步 `scene.clear()` 會 delete 掉正在處理那個事件的 item —— 控制權回到 Qt 就是 `RuntimeError: wrapped C/C++ object of type NodeItem has been deleted`，整個程式當場結束。一律走 `FlowScene.defer()`（`QTimer.singleShot(0)`），而且點擊在**放開**時才算數 |
 | 互動方式 | 連線做成**模式**（按「連線」→ 點起點 → 點終點），不做拖曳端點。使用者是 HR，拖端點在觸控板上很難拉準，失敗時又沒有提示 |
 | Undo | 用整份序列化的字串當快照。節點數不多（實測 8–12），比維護命令物件簡單，而且**不可能有漏記錄的操作** |
 | 匯出 | Markdown 保留 Mermaid 原始碼（GitHub 會自己渲染）；HTML / DOCX / PDF 內嵌 PNG。PDF 走 `to_qt_preview`，實測 **QTextDocument 吃 data URI 的 `<img>`**，不必註冊 resource |
@@ -1137,6 +1206,12 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | QComboBox / QDateEdit 下拉箭頭出現殘影方塊 | `image: none` 單獨使用無效 | 需搭配 `width: 0px; height: 0px;` 再用 border 畫三角形 |
 | 真實文字被當成 placeholder 顯示成灰色 | QSS 寫了 `QLineEdit[placeholderText] { color: ... }`，該選擇器會命中所有設過 placeholder 的輸入框 | 移除該規則 |
 | 換了分頁順序之後 UI 停在錯的分頁、截圖檔名與內容對不上、縮放稽核漏掉一整頁（三者都不報錯） | `setCurrentIndex(1)` 這種字面索引，以及 `tools/` 裡各自寫死的 `TAB_* = 0, 1, 2, 3` | 一律 `setCurrentWidget(widget)`；selfcheck 加「分頁順序與索引」契約檢查 |
+| 按下流程圖編輯器的「連線」就整個程式跳掉 | `NodeItem.mousePressEvent` 先 `emit` 再呼叫 `super()`；接收端 `_on_node_clicked` 會 `_reload_scene()` -> `scene.clear()` 把 `self` delete 掉，回到 `super().mousePressEvent(e)` 時底層物件已經不存在 | 訊號改由 `FlowScene.defer()` 延到事件迴圈下一輪送出，並改在 `mouseReleaseEvent` 判定（超過 `CLICK_SLOP` 當拖曳）。`tools/uitest_flow.test_link_mode` 走真實的 `QTest.mouseClick` —— 直接呼叫 `_on_node_clicked` 那條捷徑永遠重現不了這個 bug |
+| 匯出裡有些流程圖是圖、有些是一段 Mermaid 程式碼 | `parse()` 不認得 AI 常寫的方言（`A --> B --> C`、`;` 結尾、省略方向、`[/…/]`），回 `None` 之後**匯出靜默退回原始碼**：不拋錯、沒有 log、畫面一切正常 | 解析器補上這些方言；`engine._normalize_flows()` 在解析失敗時 log 一則 warn 並列出是哪些欄位 —— 那是唯一會發現這件事的管道 |
+| PDF 裡的流程圖被縱向拉長、右半邊被裁掉 | 兩個原因疊在一起：`<img>` 只給 `width` 時 **QTextDocument 用的是原圖的像素高度**（不是按比例縮放）；而 640 又比 A4 扣掉邊界後的約 500pt 寬 | `flow_image.png_sized()` 回傳實際像素尺寸，`_qt_flow()` 同時寫入 width 與 height，寬度上限由呼叫端給 —— `pdf_writer` 從 `printer.pageRect()` 算，畫面預覽用 `QT_FLOW_W` |
+| PDF 與 Export 預覽少了需求層級的流程圖 | `to_qt_preview()` 的需求細節區塊根本沒有處理 `r.flow_mermaid`，而 Markdown / HTML / DOCX 三種都有 —— 典型的「四份輸出漏一份」 | 補上，並在 `uitest_flow` 數每一種格式的圖片數 |
+| pipeline 跑完停在 Processing 頁，要再按一次才進工作台 | `_on_finished()` 只做了`set_ready()` 與 `_load_project()`，沒有換頁 | 自動 `_goto(PAGE_WORKBENCH)`；**但有分頁載入失敗時留在原地** —— 那些錯誤訊息只印在 Processing 的 log 裡，自動切走等於把唯一的線索藏起來 |
+| 改了 `config/tgenie_profile.json` 但程式行為完全沒變 | 個人覆寫檔在第一次執行就被種到 `%LOCALAPPDATA%`，而載入是疊加式的：個人檔說了算。「我改了」與「沒生效」同時為真且無任何訊息 | `TGenieConfig.provenance()` 把兩層的值與來源印進 `--selftest`；`main.py --reset-config` 一鍵還原（備份 .bak）|
 | 第一個分頁標籤左緣被切 | QTabBar 預設貼齊左緣；選中態加粗後寬度超出預算 | `QTabWidget::tab-bar { left: 20px; }`，且選中態不加粗（用顏色與底線表示） |
 | Transcript 行號欄佔掉半個畫面 | HTML table 自動配寬 | 第一欄 `width="58"`、第二欄 `width="100%"` |
 | Chrome 頂端出現「不受支援的命令列旗標」 | Playwright `chromium_sandbox` 預設 False，自動加 `--no-sandbox` | `chromium_sandbox=True` + `ignore_default_args=["--enable-automation"]` |
@@ -1176,7 +1251,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（313 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（327 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1284,12 +1359,17 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 跑完看 `runs/<timestamp>/` 裡的 prompt 與 response 是否合理。
 
 ```
-3. python main.py --cleanup
+3. python main.py --cleanup     # 看完探測結果與 dx 清單再決定
 ```
 
 **最後才做，而且先看它印的探測結果。** 確認「標題含標記者」與
 「可定位的列數」兩個數字**相等**再讓它真的刪。不相等代表定位條件有偏差，
 而刪除不可逆（§5.5）。
+
+**2026-09-02 實測：兩個數字相等，但一個都沒刪掉。** 所以現在還要看
+log 裡那一段 `--- 列內可點元件（dx = 距離行右緣） ---`：把它整段貼回來，
+就能一次校正 `menu_dx_from_right` 與 `confirm_dx_from_right`。
+在那之前 `auto_delete_conversations` 一律維持 `false`。
 
 ```
 4. build.bat（打包）

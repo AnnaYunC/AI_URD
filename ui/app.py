@@ -271,10 +271,21 @@ class MainWindow(QMainWindow):
             self.worker = None
 
     def _on_finished(self, project: Project):
+        """跑完就**自動進工作台**，不要停在 Processing 頁等使用者按按鈕。
+
+        一次分析要十幾到二十分鐘，使用者不會盯著看。回到位子上看到一頁
+        綠色的「Ready」而東西在別的地方，等於多一個沒有理由的步驟 ——
+        而這個工具賣的就是「今天就能拿去用」。
+
+        唯一的例外是有分頁載入失敗：那些訊息只印在 Processing 的 log 裡，
+        自動切走就等於把唯一的錯誤訊息藏起來。那時候留在原地，
+        「進入工作台」的按鈕仍然在。
+        """
         self._stop_thread()
         self.project = project
         self.processing.set_ready()
-        self._load_project()
+        if not self._load_project():
+            self._goto(PAGE_WORKBENCH)
 
     def _on_failed(self, msg: str):
         self._stop_thread()
@@ -287,10 +298,14 @@ class MainWindow(QMainWindow):
         每個分頁各自 try/except：pipeline 已經跑了十幾分鐘且結果早已存檔，
         不該因為某一個分頁的渲染錯誤就讓整個視窗掛掉、使用者什麼都看不到。
         失敗的分頁會在 Processing 的 log 留下訊息，其餘照常可用。
+
+        回傳有幾個分頁載入失敗 —— 呼叫端要靠它決定「跑完之後要不要
+        自動切到工作台」：有錯誤訊息時留在 Processing 頁，使用者才看得到。
         """
         if not self.project:
-            return
+            return 0
         doc = self.project.doc
+        failed = 0
         for name, fn in (
                 ("AI Analysis", lambda: self.tab_analysis.set_document(doc)),
                 ("URD", lambda: self.tab_urd.set_document(doc)),
@@ -299,6 +314,7 @@ class MainWindow(QMainWindow):
             try:
                 fn()
             except Exception as e:                              # noqa: BLE001
+                failed += 1
                 self.processing.append_log(
                     "error", tr("%s 分頁載入失敗：%s: %s") % (name, type(e).__name__, e))
         # 沒有訪談逐字稿時，主產出是訪談大綱（在 AI Analysis 分頁），
@@ -314,6 +330,7 @@ class MainWindow(QMainWindow):
         self.top.btn_save.setVisible(True)
         self.top.btn_new.setVisible(True)
         self._on_tab_changed(0)
+        return failed
 
     def eventFilter(self, obj, ev):
         if obj is getattr(self, "tabs", None) and ev.type() in (

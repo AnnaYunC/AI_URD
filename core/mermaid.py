@@ -43,26 +43,54 @@ _SHAPE_WRAP = {
 
 _LAYOUT_PREFIX = "%% urd-layout:"
 
-_HEADER_RE = re.compile(r"^\s*(?:flowchart|graph)\s+([A-Za-z]{2})\s*$", re.I)
+# 方向可以省略（`flowchart` 單獨一行是合法的），行尾的 `;` 也是合法的。
+# 早期版本兩者都不收，而**第一行不認得就整份放棄** —— 症狀是使用者在匯出裡
+# 看到一段 Mermaid 原始碼而不是圖，畫面上一切正常、沒有任何錯誤訊息。
+_HEADER_RE = re.compile(r"^\s*(?:flowchart|graph)(?:\s+([A-Za-z]{2}))?\s*;?\s*$", re.I)
 _LAYOUT_RE = re.compile(r"^\s*%%\s*urd-layout:\s*(.*)$", re.I)
 _COMMENT_RE = re.compile(r"^\s*%%")
-_IGNORABLE_RE = re.compile(r"^\s*(classDef|class|style|linkStyle|click)\b", re.I)
+_IGNORABLE_RE = re.compile(r"^\s*(classDef|class|style|linkStyle|click|direction)\b", re.I)
 # subgraph / end 目前不支援。碰到就整份放棄，交回文字編輯。
 _UNSUPPORTED_RE = re.compile(r"^\s*(subgraph|end)\b", re.I)
 
-_ID = r"[A-Za-z_][\w\-]*"
+_ID = r"[A-Za-z0-9_][\w\-]*"
+
+# 節點宣告的包裝。**順序就是比對順序，長的必須排在短的前面** ——
+# `\[.*?\]` 會把 `[/文字/]` 整段吃掉，斜線就變成節點文字的一部分。
+_WRAPS = (
+    (SHAPE_TERMINAL, "(((", ")))"),
+    (SHAPE_TERMINAL, "([", "])"),
+    (SHAPE_STEP, "[[", "]]"),
+    (SHAPE_STEP, "[(", ")]"),
+    (SHAPE_STEP, "{{", "}}"),
+    (SHAPE_STEP, "[/", "/]"),
+    (SHAPE_STEP, "[/", "\\]"),
+    (SHAPE_STEP, "[\\", "/]"),
+    (SHAPE_STEP, "[\\", "\\]"),
+    (SHAPE_STEP, ">", "]"),
+    (SHAPE_DECISION, "{", "}"),
+    (SHAPE_TERMINAL, "((", "))"),
+    (SHAPE_STEP, "[", "]"),
+    (SHAPE_TERMINAL, "(", ")"),
+)
 
 # A[文字] / B{文字} / C([文字]) / D（只有 id）
 _NODE_DECL_RE = re.compile(
-    r"^(%s)\s*(\(\[.*?\]\)|\[\[.*?\]\]|\[\(.*?\)\]|\[.*?\]|\{.*?\}|\(\(.*?\)\)|\(.*?\))?$" % _ID)
+    r"^(%s)\s*(%s)?$"
+    % (_ID, "|".join("%s.*?%s" % (re.escape(o), re.escape(c))
+                     for _s, o, c in _WRAPS)))
 
-# 連線：A -- 標籤 --> B  /  A -->|標籤| B  /  A --> B  /  A -.-> B  /  A === B
-_LINK_RE = re.compile(
-    r"^(?P<src>.+?)\s*"
-    r"(?:--\s*(?P<lab1>[^-|>]+?)\s*)?"
-    r"(?P<arrow>-{2,3}>|-\.->|={2,3}>|-{3}|===)"
-    r"(?:\|(?P<lab2>[^|]*)\|)?"
-    r"\s*(?P<dst>.+)$")
+# 連線的箭頭本體。帶標籤的形式必須先試 —— `-- 是 -->` 的前兩個字元
+# 也符合無標籤的 `--`，先試短的會把標籤留在節點文字裡。
+_ARROW_LABELLED_RE = re.compile(
+    r"-{2}\s*(?P<lab>[^>|]*?)\s*-{2,3}>"        # A -- 是 --> B / A--是-->B
+    r"|-\.\s*(?P<lab2>[^>|]*?)\s*\.-*>"         # A -. 否 .-> B
+    r"|={2}\s*(?P<lab3>[^>|]*?)\s*={2,3}>")     # A == 是 ==> B
+_ARROW_PLAIN_RE = re.compile(r"-{2,3}>|-\.-*>|={2,3}>|-{3,}|={3,}")
+_ARROW_PIPE_RE = re.compile(r"\s*\|(?P<lab>[^|]*)\|")
+
+# 這幾個字元開頭代表「連線可能從這裡開始」，掃描時才需要停下來試。
+_LINK_LEAD = "-="
 
 
 @dataclass
@@ -123,24 +151,108 @@ class Flow:
 # --------------------------------------------------------------------------
 # 解析
 # --------------------------------------------------------------------------
+_BR_RE = re.compile(r"<br\s*/?>", re.I)
+
+
 def _unwrap(raw: str) -> Tuple[str, str]:
     """把 `[文字]` 這種包裝拆成 (形狀, 文字)。"""
     raw = raw.strip()
-    for shape, (o, c) in (
-            (SHAPE_TERMINAL, ("([", "])")),
-            (SHAPE_DECISION, ("{", "}")),
-            (SHAPE_STEP, ("[[", "]]")),
-            (SHAPE_STEP, ("[(", ")]")),
-            (SHAPE_TERMINAL, ("((", "))")),
-            (SHAPE_STEP, ("[", "]")),
-            (SHAPE_TERMINAL, ("(", ")")),
-    ):
+    for shape, o, c in _WRAPS:
         if raw.startswith(o) and raw.endswith(c) and len(raw) >= len(o) + len(c):
             text = raw[len(o):-len(c)].strip()
             if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
                 text = text[1:-1]
-            return shape, text
+            # AI 很愛在節點文字裡用 <br/> 折行。畫在 QGraphicsScene 上它是
+            # 五個沒有意義的字元，而節點寬度固定 —— 留著就等於把文字擠掉。
+            return shape, _BR_RE.sub(" ", text).strip()
     return SHAPE_STEP, raw
+
+
+def _split_statements(line: str) -> List[str]:
+    """把一行拆成多個敘述。Mermaid 允許用 `;` 分隔，也允許只當行尾符號。
+
+    要避開節點文字裡的 `;`，所以掃描時追蹤括號深度與引號。
+    """
+    out, buf, depth, quote = [], [], 0, ""
+    for ch in line:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in "\"'":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif ch == ";" and depth == 0:
+            out.append("".join(buf).strip())
+            buf = []
+            continue
+        buf.append(ch)
+    out.append("".join(buf).strip())
+    return [s for s in out if s]
+
+
+def _split_chain(stmt: str) -> Optional[List]:
+    """把 `A --> B -- 是 --> C` 拆成 [節點, 標籤, 節點, 標籤, 節點]。
+
+    回 None 代表這一段裡沒有連線（呼叫端當成單純的節點宣告處理）。
+
+    **AI 產出的長鏈一定要支援。** 舊版只認得單一條連線，
+    `A --> B --> C` 會把 `B --> C` 整段當成一個節點 id 去比對、比對不到，
+    然後整張圖放棄解析 —— 使用者拿到的是一段程式碼而不是流程圖。
+    """
+    parts: List = []
+    buf: List[str] = []
+    depth, quote, i, n = 0, "", 0, len(stmt)
+    while i < n:
+        ch = stmt[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in "\"'":
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in "([{":
+            depth += 1
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ")]}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+            i += 1
+            continue
+        if depth == 0 and ch in _LINK_LEAD:
+            m = _ARROW_LABELLED_RE.match(stmt, i) or _ARROW_PLAIN_RE.match(stmt, i)
+            if m:
+                label = ""
+                if m.re is _ARROW_LABELLED_RE:
+                    label = (m.group("lab") or m.group("lab2")
+                             or m.group("lab3") or "").strip()
+                j = m.end()
+                pipe = _ARROW_PIPE_RE.match(stmt, j)
+                if pipe:
+                    label = label or (pipe.group("lab") or "").strip()
+                    j = pipe.end()
+                parts.append("".join(buf).strip())
+                parts.append(label)
+                buf = []
+                i = j
+                continue
+        buf.append(ch)
+        i += 1
+    if not parts:
+        return None
+    parts.append("".join(buf).strip())
+    return parts
 
 
 def _parse_endpoint(flow: Flow, chunk: str) -> Optional[str]:
@@ -186,26 +298,32 @@ def parse(text: str) -> Optional[Flow]:
                 continue
             # 第一行不是 flowchart/graph 就不是我們認得的圖
             return None
-        if _UNSUPPORTED_RE.match(line) or _IGNORABLE_RE.match(line):
-            # style / classDef 可以忽略；subgraph 會改變語意，不能忽略。
-            if _UNSUPPORTED_RE.match(line):
-                return None
-            continue
 
-        link = _LINK_RE.match(line)
-        if link:
-            src = _parse_endpoint(flow, link.group("src"))
-            dst = _parse_endpoint(flow, link.group("dst"))
-            if not src or not dst:
+        for stmt in _split_statements(line):
+            if _UNSUPPORTED_RE.match(stmt):
+                # subgraph 會改變語意，不能忽略 —— 寧可退回文字編輯，
+                # 也不要把看不懂的結構默默吃掉一半（§10 第 9 項）。
                 return None
-            label = (link.group("lab1") or link.group("lab2") or "").strip()
-            if not flow.has_edge(src, dst):
-                flow.edges.append(Edge(src=src, dst=dst, label=label))
-            continue
+            if _IGNORABLE_RE.match(stmt):
+                continue          # style / classDef 只影響外觀，忽略不掉內容
 
-        if _parse_endpoint(flow, line):
-            continue
-        return None
+            chain = _split_chain(stmt)
+            if chain is not None:
+                ids = []
+                for k in range(0, len(chain), 2):
+                    nid = _parse_endpoint(flow, chain[k])
+                    if not nid:
+                        return None
+                    ids.append(nid)
+                for k in range(len(ids) - 1):
+                    src, dst, label = ids[k], ids[k + 1], chain[k * 2 + 1]
+                    if not flow.has_edge(src, dst):
+                        flow.edges.append(Edge(src=src, dst=dst, label=label))
+                continue
+
+            if _parse_endpoint(flow, stmt):
+                continue
+            return None
 
     if not seen_header:
         return None
