@@ -216,7 +216,11 @@ def build_report(name=None) -> tuple:
     ts = os.path.basename(run_dir)
     files = sorted(os.listdir(run_dir))
 
+    from core.version import stamp
+    # 版本戳記要在最前面：報告不說自己是哪一版產生的，回報的人與看報告的人
+    # 就會對著不同的程式碼討論同一段輸出（2026-09-02 為此白跑了一趟）。
     L = ["# URD Studio 執行診斷報告", "",
+         stamp(), "",
          "執行時間　`%s`　·　落盤檔案 %d 個" % (ts, len(files)), ""]
 
     # --- 1 提示詞版本 ---

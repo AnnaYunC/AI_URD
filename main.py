@@ -54,6 +54,8 @@ def _diagnostic(args) -> int:
         subtitle = "全部 OK 才代表可以正式使用。" if ok else "有 NG 項目，請見下方訊息。"
         path = ""
 
+    from core.version import stamp
+    text = "%s\n\n%s" % (stamp(), text)
     print(text)
     w_diagnostic.show(title, subtitle, text, path)
     return 0
@@ -84,7 +86,11 @@ def _cleanup(args) -> int:
     # 於是 `_delete_one` 每一步的 trace、以及「刪除失敗，停止清理：…」整段
     # 診斷**全部被丟掉** —— 使用者看到的只有「已刪除 0 個」。
     # 2026-09-02 就是這樣白跑了一趟：程式其實知道原因，只是沒有地方講。
-    lines = []
+    # 版本戳記放**第一行**。診斷輸出如果不說自己是哪一版產生的，
+    # 回報的人與看報告的人就會對著不同的程式碼討論同一段輸出
+    # （2026-09-02 的 --cleanup 除錯為此白跑了一趟）。
+    from core.version import stamp
+    lines = [stamp(), ""]
     prov = build_provider(args.provider,
                           on_log=lambda lv, msg: lines.append("[%s] %s" % (lv, msg)))
     if not hasattr(prov, "cleanup_conversations"):
@@ -160,8 +166,9 @@ def _reset_config() -> int:
     """
     import shutil
     from core.project import resource_path, user_config_dir
+    from core.version import stamp
 
-    lines = ["個人設定目錄：%s" % user_config_dir()]
+    lines = [stamp(), "", "個人設定目錄：%s" % user_config_dir()]
     for name in CONFIG_FILES:
         dst = os.path.join(user_config_dir(), name)
         src = resource_path("config", name)

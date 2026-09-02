@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 345 / 345
+python tools/selfcheck.py            # 應該是 350 / 350
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -320,6 +320,7 @@ core/
   mermaid.py            流程圖：Mermaid 解析 / 序列化 / 自動排版（§7.1）
   completeness.py       本地決定性完整度統計
   project.py            .urdproj 讀寫、app_dir / workspace / runs
+  version.py            版本戳記（每份診斷輸出的第一行）
 ai/
   contract.py           哨兵 JSON 契約 + parse + repair
   provider.py           AIProvider 抽象、MockProvider、build() 工廠
@@ -355,7 +356,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（345 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（350 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1353,7 +1354,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（345 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（350 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1482,6 +1483,24 @@ log 裡那一段 `--- 列內可點元件（dx = 距離行右緣） ---`：把它
 `dist\URD_Studio\_internal\playwright\driver\` 要存在，
 且**必須拿到沒裝 Python 的機器上測**——開發機上的 exe 會意外借用本機環境，
 看不出真正的缺件。
+
+### 每一份診斷輸出的第一行都是版本戳記
+
+`core/version.py` 的 `stamp()`，出現在 `--selftest` / `--report` /
+`--cleanup` / `--reset-config` 的第一行，以及每一次 pipeline 的 ACTIVITY
+第一行。內容是 `BUILD` 字串加上 `.git/HEAD` 的短碼（打包後沒有 .git，
+就只有 BUILD）。
+
+**為什麼值得為這件事寫一個模組**：2026-09-02 除錯 `--cleanup` 時，
+使用者回傳的診斷輸出裡每一行都在描述一個已經被改掉的行為，而要從輸出的
+**措辭**反推「那是舊版跑的」花了一整輪往返。開發機在這裡、公司環境在那裡，
+中間隔著一次 `git pull` —— 診斷輸出如果不說自己是哪一版產生的，
+兩邊就會對著不同的程式碼討論同一段輸出。
+
+`BUILD` 是手動維護的，**每次要請使用者拉新版之前就往上加一號**，
+`BUILD_NOTE` 寫一句「這一批修了什麼」讓使用者對得起來。
+自動從 git 取在打包後拿不到（dist 裡沒有 .git），而 `git` 也不保證在
+PATH 上；改一行字串沒有任何依賴。
 
 ### 交接與開新對話：`tools/bundle.py`
  

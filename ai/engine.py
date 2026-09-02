@@ -360,6 +360,10 @@ class PipelineWorker(QObject):
     def run(self):
         try:
             self.run_dir = proj.new_run_dir()
+            # 每一次執行的 ACTIVITY 第一行就是版本。使用者回報問題時貼的
+            # 通常是這一段，有了它才不會拿舊版的行為來討論新版的程式碼。
+            from core.version import stamp
+            self.log.emit("info", stamp())
             # 路徑一定要寫成絕對路徑，而且講清楚它不在程式目錄 ——
             # 可寫資料一律走 user_dir()（鐵則 8），但使用者只會去程式旁邊找。
             self.log.emit("info", "執行紀錄（不在程式目錄，按下方「開啟執行紀錄」）：%s"
