@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 339 / 339
+python tools/selfcheck.py            # 應該是 342 / 342
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -354,7 +354,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（339 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（342 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -814,6 +814,17 @@ Delete），或前一步點 ⋮ 根本沒點中（往下點會落在**下一列�
   （代表 ⋮ 根本沒點中，再往下點會落到別的地方，而刪除不可逆）。
 * 點完 Delete 之後，**選單必須關掉**才准按確認鍵。還開著代表沒點中，
   這時候往 `x = right - 62` 盲點，落點可能在下一列對話上。
+* **確認鍵先量再點。** 舊版一律盲點 `right - confirm_dx_from_right`（62px），而那個數字是某一次視窗寬度下量出來的 —— 側欄寬度、縮放或
+  前端改版動一點它就落在空白處，而畫面上什麼都不會發生。
+  `_row_hotspots()` 在滑鼠留在列上的情況下用 `bounding_box()` 量出列內
+  真正的小圖示（✓ 在左、✗ 在右，取最左邊），量不到才退回固定位移。
+  `bounding_box()` 不移動滑鼠，所以 hover 保得住 —— 會弄掉 hover 的是
+  `page.evaluate` 與 `locator.click()`。
+* **每一步都留一張截圖**（`user_dir()/cleanup_debug/<時間戳>/`）。
+  座標偏移是網站與視窗尺寸的函數，而開發機連不到 t-Genie；靠文字描述
+  來回猜要好幾趟，一張圖直接看得出 ⋮ 與 ✓ 在哪裡。
+  `--cleanup` 刪不掉時會**自動打開那個資料夾**，因為埋在幾十行輸出
+  中間的一行路徑沒有人會去翻。
 * 失敗時呼叫 `_delete_diagnosis()`：印出刪除步驟的 trace，
   以及列內每一個可點元件「距離行右緣多少 px」—— 那正好就是
   `menu_dx_from_right` / `confirm_dx_from_right` 要填的值。
@@ -1314,7 +1325,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（339 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（342 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

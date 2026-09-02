@@ -511,6 +511,8 @@ class TGenieProvider(AIProvider):
         cfg = self.cfg
         page = self._page
         trace = self._del_trace = []
+        if not getattr(self, "_debug_stamp", ""):
+            self._debug_stamp = time.strftime("%Y%m%d_%H%M%S")
         row_box = row.bounding_box()
         title_box = row.locator(cfg.conversation_title).first.bounding_box()
         if not row_box or not title_box:
@@ -523,9 +525,11 @@ class TGenieProvider(AIProvider):
 
         page.mouse.move(title_box["x"] + title_box["width"] / 2, cy)
         page.wait_for_timeout(700)
+        trace.append("hover 後截圖：%s" % (self._shoot("1_hover") or "（存不下來）"))
 
         page.mouse.click(right - cfg.menu_dx_from_right, cy)
         page.wait_for_timeout(800)
+        trace.append("點 ⋮ 後截圖：%s" % (self._shoot("2_menu") or "（存不下來）"))
 
         dot_x = right - cfg.menu_dx_from_right
         menu = page.locator(cfg.delete_menu)
@@ -578,10 +582,77 @@ class TGenieProvider(AIProvider):
                 "請調整 delete_menu_item_ratio（目前 %s）或備援落點。"
                 % (still, cfg.delete_menu_item_ratio))
 
-        confirm_x = right - cfg.confirm_dx_from_right
+        # --- 確認鍵：先量，量不到才用設定裡的固定位移 ---------------------
+        #
+        # 舊版一律盲點 `right - confirm_dx_from_right`（62px）。那個數字是
+        # 2026-08 在某一次的視窗寬度下量出來的，**只要側欄寬度、縮放或前端
+        # 改版動一點，它就會落在空白處** —— 而畫面上什麼都不會發生，
+        # 於是症狀就是「數字全對卻一個都沒刪掉」（2026-09-02 實測）。
+        #
+        # 這裡改成：滑鼠留在列上（hover 不能斷），用 bounding_box() 量出列內
+        # 真正可點的小圖示 —— 它不會移動滑鼠，所以不像 locator.click() 那樣
+        # 會把 hover 弄掉。✓ 在左、✗ 在右，取**最左邊**那一個。
+        # 量不到就退回固定位移，行為與舊版相同。
+        page.mouse.move(right - cfg.menu_dx_from_right, cy)
+        page.wait_for_timeout(250)
+        trace.append("點 Delete 後截圖（確認鍵應該在這張圖裡）：%s"
+                     % (self._shoot("3_confirm") or "（存不下來）"))
+        spots = self._row_hotspots(row, cy)
+        if len(spots) >= 2:
+            confirm_x = spots[0]
+            trace.append("量到 %d 個可點圖示（dx=%s），取最左邊的當確認鍵"
+                         % (len(spots), [int(right - x) for x in spots]))
+        else:
+            confirm_x = right - cfg.confirm_dx_from_right
+            trace.append("量不到確認鍵，退回設定的 confirm_dx_from_right=%d"
+                         % cfg.confirm_dx_from_right)
         trace.append("點確認鍵於 x=%d y=%d" % (confirm_x, cy))
         page.mouse.click(confirm_x, cy)
         page.wait_for_timeout(800)
+
+    def _row_hotspots(self, row, cy: float):
+        """列內「可點的小圖示」的中心 x，由左到右。
+
+        只認**小**的元件（寬高都在 8–40 之間）：整列本身、標題連結、
+        以及各種容器都會命中 `button`/`svg` 的選擇器，但它們寬得離譜，
+        混進來會讓「最左邊那一個」指到完全錯的地方。
+
+        `bounding_box()` 不會移動滑鼠，所以 hover 狀態保得住 ——
+        會弄掉 hover 的是 `page.evaluate` 與 `locator.click()`（§5.5）。
+        """
+        out = []
+        try:
+            els = row.locator("button, svg, [role='button']")
+            for i in range(min(els.count(), 20)):
+                b = els.nth(i).bounding_box()
+                if not b:
+                    continue
+                if not (8 <= b["width"] <= 40 and 8 <= b["height"] <= 40):
+                    continue
+                # 必須跟這一列在同一條水平線上，否則可能是別列殘留的。
+                if abs(b["y"] + b["height"] / 2 - cy) > 18:
+                    continue
+                out.append(b["x"] + b["width"] / 2)
+        except Exception:                                 # noqa: BLE001
+            return []
+        return sorted(out)
+
+    def _shoot(self, tag: str) -> str:
+        """存一張整頁截圖到 `user_dir()/cleanup_debug/<ts>/`，回傳路徑。
+
+        **這是刪除失敗時最有價值的一件事。** 座標偏移是網站與視窗尺寸的
+        函數，開發機連不到 t-Genie，靠文字描述來回猜要好幾趟；
+        一張圖直接看得出 ⋮ 與 ✓ 在哪裡，一次就能定案。
+        """
+        try:
+            from core.project import user_dir
+            base = os.path.join(user_dir(), "cleanup_debug", self._debug_stamp)
+            os.makedirs(base, exist_ok=True)
+            path = os.path.join(base, "%s.png" % tag)
+            self._page.screenshot(path=path)
+            return path
+        except Exception:                                 # noqa: BLE001
+            return ""
 
     def _delete_diagnosis(self, row) -> str:
         """刪除失敗時，把「下一次該改哪個數字」直接算給使用者看。
@@ -619,6 +690,13 @@ class TGenieProvider(AIProvider):
             out.append("  掃描失敗：%s" % e)
         out.append("目前設定：menu_dx_from_right=%d，confirm_dx_from_right=%d"
                    % (self.cfg.menu_dx_from_right, self.cfg.confirm_dx_from_right))
+        shot = self._shoot("4_failed")
+        if shot:
+            out.append("--- 截圖 ---")
+            out.append("  " + os.path.dirname(shot))
+            out.append("  裡面有 hover / 點 ⋮ / 點 Delete / 失敗當下四張圖。")
+            out.append("  **把那個資料夾裡的圖附上，比任何文字描述都有用** ——")
+            out.append("  座標偏移是網站與視窗尺寸的函數，看圖一次就能定案。")
         out.append("把上面幾行貼回來就能校正這兩個數字（在 tgenie_profile.json）。")
         return "\n".join(out)
 

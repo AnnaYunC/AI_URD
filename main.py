@@ -59,6 +59,16 @@ def _diagnostic(args) -> int:
     return 0
 
 
+def _cleanup_shots(prov) -> str:
+    """這一次 --cleanup 存的截圖資料夾（沒有就回空字串）。"""
+    stamp = getattr(prov, "_debug_stamp", "")
+    if not stamp:
+        return ""
+    from core.project import user_dir
+    d = os.path.join(user_dir(), "cleanup_debug", stamp)
+    return d if os.path.isdir(d) else ""
+
+
 def _cleanup(args) -> int:
     """手動清理 t-Genie 對話。
 
@@ -94,6 +104,15 @@ def _cleanup(args) -> int:
             lines.append("")
             lines.append("--- hover 前後按鈕 ---")
             lines.append(prov.probe_buttons())
+            # 截圖資料夾要講兩次：這是唯一能讓開發機（連不到 t-Genie）
+            # 一次就定案的東西，埋在幾十行輸出中間沒有人會看到。
+            shots = _cleanup_shots(prov)
+            if shots:
+                lines.insert(0, "")
+                lines.insert(0, "**刪不掉時請把這個資料夾裡的截圖附上**：\n  %s" % shots)
+                lines.append("")
+                lines.append("--- 截圖 ---")
+                lines.append(shots)
     except Exception as e:                            # noqa: BLE001
         import traceback
         lines.append("--- 失敗原因 ---")
@@ -106,7 +125,17 @@ def _cleanup(args) -> int:
 
     text = "\n".join(lines)
     print(text)
-    w_diagnostic.show("清理對話", "刪除不可逆，請確認清單無誤。", text, "")
+    shots = _cleanup_shots(prov) if hasattr(prov, "cfg") else ""
+    if shots:
+        # 直接把資料夾打開。要使用者自己照著一行路徑去檔案總管翻，
+        # 十有八九就不會去了 —— 而那幾張圖是唯一能一次定案的東西。
+        try:
+            from PyQt5.QtCore import QUrl
+            from PyQt5.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(shots))
+        except Exception:                             # noqa: BLE001
+            pass
+    w_diagnostic.show("清理對話", "刪除不可逆，請確認清單無誤。", text, shots)
     return 0
 
 
