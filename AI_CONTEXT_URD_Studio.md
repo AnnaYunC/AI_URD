@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 342 / 342
+python tools/selfcheck.py            # 應該是 345 / 345
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -223,6 +223,7 @@ python tools/uitest_analysis.py                            # 動到品質評分�
 python tools/uitest_readability.py                         # 動到內文字級／行距／行寬後
 python tools/uitest_priority.py                            # 動到優先級控制項／需求清單欄寬後
 QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py   # 動到編輯／確認控制項、Note、匯出選項後
+python tools/uitest_cleanup.py                             # 動到對話清理的落點計算後
 ```
 
 **`uitest_scale.py` 與 `uitest_readability.py` 千萬不要加
@@ -354,7 +355,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（342 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（345 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -363,6 +364,7 @@ tools/
   uitest_readability.py 內文：行距真的存在 / 行寬有上限 / 沒被裁掉 / 點得到
   uitest_priority.py    優先級下拉：點得到 / 打得開 / 選得中 / 退得回
   uitest_editing.py     按鈕有沒有接線 / 確認退不退得回 / 補充標題 / 檔名
+  uitest_cleanup.py     對話清理的落點計算（純函式，不需要連 t-Genie）
   sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
@@ -814,7 +816,27 @@ Delete），或前一步點 ⋮ 根本沒點中（往下點會落在**下一列�
   （代表 ⋮ 根本沒點中，再往下點會落到別的地方，而刪除不可逆）。
 * 點完 Delete 之後，**選單必須關掉**才准按確認鍵。還開著代表沒點中，
   這時候往 `x = right - 62` 盲點，落點可能在下一列對話上。
-* **確認鍵先量再點。** 舊版一律盲點 `right - confirm_dx_from_right`（62px），而那個數字是某一次視窗寬度下量出來的 —— 側欄寬度、縮放或
+* **⋮ 與確認鍵都是先量再點，不用固定位移。** 2026-09-02 公司現場量到的
+  數字說明了為什麼：同一列的 `bounding_box()` 在兩次呼叫之間回報寬度
+  **287 與 295**（側欄捲軸出現／消失），於是 `right - 14` 一次算出 285、
+  一次算出 293 —— 而 ⋮ 這顆按鈕的實際範圍是 `x=261..289`。
+  **293 落在按鈕外面 4px 的空白處**，點下去畫面毫無反應，
+  症狀就是「探測數字全對，卻一個都沒刪掉」。
+  `pick_hotspots()` 只認 8–40px、且與該列同一水平線的元件（整列本身是
+  287x36，會被排除），⋮ 取最右邊那一顆。落點計算抽成純函式，
+  用現場那組座標寫成回歸測試（`tools/uitest_cleanup.py`）——
+  **這是唯一能在開發機驗到的部分。**
+* **確認鍵只認「新出現的」圖示。** 列上本來就有兩顆（編輯 26x20、⋮ 28x28），
+  直接取最左邊會點到編輯圖示。做法是拿 hover 當下的快照跟點完 Delete 之後
+  的快照相減。一顆新的都沒有，就代表確認鍵不在這一列裡（modal？），
+  這時候退回固定位移並在 trace 裡講明。
+* **`--cleanup` 一定要接 `on_log`。** `build_provider()` 不傳 `on_log` 的話，
+  `AIProvider.on_log` 是一個 no-op lambda，於是 `_delete_one` 每一步的
+  trace 與整段失敗診斷**全部被丟掉** —— 使用者看到的只有「已刪除 0 個」。
+  2026-09-02 就是這樣白跑了一趟：程式其實知道原因，只是沒有地方講。
+  （順帶把 `MockProvider` 的簽章也對齊，工廠的呼叫端不該分兩種寫法。）
+
+  舊版盲點 `right - confirm_dx_from_right`（62px），而那個數字是某一次視窗寬度下量出來的 —— 側欄寬度、縮放或
   前端改版動一點它就落在空白處，而畫面上什麼都不會發生。
   `_row_hotspots()` 在滑鼠留在列上的情況下用 `bounding_box()` 量出列內
   真正的小圖示（✓ 在左、✗ 在右，取最左邊），量不到才退回固定位移。
@@ -1325,7 +1347,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（342 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（345 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1333,6 +1355,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | `tools/uitest_analysis.py` | **分數是誰算的** / 扣分有沒有人解釋 / 畫面等不等於匯出 | 動到 P4、`completeness` 或 Analysis 分頁後 |
 | `tools/uitest_priority.py` | **表格儲存格裡的下拉點不點得到**（幾何：箭頭有沒有被裁）/ 一次點擊有沒有打開清單 / 選了有沒有生效、rank 對不對 / Esc 退不退得回 / 自訂詞彙 / 唯讀模式。走真實平台 | 動到 `PriorityEditor`、需求清單欄寬、或任何放進表格儲存格的控制項後 |
 | `tools/uitest_readability.py` | **行距是不是真的存在** / 行寬有沒有上限 / 內文有沒有被自己的高度裁掉 / **點在文字上有沒有反應**（並驗拖曳選字不會誤觸發）/ **換章節時版面不位移**（標題、分頁器、卡片三者切齊，且無水平捲軸）。走真實平台、1920 寬 | 動到內文字級、行距、行寬、`reading_column`、章節版面、或任何可選取標籤後 |
+| `tools/uitest_cleanup.py` | **對話清理的落點計算**（純函式，不需要連 t-Genie）。用公司現場量到的座標當測資，並證明舊的固定位移必然落空 | 動到 `pick_hotspots` / `_delete_one` / `--cleanup` 之後 |
 | `tools/uitest_editing.py` | **按鈕有沒有接線**（通則：`receivers(clicked) > 0`）/ 確認退不退得回 / 需求細節編不編得動 / 補充的標題有沒有進到四種匯出 / Export 預設 / 檔名 | 動到 FieldCard、RequirementDetailCard、Note、匯出選項或檔名之後 |
 | `tools/sync_context.py` | 文件單一權威來源，`--check` 可驗是否落後 | 改完 CLAUDE.md |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |

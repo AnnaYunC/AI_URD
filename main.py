@@ -80,8 +80,13 @@ def _cleanup(args) -> int:
     from ui import w_diagnostic
     from ai.provider import build as build_provider
 
-    prov = build_provider(args.provider)
+    # **一定要接 on_log。** 沒接的話 `AIProvider.on_log` 是一個 no-op lambda，
+    # 於是 `_delete_one` 每一步的 trace、以及「刪除失敗，停止清理：…」整段
+    # 診斷**全部被丟掉** —— 使用者看到的只有「已刪除 0 個」。
+    # 2026-09-02 就是這樣白跑了一趟：程式其實知道原因，只是沒有地方講。
     lines = []
+    prov = build_provider(args.provider,
+                          on_log=lambda lv, msg: lines.append("[%s] %s" % (lv, msg)))
     if not hasattr(prov, "cleanup_conversations"):
         text = "%s 供應者不支援對話清理。" % prov.name
         w_diagnostic.show("清理對話", "", text, "")

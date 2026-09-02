@@ -177,6 +177,38 @@ class TGenieConfig:
             json.dump(self.__dict__, f, ensure_ascii=False, indent=2)
 
 
+# 小圖示的尺寸範圍。實測（2026-09-02 公司環境）一列上的元件是：
+#   整列本身 287x36、編輯圖示 26x20、⋮ 28x28
+# 所以上限要把「整列」擋掉、下限要把裝飾用的小方塊擋掉。
+HOTSPOT_MIN, HOTSPOT_MAX = 8, 40
+HOTSPOT_DY = 18                      # 圖示中心與列中心的容許垂直距離
+
+
+def pick_hotspots(boxes, cy: float):
+    """從一堆 bounding box 裡挑出「列上可點的小圖示」的中心 x，由左到右。
+
+    **獨立成純函式是為了驗得到。** 這段邏輯只在公司環境跑得到真實資料，
+    開發機連不到 t-Genie；抽出來之後就能拿現場量到的數字寫成回歸測試
+    （見 `tools/uitest_cleanup.py`）。
+
+    只認**小**的元件：整列本身、標題連結、各種容器都會命中
+    `button` / `svg` 的選擇器，但它們寬得離譜 —— 混進來的話
+    「最右邊那一顆就是 ⋮」立刻就不成立了。
+    """
+    out = []
+    for b in boxes or []:
+        if not b:
+            continue
+        w, h = b["width"], b["height"]
+        if not (HOTSPOT_MIN <= w <= HOTSPOT_MAX and HOTSPOT_MIN <= h <= HOTSPOT_MAX):
+            continue
+        # 必須跟這一列在同一條水平線上，否則可能是別列殘留的。
+        if abs(b["y"] + h / 2 - cy) > HOTSPOT_DY:
+            continue
+        out.append(b["x"] + w / 2)
+    return sorted(out)
+
+
 class TGenieProvider(AIProvider):
     """Playwright sync API 必須在建立它的同一執行緒使用。
 
@@ -527,16 +559,47 @@ class TGenieProvider(AIProvider):
         page.wait_for_timeout(700)
         trace.append("hover 後截圖：%s" % (self._shoot("1_hover") or "（存不下來）"))
 
-        page.mouse.click(right - cfg.menu_dx_from_right, cy)
+        # --- ⋮ 的位置：先量再點 --------------------------------------------
+        #
+        # **不要用 `right - menu_dx_from_right`。** 2026-09-02 公司實測的
+        # 現場數字說明了為什麼：同一列的 bounding_box 在兩次呼叫之間回報
+        # 寬度 287 與 295（側欄捲軸出現／消失），於是 `right - 14` 一次算出
+        # 285、一次算出 293；而 ⋮ 這顆按鈕的實際範圍是 x=261..289。
+        # **293 落在按鈕外面 4px 的空白處** —— 點下去畫面毫無反應，
+        # 症狀就是「探測數字全對，卻一個都沒刪掉」。
+        #
+        # 列內的小圖示是量得到的（實測 26x20 與 28x28，⋮ 在最右邊），
+        # 而 `bounding_box()` 不會移動滑鼠，hover 保得住。
+        before = self._row_hotspots(row, cy)
+        if before:
+            dot_x = before[-1]                        # 最右邊那一顆就是 ⋮
+            trace.append("量到 %d 顆小圖示（dx=%s），⋮ 取最右邊 x=%d"
+                         % (len(before), [int(right - x) for x in before], dot_x))
+        else:
+            dot_x = right - cfg.menu_dx_from_right
+            trace.append("量不到小圖示，退回 menu_dx_from_right=%d -> x=%d"
+                         % (cfg.menu_dx_from_right, dot_x))
+
+        page.mouse.click(dot_x, cy)
         page.wait_for_timeout(800)
         trace.append("點 ⋮ 後截圖：%s" % (self._shoot("2_menu") or "（存不下來）"))
-
-        dot_x = right - cfg.menu_dx_from_right
         menu = page.locator(cfg.delete_menu)
         n_menu = menu.count()
         n_text = page.locator(cfg.delete_menu_item_text).count()
         trace.append("點 ⋮ 於 x=%d y=%d -> %s 命中 %d，畫面上的 Delete 命中 %d"
                      % (dot_x, cy, cfg.delete_menu, n_menu, n_text))
+        if n_menu == 0 and n_text == 0 and before:
+            # 量出來的落點也沒點開選單：把固定位移再試一次（可能是我們挑錯
+            # 了那一顆圖示）。這一步仍然只點在同一列上，不會落到別列。
+            alt = right - cfg.menu_dx_from_right
+            if abs(alt - dot_x) > 4:
+                trace.append("量出來的落點沒開選單，改試固定位移 x=%d" % alt)
+                page.mouse.click(alt, cy)
+                page.wait_for_timeout(800)
+                dot_x = alt
+                n_menu = menu.count()
+                n_text = page.locator(cfg.delete_menu_item_text).count()
+                trace.append("第二次嘗試 -> 選單 %d，Delete %d" % (n_menu, n_text))
 
         if n_menu == 0 and n_text == 0:
             # 兩種都找不到就代表 ⋮ 根本沒點中。這時候**絕對不能往下盲點**：
@@ -593,18 +656,30 @@ class TGenieProvider(AIProvider):
         # 真正可點的小圖示 —— 它不會移動滑鼠，所以不像 locator.click() 那樣
         # 會把 hover 弄掉。✓ 在左、✗ 在右，取**最左邊**那一個。
         # 量不到就退回固定位移，行為與舊版相同。
-        page.mouse.move(right - cfg.menu_dx_from_right, cy)
+        page.mouse.move(dot_x, cy)
         page.wait_for_timeout(250)
         trace.append("點 Delete 後截圖（確認鍵應該在這張圖裡）：%s"
                      % (self._shoot("3_confirm") or "（存不下來）"))
-        spots = self._row_hotspots(row, cy)
-        if len(spots) >= 2:
-            confirm_x = spots[0]
-            trace.append("量到 %d 個可點圖示（dx=%s），取最左邊的當確認鍵"
-                         % (len(spots), [int(right - x) for x in spots]))
+
+        # 確認鍵是「點了 Delete 之後才出現」的東西，所以拿 hover 當下的
+        # 那一份快照來比 —— **只認新出現的位置**。直接取「最左邊那一顆」
+        # 會點到本來就在的編輯圖示（實測列上原本就有兩顆：26x20 與 28x28）。
+        after = self._row_hotspots(row, cy)
+        fresh = [x for x in after if all(abs(x - b) > 3 for b in before)]
+        trace.append("點 Delete 前 dx=%s，之後 dx=%s，新出現 dx=%s"
+                     % ([int(right - x) for x in before],
+                        [int(right - x) for x in after],
+                        [int(right - x) for x in fresh]))
+        if fresh:
+            confirm_x = fresh[0]                      # ✓ 在左、✗ 在右
+            trace.append("確認鍵取新出現的最左邊 x=%d" % confirm_x)
+        elif len(after) >= 2 and after != before:
+            confirm_x = after[0]
+            trace.append("圖示位置有變但認不出新的，取最左邊 x=%d" % confirm_x)
         else:
             confirm_x = right - cfg.confirm_dx_from_right
-            trace.append("量不到確認鍵，退回設定的 confirm_dx_from_right=%d"
+            trace.append("**列上沒有任何新圖示** —— 確認鍵可能不在這一列裡"
+                         "（modal？）。退回 confirm_dx_from_right=%d"
                          % cfg.confirm_dx_from_right)
         trace.append("點確認鍵於 x=%d y=%d" % (confirm_x, cy))
         page.mouse.click(confirm_x, cy)
@@ -613,29 +688,19 @@ class TGenieProvider(AIProvider):
     def _row_hotspots(self, row, cy: float):
         """列內「可點的小圖示」的中心 x，由左到右。
 
-        只認**小**的元件（寬高都在 8–40 之間）：整列本身、標題連結、
-        以及各種容器都會命中 `button`/`svg` 的選擇器，但它們寬得離譜，
-        混進來會讓「最左邊那一個」指到完全錯的地方。
-
         `bounding_box()` 不會移動滑鼠，所以 hover 狀態保得住 ——
         會弄掉 hover 的是 `page.evaluate` 與 `locator.click()`（§5.5）。
         """
-        out = []
+        boxes = []
         try:
             els = row.locator("button, svg, [role='button']")
             for i in range(min(els.count(), 20)):
                 b = els.nth(i).bounding_box()
-                if not b:
-                    continue
-                if not (8 <= b["width"] <= 40 and 8 <= b["height"] <= 40):
-                    continue
-                # 必須跟這一列在同一條水平線上，否則可能是別列殘留的。
-                if abs(b["y"] + b["height"] / 2 - cy) > 18:
-                    continue
-                out.append(b["x"] + b["width"] / 2)
+                if b:
+                    boxes.append(b)
         except Exception:                                 # noqa: BLE001
             return []
-        return sorted(out)
+        return pick_hotspots(boxes, cy)
 
     def _shoot(self, tag: str) -> str:
         """存一張整頁截圖到 `user_dir()/cleanup_debug/<ts>/`，回傳路徑。
@@ -838,17 +903,33 @@ class TGenieProvider(AIProvider):
             self._page.wait_for_timeout(700)
             btns = row.locator("button")
             out.append("hover 後按鈕數：%d" % btns.count())
+            right = box["x"] + box["width"]
             for i in range(btns.count()):
                 try:
                     b = btns.nth(i).bounding_box()
                     if b:
-                        out.append("  btn[%d] x=%d y=%d %dx%d"
-                                   % (i, b["x"], b["y"], b["width"], b["height"]))
+                        cx = b["x"] + b["width"] / 2
+                        out.append("  btn[%d] x=%d..%d y=%d %dx%d  中心 x=%d（dx=%d）"
+                                   % (i, b["x"], b["x"] + b["width"], b["y"],
+                                      b["width"], b["height"], cx, right - cx))
                 except Exception:                         # noqa: BLE001
                     continue
-            out.append("⋮ 預估落點 x=%d（行右緣內縮 %d）"
-                       % (box["x"] + box["width"] - self.cfg.menu_dx_from_right,
-                          self.cfg.menu_dx_from_right))
+            spots = self._row_hotspots(row, cy)
+            out.append("量到的小圖示中心 x=%s（dx=%s）"
+                       % ([int(x) for x in spots], [int(right - x) for x in spots]))
+            out.append("實際會點的 ⋮：x=%d（取最右邊那一顆）"
+                       % (spots[-1] if spots else right - self.cfg.menu_dx_from_right))
+            est = right - self.cfg.menu_dx_from_right
+            out.append("舊版的固定落點：x=%d（行右緣內縮 %d）—— 兩者差 %d px"
+                       % (est, self.cfg.menu_dx_from_right,
+                          int(abs(est - (spots[-1] if spots else est)))))
+            # 同一列的 bounding_box 在兩次呼叫之間會變（捲軸出現／消失），
+            # 所以把兩次都印出來 —— 差很多就代表固定位移一定不可靠。
+            box2 = row.bounding_box()
+            if box2 and int(box2["width"]) != int(box["width"]):
+                out.append("**注意：同一列量到兩個寬度 %d / %d** —— "
+                           "固定位移在這種情況下必然會飄"
+                           % (box["width"], box2["width"]))
         except Exception as e:                            # noqa: BLE001
             out.append("探測失敗：%s" % e)
         return "\n".join(out)

@@ -60,8 +60,11 @@ class MockProvider(AIProvider):
     """
     name = "Mock"
 
-    def __init__(self, delay: float = 0.6):
+    def __init__(self, delay: float = 0.6, on_log=None):
         self.delay = delay
+        # 簽章要跟 TGenieProvider 對齊：`build()` 是共用工廠，呼叫端不該
+        # 為了「這個 provider 吃不吃 on_log」而分兩種寫法。
+        self.on_log = on_log or (lambda level, msg: None)
         self._counters: dict[str, int] = {}
 
     def send(self, prompt: str, tag: str = "", new_conversation: bool = True) -> str:
