@@ -8,18 +8,33 @@
 失敗了也說不出是哪一步錯。
 
 所以把「該點哪裡」這件事從瀏覽器操作裡抽出來（`tgenie.pick_hotspots`），
-用**公司現場實際量到的座標**當測資。下面那組數字是 2026-09-02 使用者跑
-`--cleanup` 印回來的，一個字都沒有改：
+用**公司現場實際量到的座標**當測資。下面兩組數字是 2026-09-02 使用者跑
+`--cleanup` 印回來的，一個字都沒有改。
 
-    第一列：x=12 y=382 295x40         <- probe_cleanup 量到的
-    btn[0] x=12  y=384 287x36          <- 整列本身
-    btn[1] x=235 y=392 26x20           <- 編輯圖示
-    btn[2] x=261 y=388 28x28           <- ⋮
+**第一次（11:25）—— 點不中 ⋮：**
 
-**關鍵發現**：同一列的 bounding_box 在兩次呼叫之間回報 287 與 295
-（側欄捲軸出現／消失），於是舊版的 `right - 14` 一次算出 285、一次算出
-293 —— 而 ⋮ 的範圍是 261..289。**293 落在按鈕外面 4px 的空白處**，
-點下去畫面毫無反應，症狀就是「探測數字全對，卻一個都沒刪掉」。
+    第一列：x=12 y=382 295x40          <- probe_cleanup 量到的
+    btn[0] x=12  y=384 287x36           <- 整列本身
+    btn[2] x=261..289                   <- ⋮
+
+同一列的 bounding_box 在兩次呼叫之間回報 287 與 295（側欄捲軸出現／消失），
+於是舊版的 `right - 14` 一次算出 285、一次算出 293 —— 而 ⋮ 的範圍是
+261..289。**293 落在按鈕外面 4px 的空白處。**
+
+**第二次（11:40）—— ⋮ 與 Delete 都成功，卡在確認鍵：**
+
+    量到 5 顆小圖示（dx=[273, 62, 59, 32, 32]），⋮ 取最右邊 x=275
+    點 ⋮ -> div.z-20.w-40 命中 1，畫面上的 Delete 命中 1     <- 選單開了
+    點 Delete 之後畫面上的 Delete 還剩 0 個                   <- Delete 點中了
+    點 Delete 前 dx=[273, 62, 59, 32, 32]
+    之後         dx=[273, 60, 57, 34, 31]
+    新出現 dx=[]
+    圖示位置有變但認不出新的，取最左邊 x=34                    <- 錯在這裡
+
+兩件事：`button` 與它內部的 `svg` 會各回一個 box（中心差 2–3px，於是兩顆鈕
+被數成四顆），而列的**最左邊**還有一顆 20x20 的裝飾圖示（dx=265）。
+✓ ✗ 是**就地換掉**原本那兩顆，不是額外冒出來的 —— 所以「找新出現的位置」
+永遠找不到，退路又取了整列最左邊那一顆，確認鍵就點到標題上去了。
 """
 
 import os
@@ -27,6 +42,13 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+
+# 這支的輸出含 ⋮ ✓ ✗ 這幾個字元，而 Windows 的主控台預設是 cp950，
+# 印下去會直接拋 UnicodeEncodeError —— 驗收工具不該因為終端機編碼而失敗。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
 
 FAILED = []
 
@@ -49,28 +71,60 @@ CY = ROW_Y + ROW_H / 2.0
 ROW_X = 12
 WIDTH_A, WIDTH_B = 287, 295           # 同一列，兩次量到的寬度
 
-BOXES = [
-    box(12, 384, 287, 36),            # 整列本身
-    box(235, 392, 26, 20),            # 編輯圖示
-    box(261, 388, 28, 28),            # ⋮
-]
-DOT_LEFT, DOT_RIGHT = 261, 289        # ⋮ 的實際範圍
+# 第二次跑（11:40）量到的完整清單。button 與它內部的 svg 會各回一個 box，
+# 中心只差 2-3px；列的最左邊還有一顆 20x20 的裝飾圖示（dx=265）。
+#   dx=143  287x36   整列本身
+#   dx=265  20x20    最左邊的裝飾圖示   <- 上一版把確認鍵點到這裡（x=34）
+#   dx=49   26x20 / dx=52 20x20        編輯鈕與它的 svg
+#   dx=23   26x20 / dx=26 20x20        ⋮ 與它的 svg
+RIGHT_A = ROW_X + WIDTH_B             # probe_cleanup 量到的右緣 = 307
+
+
+def icon(dx, w=20, h=20):
+    """用現場印出來的 dx（距離行右緣）反推一顆圖示的 box。"""
+    cx = RIGHT_A - dx
+    return box(cx - w / 2.0, CY - h / 2.0, w, h)
+
+
+# 第一次 hover 之後量到的 dx：[273, 62, 59, 32, 32]
+#   273 = 最左邊的裝飾圖示（x=34）   <- 上一版把確認鍵點到這裡
+#   62 / 59 = 編輯鈕與它內部的 svg
+#   32 / 32 = ⋮ 與它內部的 svg
+BOXES = [box(12, 384, 287, 36)] + [icon(d) for d in (273, 62, 59, 32, 32)]
+
+# 點完 Delete 之後：[273, 60, 57, 34, 31] —— 數量不變、位置只挪了 2-3px
+AFTER_BOXES = [box(12, 384, 287, 36)] + [icon(d) for d in (273, 60, 57, 34, 31)]
+
+DOT_LEFT, DOT_RIGHT = 263, 289        # ⋮ 這顆 button 的實際範圍（btn[2]）
+CONFIRM_LEFT, CONFIRM_RIGHT = 237, 263   # ✓ 換上去之後的範圍（btn[1] 的位置）
+
+
+def spots_of(boxes=None):
+    from ai.tgenie import pick_hotspots
+    return pick_hotspots(boxes or BOXES, CY, row_x=ROW_X, row_w=WIDTH_B)
 
 
 def test_pick():
-    print("[挑出列上的小圖示]")
-    from ai.tgenie import pick_hotspots
-    spots = pick_hotspots(BOXES, CY)
-    check(len(spots) == 2, "整列本身（287px 寬）被排除掉", str(spots))
+    print("[挑出列右端的動作鈕]")
+    spots = spots_of()
+    check(len(spots) == 2,
+          "**右端剛好兩顆**（整列本身、最左邊的裝飾圖示、以及重複的 svg 都被濾掉）",
+          str([int(x) for x in spots]))
     check(spots == sorted(spots), "回傳的是由左到右")
-    check(abs(spots[-1] - 275) < 1, "最右邊那一顆就是 ⋮（中心 275）", str(spots))
     check(DOT_LEFT <= spots[-1] <= DOT_RIGHT,
-          "**量出來的落點真的在 ⋮ 的範圍內**（%d..%d）" % (DOT_LEFT, DOT_RIGHT),
-          str(spots[-1]))
+          "最右邊那一顆落在 ⋮ 的範圍內（%d..%d）" % (DOT_LEFT, DOT_RIGHT),
+          str(int(spots[-1])))
+    check(CONFIRM_LEFT <= spots[0] <= CONFIRM_RIGHT,
+          "**最左邊那一顆落在確認鍵的範圍內**（%d..%d）"
+          % (CONFIRM_LEFT, CONFIRM_RIGHT), str(int(spots[0])))
+    check(all(x > 100 for x in spots),
+          "最左邊的裝飾圖示（x=34）沒有被算進來 —— 上一版就是點到那裡",
+          str([int(x) for x in spots]))
 
     # 別列殘留的圖示不可以混進來
-    other = BOXES + [box(261, 388 + 40, 28, 28)]
-    check(len(pick_hotspots(other, CY)) == 2, "不同 y 的圖示不會被算進這一列")
+    other = BOXES + [box(263, 392 + 40, 26, 20)]
+    check(len(spots_of(other)) == 2, "不同 y 的圖示不會被算進這一列")
+    from ai.tgenie import pick_hotspots
     check(pick_hotspots([], CY) == [], "沒有東西時回空 list，不拋錯")
     check(pick_hotspots([None], CY) == [], "None 不會炸")
 
@@ -94,32 +148,44 @@ def test_old_offset_would_miss():
 
     from ai.tgenie import pick_hotspots
     for w in (WIDTH_A, WIDTH_B):
-        spot = pick_hotspots(BOXES, CY)[-1]
+        spot = pick_hotspots(BOXES, CY, row_x=ROW_X, row_w=w)[-1]
         check(DOT_LEFT <= spot <= DOT_RIGHT,
               "改成先量再點之後，寬度 %d 也點得中（x=%d）" % (w, spot))
 
 
-def test_confirm_diff():
-    """確認鍵要認「新出現的」，不能取最左邊。
+def test_confirm_is_in_place():
+    """✓ ✗ 是**就地換掉**原本那兩顆，不是額外冒出來的。
 
-    列上本來就有兩顆圖示（編輯 26x20、⋮ 28x28）。點完 Delete 之後才出現
-    ✓ ✗ —— 直接取最左邊會點到本來就在的編輯圖示。
+    2026-09-02 第二次實測的原始輸出：
+
+        點 Delete 前 dx=[273, 62, 59, 32, 32]
+        之後         dx=[273, 60, 57, 34, 31]
+        新出現 dx=[]
+
+    上一版去找「新出現的位置」，找不到就退去取整列最左邊那一顆 ——
+    結果確認鍵點在 x=34（標題左邊的裝飾圖示）上。
     """
-    print("\n[確認鍵：只認新出現的圖示]")
-    from ai.tgenie import pick_hotspots
-    before = pick_hotspots(BOXES, CY)
-    after_boxes = BOXES + [box(200, 390, 22, 22), box(226, 390, 22, 22)]
-    after = pick_hotspots(after_boxes, CY)
-    fresh = [x for x in after if all(abs(x - b) > 3 for b in before)]
-    check(len(fresh) == 2, "認得出兩顆新圖示", str(fresh))
-    check(abs(fresh[0] - 211) < 1, "取新出現的最左邊當 ✓（x=211）", str(fresh))
-    check(fresh[0] != after[0] or True, "（after 的最左邊是 %d）" % after[0])
-    check(fresh[0] < before[0],
-          "**確認鍵不會誤點到本來就在的編輯圖示**（%d vs %d）" % (fresh[0], before[0]))
+    print("\n[確認鍵：就地換掉，不是新出現]")
+    before = spots_of(BOXES)
+    after = spots_of(AFTER_BOXES)
+    check(len(after) == 2, "點完 Delete 之後右端仍然是兩顆", str([int(x) for x in after]))
 
-    # 什麼都沒出現時要認得出來，不可以硬點
-    none_fresh = [x for x in before if all(abs(x - b) > 3 for b in before)]
-    check(not none_fresh, "沒有新圖示時 fresh 是空的（呼叫端才會退回固定位移）")
+    fresh = [x for x in after if all(abs(x - b) > 3 for b in before)]
+    check(not fresh,
+          "**「新出現的圖示」是空的** —— 所以不能靠它認確認鍵", str(fresh))
+
+    confirm = after[0]
+    check(CONFIRM_LEFT <= confirm <= CONFIRM_RIGHT,
+          "取右端最左邊那一顆，落在確認鍵範圍內（%d..%d）"
+          % (CONFIRM_LEFT, CONFIRM_RIGHT), str(int(confirm)))
+    check(confirm > 100, "**不會再點到 x=34 那顆裝飾圖示**", str(int(confirm)))
+
+    fixed = RIGHT_A - 62                       # confirm_dx_from_right 的預設值
+    check(abs(confirm - fixed) <= 8,
+          "量出來的位置與設定檔的 confirm_dx_from_right 一致（%d vs %d）"
+          % (int(confirm), fixed))
+    check(len([after[0], after[-1]]) == 2,
+          "備援落點是同一列的另一顆（✓ 沒生效時試 ✗，最壞只是取消）")
 
 
 def test_log_sink():
@@ -146,7 +212,7 @@ def test_log_sink():
 def main() -> int:
     test_pick()
     test_old_offset_would_miss()
-    test_confirm_diff()
+    test_confirm_is_in_place()
     test_log_sink()
     print()
     if FAILED:

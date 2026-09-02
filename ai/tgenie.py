@@ -182,20 +182,33 @@ class TGenieConfig:
 # 所以上限要把「整列」擋掉、下限要把裝飾用的小方塊擋掉。
 HOTSPOT_MIN, HOTSPOT_MAX = 8, 40
 HOTSPOT_DY = 18                      # 圖示中心與列中心的容許垂直距離
+# 只看列的右半邊。實測（2026-09-02）列的最左邊還有一顆 20x20 的裝飾圖示
+# （dx=265，離右緣很遠），把它算進來的話「最左邊那一顆」會指到那裡去 ——
+# 上一版就是這樣把確認鍵點到 x=34。動作鈕一定聚在右端。
+HOTSPOT_ZONE = 0.6
+HOTSPOT_CLUSTER = 10                 # 這個距離內視為同一顆（button 與它裡面的 svg）
 
 
-def pick_hotspots(boxes, cy: float):
-    """從一堆 bounding box 裡挑出「列上可點的小圖示」的中心 x，由左到右。
+def pick_hotspots(boxes, cy: float, row_x: float = None, row_w: float = None):
+    """從一堆 bounding box 裡挑出「列右端可點的圖示」的中心 x，由左到右。
 
     **獨立成純函式是為了驗得到。** 這段邏輯只在公司環境跑得到真實資料，
     開發機連不到 t-Genie；抽出來之後就能拿現場量到的數字寫成回歸測試
     （見 `tools/uitest_cleanup.py`）。
 
-    只認**小**的元件：整列本身、標題連結、各種容器都會命中
-    `button` / `svg` 的選擇器，但它們寬得離譜 —— 混進來的話
-    「最右邊那一顆就是 ⋮」立刻就不成立了。
+    三道過濾，每一道都有現場數字支撐：
+
+    * **只認小元件**（8–40px）。整列本身是 287x36，混進來的話
+      「最右邊那一顆就是 ⋮」立刻不成立。
+    * **只認右端**（列寬的後 40%）。列的最左邊有一顆 20x20 的裝飾圖示，
+      它會讓「最左邊那一顆就是確認鍵」指到完全錯的地方。
+    * **相近的合成一顆**。`button` 與它內部的 `svg` 會各回一個 box，
+      中心只差 2–3px —— 不合併的話兩顆鈕會被數成四顆。
     """
     out = []
+    limit = None
+    if row_x is not None and row_w:
+        limit = row_x + row_w * HOTSPOT_ZONE
     for b in boxes or []:
         if not b:
             continue
@@ -205,8 +218,18 @@ def pick_hotspots(boxes, cy: float):
         # 必須跟這一列在同一條水平線上，否則可能是別列殘留的。
         if abs(b["y"] + h / 2 - cy) > HOTSPOT_DY:
             continue
-        out.append(b["x"] + w / 2)
-    return sorted(out)
+        cx = b["x"] + w / 2
+        if limit is not None and cx < limit:
+            continue
+        out.append(cx)
+
+    merged = []
+    for cx in sorted(out):
+        if merged and cx - merged[-1][-1] <= HOTSPOT_CLUSTER:
+            merged[-1].append(cx)
+        else:
+            merged.append([cx])
+    return [sum(g) / len(g) for g in merged]
 
 
 class TGenieProvider(AIProvider):
@@ -524,7 +547,7 @@ class TGenieProvider(AIProvider):
                  "/ancestor::div[contains(@class,'group')][1]" % marker)
         return self._page.locator("xpath=" + xpath)
 
-    def _delete_one(self, row) -> None:
+    def _delete_one(self, row, remaining_before: int = 10 ** 9) -> None:
         """刪除單一對話列。**全程用滑鼠座標，不要用 locator.click()。**
 
         這是實測出來的唯一可行方式：⋮ 與確認鍵都是 hover 才渲染的，
@@ -661,29 +684,44 @@ class TGenieProvider(AIProvider):
         trace.append("點 Delete 後截圖（確認鍵應該在這張圖裡）：%s"
                      % (self._shoot("3_confirm") or "（存不下來）"))
 
-        # 確認鍵是「點了 Delete 之後才出現」的東西，所以拿 hover 當下的
-        # 那一份快照來比 —— **只認新出現的位置**。直接取「最左邊那一顆」
-        # 會點到本來就在的編輯圖示（實測列上原本就有兩顆：26x20 與 28x28）。
+        # **✓ ✗ 是「就地換掉」原本那兩顆圖示，不是額外冒出來的。**
+        #
+        # 上一版猜錯了方向：它去找「新出現的位置」，而實測（2026-09-02）
+        # 點完 Delete 之後圖示數量不變、位置只挪了 2–3px：
+        #
+        #     點 Delete 前 x=[245, 248, 275, 275]
+        #     之後         x=[247, 250, 273, 276]
+        #
+        # 於是「新出現」是空的，退路又取了整列最左邊那顆裝飾圖示（x=34），
+        # 結果確認鍵點在標題上。現在 `pick_hotspots()` 只看右端並把
+        # button 與它內部的 svg 合成一顆，右端就穩定是**兩顆**：✓ 在左、✗ 在右。
         after = self._row_hotspots(row, cy)
-        fresh = [x for x in after if all(abs(x - b) > 3 for b in before)]
-        trace.append("點 Delete 前 dx=%s，之後 dx=%s，新出現 dx=%s"
-                     % ([int(right - x) for x in before],
-                        [int(right - x) for x in after],
-                        [int(right - x) for x in fresh]))
-        if fresh:
-            confirm_x = fresh[0]                      # ✓ 在左、✗ 在右
-            trace.append("確認鍵取新出現的最左邊 x=%d" % confirm_x)
-        elif len(after) >= 2 and after != before:
-            confirm_x = after[0]
-            trace.append("圖示位置有變但認不出新的，取最左邊 x=%d" % confirm_x)
+        trace.append("點 Delete 前 x=%s，之後 x=%s"
+                     % ([int(x) for x in before], [int(x) for x in after]))
+
+        if len(after) >= 2:
+            cands = [after[0], after[-1]]             # ✓ 在左、✗ 在右
+            trace.append("右端量到 %d 顆，✓ 取最左邊 x=%d（另一顆 x=%d 當備援）"
+                         % (len(after), cands[0], cands[1]))
         else:
-            confirm_x = right - cfg.confirm_dx_from_right
-            trace.append("**列上沒有任何新圖示** —— 確認鍵可能不在這一列裡"
-                         "（modal？）。退回 confirm_dx_from_right=%d"
-                         % cfg.confirm_dx_from_right)
-        trace.append("點確認鍵於 x=%d y=%d" % (confirm_x, cy))
-        page.mouse.click(confirm_x, cy)
-        page.wait_for_timeout(800)
+            cands = [right - cfg.confirm_dx_from_right]
+            trace.append("右端量不到兩顆圖示，退回 confirm_dx_from_right=%d -> x=%d"
+                         % (cfg.confirm_dx_from_right, cands[0]))
+
+        # 兩顆都在同一個確認元件上（一個是確認、一個是取消），所以第一顆
+        # 沒生效時試第二顆是安全的 —— 最壞的情況只是取消掉這次刪除。
+        # 不會有第三次，也不會點到這一列以外的任何地方。
+        for i, confirm_x in enumerate(cands):
+            trace.append("點確認鍵於 x=%d y=%d（第 %d 次）" % (confirm_x, cy, i + 1))
+            page.mouse.click(confirm_x, cy)
+            page.wait_for_timeout(900)
+            if self._marked_rows().count() < remaining_before:
+                trace.append("數量已減少，這一列刪掉了")
+                break
+            if i + 1 < len(cands):
+                trace.append("數量沒有減少，改試另一顆")
+                page.mouse.move(dot_x, cy)
+                page.wait_for_timeout(250)
 
     def _row_hotspots(self, row, cy: float):
         """列內「可點的小圖示」的中心 x，由左到右。
@@ -693,6 +731,7 @@ class TGenieProvider(AIProvider):
         """
         boxes = []
         try:
+            box = row.bounding_box()
             els = row.locator("button, svg, [role='button']")
             for i in range(min(els.count(), 20)):
                 b = els.nth(i).bounding_box()
@@ -700,7 +739,9 @@ class TGenieProvider(AIProvider):
                     boxes.append(b)
         except Exception:                                 # noqa: BLE001
             return []
-        return pick_hotspots(boxes, cy)
+        return pick_hotspots(boxes, cy,
+                             row_x=box["x"] if box else None,
+                             row_w=box["width"] if box else None)
 
     def _shoot(self, tag: str) -> str:
         """存一張整頁截圖到 `user_dir()/cleanup_debug/<ts>/`，回傳路徑。
@@ -731,7 +772,19 @@ class TGenieProvider(AIProvider):
         """
         out = ["--- 刪除步驟 trace ---"]
         out += ["  " + t for t in getattr(self, "_del_trace", []) or ["（沒有）"]]
-        out.append("--- 列內可點元件（dx = 距離行右緣） ---")
+        out.append("--- 右端動作鈕（過濾＋合併之後，程式實際會點的） ---")
+        try:
+            b0 = row.bounding_box()
+            if b0:
+                cy0 = b0["y"] + b0["height"] / 2
+                r0 = b0["x"] + b0["width"]
+                spots = self._row_hotspots(row, cy0)
+                out.append("  x=%s（dx=%s）"
+                           % ([int(x) for x in spots], [int(r0 - x) for x in spots]))
+                out.append("  ⋮ = 最右邊那一顆，確認鍵 ✓ = 最左邊那一顆")
+        except Exception as e:                            # noqa: BLE001
+            out.append("  取得失敗：%s" % e)
+        out.append("--- 列內所有可點元件（未過濾，dx = 距離行右緣） ---")
         try:
             box = row.bounding_box()
             right = box["x"] + box["width"] if box else 0
@@ -813,7 +866,9 @@ class TGenieProvider(AIProvider):
                 break
 
             try:
-                self._delete_one(row)
+                # 把「刪之前有幾列」帶進去：確認鍵有兩顆（✓ 與 ✗），
+                # 第一顆沒生效時要能當場判斷並改試另一顆。
+                self._delete_one(row, remaining)
             except Exception as e:                        # noqa: BLE001
                 self._log("warn", "刪除失敗，停止清理：%s" % e)
                 self._log("warn", self._delete_diagnosis(row))
