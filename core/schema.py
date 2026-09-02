@@ -238,7 +238,7 @@ class Requirement:
     expected_completion_date: str = ""   # 逐字稿通常沒有 -> 預設留空由人工填
     # --- Requirement Detail 欄位 ---
     scenario_description: str = ""   # 完整段落（3-6 句），供下游 AI 產 PRD
-    actors: List[str] = field(default_factory=list)
+    roles: List[str] = field(default_factory=list)
     preconditions: List[str] = field(default_factory=list)
     main_flow: List[str] = field(default_factory=list)
     exception_flow: List[str] = field(default_factory=list)
@@ -258,6 +258,11 @@ class Requirement:
         for k, v in d.items():
             if k == "evidence":
                 r.evidence = [Evidence.from_dict(e) for e in v]
+            elif k == "actors":
+                # 2026-09-02 之前這個欄位叫 actors。使用者說「Actor 不直觀」，
+                # 顯示名稱與欄位名一起改成 Role。**別名留著**：舊的 .urdproj
+                # 不必重跑就讀得回來，而且成本只有兩行。
+                r.roles = list(v or [])
             elif hasattr(r, k):
                 setattr(r, k, v)
         return r
@@ -419,7 +424,11 @@ class Suggestion:
 
 @dataclass
 class StrategyItem:
-    section: str = ""            # 依 URD section 分組
+    section: str = ""            # 這一題問到之後會補進哪個 URD Section
+    # 訪談面向（業務／流程／權限／串接…）。**畫面與匯出以它為主軸分組**：
+    # 會議是照面向問的，同一類問完再換下一類，受訪者的思路才不會被打斷。
+    # 值由 core.aspect 收斂，認不出來一律落到 "other"。
+    aspect: str = ""
     question: str = ""
     rationale: str = ""
     checked: bool = True

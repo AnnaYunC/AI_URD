@@ -21,6 +21,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# 這幾支的輸出含 ⓘ ⋮ ✓ 這類字元，而 Windows 主控台預設是 cp950，
+# 印下去會直接拋 UnicodeEncodeError —— 驗收工具不該因為終端機編碼而失敗。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
+
+
 FAILED = []
 
 
@@ -286,6 +294,98 @@ def test_progress():
           "**不顯示預估剩餘時間**（每次呼叫長短差太多，算出來只會一直跳）")
 
 
+def test_aspects(_doc=None):
+    """訪談大綱以**面向**為主軸，而且畫面與匯出必須是同一份結構。
+
+    使用者在會議室是照面向問的（先把業務目標問完、再問流程、再問權限），
+    而面向與 URD 欄位本來就對得起來 —— 所以缺口的面向是**本地查表**得到的，
+    同一份輸入跑幾次都一樣（鐵則 6）。AI 只負責替它自己提的題目挑一個面向，
+    挑錯或沒挑都有本地退路。
+    """
+    print("\n[訪談大綱依面向分組]")
+    from PyQt5.QtWidgets import QApplication, QLabel
+    from core import aspect as asp
+    from export.render import outline_gaps, to_outline_markdown
+    from ui.tab_analysis import AnalysisTab
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+
+    # **拿一份乾淨的文件。** 前面幾項檢查會用假的 review 資料呼叫
+    # `_apply_review()`，那會把 `analysis.strategy` 整個換掉 —— 沿用同一份
+    # doc 的話這裡就只剩缺口、沒有追問題目，分組根本驗不到。
+    box = _mock_project()
+    if "p" not in box:
+        check(False, "mock pipeline 跑得完")
+        return
+    doc = box["p"].doc
+
+    sc = asp.scheme()
+    check(len(sc.aspects) >= 3, "詞彙表載得到（%d 個面向）" % len(sc.aspects))
+    check(asp.OTHER in sc.keys(), "一定有「其他」這個收容所")
+
+    # 本地查表：同一個欄位永遠得到同一個面向
+    check(asp.of_field("business_kpi") == asp.of_field("business_kpi"),
+          "同一個欄位每次都得到同一個面向")
+    check(asp.of_field("nfr_access") == asp.of_field("", "roles_scope"),
+          "權限相關的欄位與 Section 落在同一個面向")
+    check(asp.of_field("", "Non-Functional Requirements") == asp.of_field("", "nfr"),
+          "**Section 用顯示標題也對得回 key**（AI 回的是標題）")
+    check(asp.normalize("角色權限") == asp.normalize("role"),
+          "AI 少寫一個「與」也認得出來")
+    check(asp.normalize("亂七八糟") == asp.OTHER,
+          "認不出來就落到「其他」，不硬塞一個看起來合理的分類")
+
+    gaps = outline_gaps(doc)
+    check(all("aspect" in g for g in gaps), "每一項缺口都帶面向")
+    check(all(g["aspect"] in sc.keys() for g in gaps),
+          "缺口的面向都是合法 key",
+          str({g["aspect"] for g in gaps} - set(sc.keys())))
+
+    # 畫面 == 匯出
+    tab = AnalysisTab()
+    tab.set_document(doc)
+    texts = " ".join(_labels(tab.outline_holder))
+    md = to_outline_markdown(doc)
+    used = {g["aspect"] for g in gaps}
+    used |= {asp.normalize(getattr(s, "aspect", "") or "")
+             for s in doc.analysis.strategy}
+    shown = [sc.label(k) for k in sc.keys() if k in used]
+    # **要真的分得開才算分組。** 全部落到「其他」時上面每一條檢查都還會過
+    # （同一份輸入得到同一個答案、合法 key、畫面與匯出一致）—— 但那等於
+    # 沒有分組。這一條才是真正在守「面向有意義」。
+    check(len(used) >= 3,
+          "**至少分成三個面向**（全部落到「其他」等於沒有分組）",
+          "只用到 %s" % sorted(used))
+    check(used - {asp.OTHER}, "不是每一項都落到「其他」", str(used))
+    check(bool(shown), "這份測試資料至少用到一個面向", str(used))
+    missing_ui = [t for t in shown if t not in texts]
+    missing_md = [t for t in shown if t not in md]
+    check(not missing_ui, "每個用到的面向都出現在畫面上", str(missing_ui))
+    check(not missing_md, "**匯出的大綱也是同一組面向**", str(missing_md))
+    for g in gaps:
+        if g["field"] not in texts:
+            check(False, "缺口沒有出現在畫面上", g["field"])
+            return
+    check(True, "本地算出的每一項缺口仍然都在畫面上")
+
+
+def test_search(doc):
+    """全域尋找：找得到、位置說得出來、而且**沒有取代**。"""
+    print("\n[全域尋找]")
+    from core import search
+    check(search.find(doc, "") == [], "空字串不回任何東西")
+    hits = search.find(doc, "offer")
+    check(bool(hits), "找得到（%d 處）" % len(hits))
+    check(all(h.where and h.snippet for h in hits), "每一筆都說得出位置與上下文")
+    check(any("【" in h.snippet for h in hits), "命中的字有被框起來")
+    lower = search.find(doc, "OFFER")
+    check(len(lower) == len(hits), "不分大小寫")
+    check(search.find(doc, "這串字絕對不會出現在裡面吧") == [], "找不到就回空")
+
+    src = open(os.path.join(ROOT, "core", "search.py"), encoding="utf-8").read()
+    check("def replace" not in src and "取代" not in src.split('"""')[2],
+          "**core/search.py 沒有取代功能**（取代會讓欄位與它的引文對不起來）")
+
+
 def test_digest():
     print("\n[送進 Review 的摘要]")
     from ai import engine
@@ -340,6 +440,8 @@ def main() -> int:
     test_screen_equals_export(doc2)
     test_no_interview(_mock_project()["p"].doc)
     test_landing()
+    test_aspects()
+    test_search(doc)
     test_progress()
     test_digest()
 

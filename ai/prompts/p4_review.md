@@ -56,8 +56,17 @@
 特別要指出：哪些欄位是 AI 推導（`inferred`）而非受訪者所述，這些是最需要回頭確認的。
 
 【strategy】
-**{question_quota} 條**下次會議的追問題目，依 URD Section 分組，
-每條附 `rationale` 說明問到之後能補上什麼。
+**{question_quota} 條**下次會議的追問題目，每條附 `rationale` 說明問到之後
+能補上什麼，另外要給兩個分類欄位：
+
+- `section`：問到之後會補進哪一個 URD Section。
+- **`aspect`：這一題屬於哪個訪談面向**，只能從下面這份清單挑一個 key：
+  {aspects}
+
+  使用者是**照面向**開會的：先把業務目標問完、再問流程、再問權限，
+  同一類一次問完，受訪者的思路才不會被打斷。所以畫面與匯出都以
+  `aspect` 為主軸分組，`section` 只是標註「答案會填到哪裡」。
+  挑不出來就填 `other`，**不要自己發明新的 key**。
 這個題數是依本次的缺口數算出來的，請盡量貼近，不要自行增減。
 問題要能直接開口問，不要寫成分析師的內部備註。
 
@@ -75,7 +84,7 @@
   "subscores": {"specificity": 0, "quantification": 0, "to_be_clarity": 0},
   "summary": "",
   "suggestions": [{"severity": "", "title": "", "detail": "", "target_section": "", "target_field": "", "target_subscore": ""}],
-  "strategy": [{"section": "", "question": "", "rationale": ""}],
+  "strategy": [{"section": "", "aspect": "", "question": "", "rationale": ""}],
   "open_questions": [""],
   "assumptions": [""],
   "glossary": [["", ""]]

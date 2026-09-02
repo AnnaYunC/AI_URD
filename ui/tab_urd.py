@@ -24,10 +24,10 @@ from typing import List, Optional
 
 from core.i18n import tr
 from PyQt5.QtCore import QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QFontMetrics
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QKeySequence
 from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                             QPushButton, QScrollArea, QSizePolicy, QTableWidget,
+                             QPushButton, QScrollArea, QShortcut, QSizePolicy, QTableWidget,
                              QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from core import completeness
@@ -65,6 +65,7 @@ class SummaryBar(QWidget):
     後兩者不能消失。meta（URD-ID / 廠區 / 日期）已經移到 TopBar 的標題。
     """
 
+    find_requested = pyqtSignal()
     evidence_toggled = pyqtSignal(bool)
     outline_toggled = pyqtSignal(bool)
 
@@ -89,6 +90,13 @@ class SummaryBar(QWidget):
             lay.addWidget(w)
         # 兩個側欄開關。**預設都是開的**：可追溯性是這個工具的核心價值
         # （§11.1），把佐證藏起來只能是使用者自己的選擇，不能是預設值。
+        # 尋找放在兩個側欄開關左邊：它跟它們一樣是「對整份文件做的事」，
+        # 但它是動作不是狀態，所以不做成 checkable。
+        self.btn_find = QPushButton(tr("尋找"))
+        self.btn_find.setObjectName("Pill")
+        self.btn_find.setToolTip(tr("在整份 URD 裡找一個詞（Ctrl+F）。只找不改。"))
+        self.btn_find.clicked.connect(self.find_requested.emit)
+        lay.addWidget(self.btn_find)
         self.btn_outline = self._toggle(self._on_outline_toggled)
         lay.addWidget(self.btn_outline)
         self.btn_ev = self._toggle(self._on_ev_toggled)
@@ -865,7 +873,7 @@ class RequirementDetailCard(QFrame):
     LIST_FIELDS = (
         # 顯示名稱用 Role：使用者說 Actor 不直觀（2026-09-02）。
         # **資料欄位名 `actors` 不動** —— 改了舊的 .urdproj 就讀不回來。
-        ("Role", "actors", False, False),
+        ("Role", "roles", False, False),
         ("Preconditions", "preconditions", False, False),
         ("Main Flow", "main_flow", True, False),
         ("Exception Flow", "exception_flow", False, False),
@@ -1164,9 +1172,29 @@ class EvidencePanel(QWidget):
         self.area.setWidget(self.holder)
         lay.addWidget(self.area, 1)
 
-    def set_document(self, doc):
-        """佐證的來源種類要查 doc.sources 才知道，所以面板要拿得到 doc。"""
+    def set_document(self, doc, transcript=None):
+        """佐證的來源種類要查 doc.sources 才知道，所以面板要拿得到 doc。
+
+        `transcript` 是為了「查無此句」那一組：我們要把 AI 標註的那一行
+        **原文**直接貼出來（見 show_evidence）。
+        """
         self.doc = doc
+        self.transcript = transcript
+
+    def _line_text(self, ref: str) -> str:
+        """AI 標註的那一行，逐字稿裡實際寫的是什麼。查不到就回空字串。
+
+        只查訪談逐字稿：附件的行號（`D1-0042`）在別的結構裡，
+        而「查無此句」絕大多數發生在逐字稿上。查不到就照實說，不要硬湊。
+        """
+        doc = getattr(self, "transcript", None)
+        if doc is None or not ref:
+            return ""
+        try:
+            line = doc.line(ref)
+        except Exception:                                 # noqa: BLE001
+            return ""
+        return line.display() if line else ""
 
     def show_evidence(self, items: List[Evidence]):
         while self.vl.count() > 1:
@@ -1217,11 +1245,19 @@ class EvidencePanel(QWidget):
             l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
             l.setSpacing(T.S2)
             head = QHBoxLayout(); head.setSpacing(T.S2)
-            # 行號在「查無此句」那一組要標明是 **AI 宣稱的**。
-            # 直接印 `L0016` 等於在說「內容就在那一行」，而使用者點過去
-            # 發現不是，於是連帶不信任其他真的對得上的佐證。
+            # 「查無此句」那一組的行號只能說「AI 標註了它」。
+            #
+            # **不要寫成「AI 藉由 L0016 推論」。** 我們並不知道那是不是真的
+            # 推論的依據 —— 也可能是它把兩句話拼在一起、改寫成書面語，
+            # 或者連行號都記錯了。宣稱一個我們驗證不了的因果關係，
+            # 正是鐵則 5 禁止的事（而且指錯行會害使用者去看一行無關的話）。
+            # 也不能只寫「AI 推論」：`inferred` 在這個產品裡是 Field.source
+            # 的專有值，拿來標一則 evidence 會讓兩套詞彙互相污染。
+            #
+            # 我們知道的只有兩件事：AI 標了這個行號、逐字稿裡找不到這句話。
+            # 所以就只講這兩件，剩下的交給下面那一行原文讓使用者自己判斷。
             ref = QLabel(ev.line_ref if ok
-                         else tr("AI 宣稱 %s") % (ev.line_ref or "某一行"))
+                         else tr("AI 標註 %s") % (ev.line_ref or "某一行"))
             ref.setStyleSheet("font-family:%s; font-size:%dpx; color:%s; font-weight:700;"
                               % (T.FONT_MONO, T.FS_XS, T.AMBER if not ok else kfg))
             sp = QLabel(ev.speaker or (_source_title(getattr(self, "doc", None), ev)
@@ -1253,6 +1289,25 @@ class EvidencePanel(QWidget):
             q.setText(rich_body(ev.quote, size=T.FS_MD))
             q.setTextInteractionFlags(Qt.TextSelectableByMouse)
             l.addWidget(q)
+            if not ok:
+                # **把那一行的原文直接貼出來。** 使用者的問題其實是
+                # 「那我到底要不要理它？」—— 與其用文案去描述 AI 可能做了
+                # 什麼，不如把可以比對的東西擺在旁邊，兩秒鐘就能自己判斷。
+                # 這是本地決定性的查表，不必問 AI（鐵則 6）。
+                real = self._line_text(ev.line_ref)
+                cap = QLabel(tr("%s 的原文") % ev.line_ref if real
+                             else tr("逐字稿裡沒有這個行號"))
+                cap.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_XS, T.TEXT_3))
+                l.addWidget(cap)
+                if real:
+                    orig = QLabel()
+                    orig.setWordWrap(True)
+                    orig.setTextFormat(Qt.RichText)
+                    orig.setText(rich_body(real, size=T.FS_SM, color=T.TEXT_2))
+                    orig.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                    orig.setStyleSheet("background:%s; border-radius:%dpx; padding:%dpx;"
+                                       % (T.SURFACE_ALT, T.R_INPUT, T.S2))
+                    l.addWidget(orig)
             f.clicked.connect(lambda r=ev.line_ref: self.goto_line.emit(r))
             # 引文本身是可選取的（使用者要複製原文），所以同樣會吃掉點擊。
             forward_text_clicks(f, lambda r=ev.line_ref: self.goto_line.emit(r))
@@ -1290,6 +1345,9 @@ class URDTab(QWidget):
 
         self.outline = OutlineRail()
         self.outline.section_selected.connect(self.show_section)
+        self.summary.find_requested.connect(self.open_find)
+        # Ctrl+F 是所有文件工具的通用約定，使用者不必先找到那顆按鈕。
+        QShortcut(QKeySequence.Find, self, activated=self.open_find)
         bl.addWidget(self.outline)
 
         self.scroll = QScrollArea()
@@ -1415,11 +1473,36 @@ class URDTab(QWidget):
             self.evidence.show_evidence(self._last_ev)
 
     # ------------------------------------------------------------------
-    def set_document(self, doc: URDDocument):
+    def set_document(self, doc: URDDocument, transcript=None):
+        """`transcript` 只給佐證面板用：「查無此句」那一組要把 AI 標註的
+        那一行原文貼出來讓使用者自己比對（本地查表，不問 AI）。"""
         self.doc = doc
-        self.evidence.set_document(doc)
+        self.transcript = transcript
+        self.evidence.set_document(doc, transcript)
         self.refresh_stats()
         self.show_section(self.current)
+
+    def open_find(self):
+        """全域尋找。**只找不改**（理由見 core/search.py）。
+
+        對話框是非 modal 的：使用者會一邊看結果、一邊在後面的畫面比對。
+        重複開啟時沿用同一個，不要每次都疊一個新視窗。
+        """
+        if not self.doc:
+            return
+        from .w_find import FindDialog
+        dlg = getattr(self, "_find_dlg", None)
+        if dlg is None:
+            dlg = FindDialog(self.doc, self)
+            dlg.jump.connect(self.focus_field)
+            self._find_dlg = dlg
+        else:
+            dlg.set_document(self.doc)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        dlg.input.setFocus()
+        dlg.input.selectAll()
 
     def refresh_stats(self):
         if not self.doc:

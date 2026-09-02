@@ -29,7 +29,7 @@
 {
   "details": {
     "REQ-01": {
-      "scenario_description": "", "actors": [], "preconditions": [],
+      "scenario_description": "", "roles": [], "preconditions": [],
       "main_flow": [], "exception_flow": [], "acceptance_criteria": [],
       "data_fields": [], "dependencies": [], "flow_mermaid": "", "notes_missing": ""
     }

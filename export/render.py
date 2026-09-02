@@ -150,7 +150,7 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
         out.append("")
         out.append(r.scenario_description or "_未取得_")
         out.append("")
-        for title, items, ordered in (("Role", r.actors, False),
+        for title, items, ordered in (("Role", r.roles, False),
                                       ("Preconditions", r.preconditions, False),
                                       ("Main Flow", r.main_flow, True),
                                       ("Exception Flow", r.exception_flow, False),
@@ -431,7 +431,7 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
              % (_h(r.id), _h(r.item), _prio_pill(r.priority), _pill(r.source))]
         b.append("<p>%s</p>" % (_h(r.scenario_description) or
                                 "<span class='miss'>未取得</span>"))
-        for title, items, ordered in (("Role", r.actors, False),
+        for title, items, ordered in (("Role", r.roles, False),
                                       ("Preconditions", r.preconditions, False),
                                       ("Main Flow", r.main_flow, True),
                                       ("Exception Flow", r.exception_flow, False),
@@ -462,8 +462,14 @@ def outline_gaps(doc: URDDocument) -> List[dict]:
     交給 AI 的話同一份輸入跑兩次會給出不同的清單，而使用者一旦發現
     「該問的問題每次都不一樣」，這份大綱就沒有人會用了（鐵則 6）。
 
-    回傳 [{section, field, kind, why}]，kind ∈ missing | unconfirmed。
+    回傳 [{section, field, kind, why, aspect, field_key}]，
+    kind ∈ missing | unconfirmed。
+
+    `aspect` 是**本地查表**得到的訪談面向（`core.aspect`）——
+    使用者在會議室是照面向問的，而面向與 URD 欄位本來就對得起來。
+    交給 AI 判斷的話同一份輸入跑兩次會分到不同組，那份大綱就沒人敢當議程用。
     """
+    from core import aspect as asp
     out: List[dict] = []
     for spec in SECTIONS:
         if spec.kind in ("requirement_list", "requirement_detail"):
@@ -471,6 +477,7 @@ def outline_gaps(doc: URDDocument) -> List[dict]:
                 if doc.is_document_only(req.evidence):
                     out.append({
                         "section": spec.title, "field": "%s %s" % (req.id, req.item),
+                        "field_key": "", "aspect": asp.of_field("", spec.key),
                         "kind": "unconfirmed",
                         "why": "這條需求只有參考文件佐證，沒有任何人提出過"})
             continue
@@ -479,9 +486,13 @@ def outline_gaps(doc: URDDocument) -> List[dict]:
             if f is None or f.is_empty():
                 if not fs.optional:
                     out.append({"section": spec.title, "field": fs.label,
+                                "field_key": fs.key,
+                                "aspect": asp.of_field(fs.key, spec.key),
                                 "kind": "missing", "why": "目前完全沒有內容"})
             elif doc.is_document_only(f.evidence):
                 out.append({"section": spec.title, "field": fs.label,
+                            "field_key": fs.key,
+                            "aspect": asp.of_field(fs.key, spec.key),
                             "kind": "unconfirmed",
                             "why": "只有參考文件佐證。文件寫的是現行規定，"
                                    "不代表這是使用者想要的"})
@@ -519,36 +530,59 @@ def to_outline_markdown(doc: URDDocument) -> str:
     missing = [g for g in gaps if g["kind"] == "missing"]
     unconf = [g for g in gaps if g["kind"] == "unconfirmed"]
 
-    L += ["## 一、必問（本地計算，不是 AI 推測）", ""]
-    if not gaps:
-        L += ["_沒有缺口：每個必填欄位都有訪談佐證。_", ""]
+    # **主軸是面向，不是 Section。** 使用者在會議室是照面向問的：
+    # 先把業務目標問完、再問流程、再問權限，同一類一次問完，
+    # 受訪者的思路才不會被打斷（2026-09-02 使用者說明）。
+    # 每一題底下仍然標出它會補進 URD 的哪一欄 —— 問到之後才知道往哪裡填。
+    from core import aspect as asp
+    sc = asp.scheme()
+
+    by_aspect = {}
+    for g in gaps:
+        by_aspect.setdefault(g.get("aspect") or asp.OTHER, []).append(("gap", g))
+    for st in doc.analysis.strategy:
+        key = asp.normalize(getattr(st, "aspect", "") or "")
+        if key == asp.OTHER and st.section:
+            key = asp.of_field("", st.section)
+        by_aspect.setdefault(key, []).append(("ai", st))
+
+    if not by_aspect:
+        L += ["_沒有缺口：每個必填欄位都有訪談佐證，AI 也沒有其他建議。_", ""]
+
+    for a in sc.aspects:
+        rows = by_aspect.get(a.key)
+        if not rows:
+            continue
+        L.append("## %s" % a.label)
+        if a.hint:
+            L.append("")
+            L.append("_%s_" % a.hint)
+        L.append("")
+        must = [g for k, g in rows if k == "gap"]
+        ask = [st for k, st in rows if k == "ai"]
+        if must:
+            L.append("**必問（本地計算，不是 AI 推測）**")
+            L.append("")
+            for g in must:
+                mark = "只有文件佐證" if g["kind"] == "unconfirmed" else "沒有資料"
+                L.append("- [ ] **%s**（%s）— %s" % (g["field"], mark, g["section"]))
+                L.append("      _%s_" % g["why"])
+            L.append("")
+        if ask:
+            L.append("**AI 建議追問**")
+            L.append("")
+            for st in ask:
+                L.append("- [ ] %s" % st.question)
+                if st.rationale:
+                    L.append("      _%s_" % st.rationale)
+            L.append("")
+
+    unconf = [g for g in gaps if g["kind"] == "unconfirmed"]
     if unconf:
-        L += ["### 只有文件佐證，需要當事人確認", ""]
-        for g in unconf:
-            L.append("- [ ] **%s** — %s" % (g["field"], g["section"]))
-            L.append("      _%s_" % g["why"])
-        L.append("")
-    if missing:
-        L += ["### 完全沒有資料", ""]
-        for g in missing:
-            L.append("- [ ] **%s** — %s" % (g["field"], g["section"]))
-            L.append("      _%s_" % g["why"])
-        L.append("")
-
-    if doc.analysis.strategy:
-        L += ["## 二、AI 建議追問", ""]
-        last = None
-        for s in doc.analysis.strategy:
-            if s.section != last:
-                last = s.section
-                L += ["### %s" % s.section, ""]
-            L.append("- [ ] %s" % s.question)
-            if s.rationale:
-                L.append("      _%s_" % s.rationale)
-        L.append("")
-
-    if not has_iv:
-        L += ["## 三、已從文件掌握的現況", "",
+        # 已經從文件讀到的東西要一起帶去會議室：訪談時是拿著它逐項核對
+        # 「我看到的現況是這樣，對嗎？」—— 只給問題不給現況，
+        # 受訪者得從零開始講一遍，那場會議會長很多。
+        L += ["## 已從文件掌握的現況", "",
               "以下內容來自參考文件，**尚未經任何人確認**，訪談時請逐項核對：", ""]
         for spec in SECTIONS:
             if spec.kind in ("requirement_list", "requirement_detail"):
@@ -562,11 +596,16 @@ def to_outline_markdown(doc: URDDocument) -> str:
 
     if doc.sources:
         L += ["## 附錄：本次使用的來源", "", "| 代號 | 種類 | 檔名 |", "|---|---|---|"]
-        for s in doc.sources:
+        for src in doc.sources:
             L.append("| %s | %s | %s |" % (
-                s.id, "訪談逐字稿" if s.is_interview else "參考文件", s.title))
+                src.id, "訪談逐字稿" if src.is_interview else "參考文件", src.title))
         L.append("")
-    return "\n".join(L) + "\n"
+
+    L.append("---")
+    L.append("")
+    L.append("必問 %d 項　·　AI 建議追問 %d 題" % (len(gaps), len(doc.analysis.strategy)))
+    L.append("")
+    return "\n".join(L).rstrip() + "\n"
 
 
 def _one_line(value) -> str:
@@ -710,7 +749,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                 # 少掉整整一類內容，而且不會有任何錯誤訊息。
                 if r.flow_mermaid:
                     P.append(_qt_flow(r.flow_mermaid, flow_width))
-                for title, items, ordered in (("Role", r.actors, False),
+                for title, items, ordered in (("Role", r.roles, False),
                                               ("Preconditions", r.preconditions, False),
                                               ("Main Flow", r.main_flow, True),
                                               ("Exception Flow", r.exception_flow, False),

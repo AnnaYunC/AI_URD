@@ -310,7 +310,7 @@ class MainWindow(QMainWindow):
         failed = 0
         for name, fn in (
                 ("AI Analysis", lambda: self.tab_analysis.set_document(doc)),
-                ("URD", lambda: self.tab_urd.set_document(doc)),
+                ("URD", lambda: self.tab_urd.set_document(doc, self.project.transcript)),
                 ("Transcript", lambda: self.tab_transcript.set_data(self.project.transcript, doc)),
                 ("Export", lambda: self.tab_export.set_project(self.project))):
             try:

@@ -31,6 +31,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# 這幾支的輸出含 ⓘ ⋮ ✓ 這類字元，而 Windows 主控台預設是 cp950，
+# 印下去會直接拋 UnicodeEncodeError —— 驗收工具不該因為終端機編碼而失敗。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
+
+
 from PyQt5.QtCore import Qt, QTimer                          # noqa: E402
 from PyQt5.QtWidgets import (QApplication, QDialog,          # noqa: E402
                              QPushButton)
@@ -289,8 +297,10 @@ def test_evidence_grouping(win, app):
     from core.schema import Evidence
     from ui.tab_urd import EvidencePanel
 
+    from core import transcript as tr
+    tsc = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
     panel = EvidencePanel()
-    panel.set_document(win.tab_urd.doc)
+    panel.set_document(win.tab_urd.doc, tsc)
     items = [
         Evidence(source_id="T1", line_ref="L0005", speaker="A", quote="真的有這句",
                  verified=True),
@@ -306,8 +316,11 @@ def test_evidence_grouping(win, app):
 
     check(any("以下不是佐證" in t for t in texts),
           "**有一條明確的分隔標題說「以下不是佐證」**", str(texts[:4]))
-    check("AI 宣稱 L0016" in joined,
-          "查不到的那一則，行號標明是 AI 宣稱的", joined[:120])
+    check("AI 標註 L0016" in joined,
+          "查不到的那一則，行號標明是 **AI 標註的**（不宣稱它推論自那一行）",
+          joined[:120])
+    check("推論" not in joined,
+          "**不寫「AI 藉由 L0016 推論」** —— 我們驗證不了那個因果關係")
     check("L0016" not in [t for t in texts if t.startswith("L")],
           "不會有一個看起來就是真行號的 L0016")
 
@@ -316,6 +329,20 @@ def test_evidence_grouping(win, app):
     warn_at = next((i for i, t in enumerate(texts) if "以下不是佐證" in t), 10 ** 9)
     check(all(i < warn_at for i in order),
           "對得回原文的兩則都排在分隔線之前", "%s vs %s" % (order, warn_at))
+
+    # **把那一行的原文貼出來** —— 使用者要判斷的是「這則到底要不要理」，
+    # 與其用文案描述 AI 可能做了什麼，不如把可以比對的東西擺在旁邊。
+    real = tsc.line("L0016")
+    check(real is not None, "測試逐字稿裡有 L0016")
+    if real:
+        check(any(real.text[:12] in t for t in texts),
+              "**L0016 的原文有被貼出來**，使用者兩秒鐘就能自己判斷",
+              real.text[:30])
+    panel.show_evidence([Evidence(source_id="T1", line_ref="L9999",
+                                  quote="行號也是假的", verified=False)])
+    app.processEvents()
+    t2 = " ".join(lb.text() for lb in panel.findChildren(QLabel))
+    check("沒有這個行號" in t2, "行號本身是假的時候也照實說", t2[:100])
 
 
 def test_source_bar(win, app):
@@ -387,9 +414,15 @@ def test_role_label(win, app):
     check("ACTORS" not in texts, "不再出現 ACTORS")
     md = render.to_markdown(win.tab_urd.doc)
     check("**Role**" in md and "**Actors**" not in md, "Markdown 也跟著改")
-    # 資料欄位名不能改，不然舊的 .urdproj 讀不回來
-    check(hasattr(cards[0].req, "actors"),
-          "**schema 的欄位名仍然是 actors**（改了舊專案檔就掛了）")
+    # 使用者說「欄位名可以動，我直接重跑」，所以 2026-09-02 連 schema 一起改
+    # 成 roles。但**舊的 .urdproj 仍然要讀得回來** —— 別名只有兩行，
+    # 而讓人的舊檔案打不開是完全不成比例的代價。
+    from core.schema import Requirement
+    check(hasattr(cards[0].req, "roles") and not hasattr(cards[0].req, "actors"),
+          "schema 的欄位名已經改成 roles")
+    old_file = Requirement.from_dict({"id": "REQ-99", "actors": ["招募專員"]})
+    check(old_file.roles == ["招募專員"],
+          "**舊專案檔裡的 actors 仍然讀得回來**", str(old_file.roles))
 
 
 def test_panel_labels(win):

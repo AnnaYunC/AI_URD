@@ -371,7 +371,7 @@ def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
               italic=not r.scenario_description,
               color=C_TEXT if r.scenario_description else C_FAINT)
 
-        for title, items, ordered in (("Role", r.actors, False),
+        for title, items, ordered in (("Role", r.roles, False),
                                       ("Preconditions", r.preconditions, False),
                                       ("Main Flow", r.main_flow, True),
                                       ("Exception Flow", r.exception_flow, False),

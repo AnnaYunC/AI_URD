@@ -114,7 +114,7 @@ DETAILS = {
             "職缺與職等、薪資組成、報到日與特殊條件，其中候選人與職缺資料由 SFSF 帶入、不需重複輸入。"
             "送出前系統即時檢核必填與薪資範圍，通過後直接進入核准流程，取代現行「Excel 試算表 + email 附件」"
             "的作法。此需求是整個流程數位化的入口，其餘需求皆依附於此單據。",
-        "actors": ["招募專員", "用人主管"],
+        "roles": ["招募專員", "用人主管"],
         "preconditions": ["候選人已存在於 SFSF", "職缺已核准並有職等設定"],
         "main_flow": [
             "招募專員選擇候選人與職缺，系統自動帶入基本資料",
@@ -140,7 +140,7 @@ DETAILS = {
             "系統依職缺職等自動查詢薪資級距主檔，在招募專員輸入薪資時即時比對並顯示所屬區間位置。"
             "落在範圍內以一般樣式顯示；接近上下限時顯示提醒；超出範圍時直接鎖定送出並提示需走例外核准。"
             "此設計把原本落在薪酬端的把關前移到填寫當下，目的是消除「送出後才被退件」造成的整輪重工。",
-        "actors": ["招募專員", "HR 薪酬"],
+        "roles": ["招募專員", "HR 薪酬"],
         "preconditions": ["職等薪資級距主檔已維護且與職缺對應"],
         "main_flow": [
             "系統依職等取得薪資上下限",
@@ -161,7 +161,7 @@ DETAILS = {
             "核准流程依金額與職等決定關卡數，核准者可於行動裝置收到推播並直接於手機完成核准或退回。"
             "行動介面僅顯示核准決策所需的最小資訊集，敏感薪資欄位依角色權限決定是否揭露。"
             "退回時必須填寫理由並回到招募專員的待辦，形成可追溯的往返紀錄。",
-        "actors": ["用人主管", "上層主管", "招募專員"],
+        "roles": ["用人主管", "上層主管", "招募專員"],
         "preconditions": ["核准層級規則已設定", "使用者已完成 SSO 登入"],
         "main_flow": [
             "系統依規則決定核准關卡",
@@ -186,7 +186,7 @@ DETAILS = {
             "提供集中式看板列出所有進行中的 offer 案件，顯示目前關卡、等待天數與負責人，並可依廠區、"
             "職缺與狀態篩選。等待超過門檻的案件以顏色標示，讓招募專員能主動催辦。"
             "看板同時作為流程改善的量測基礎，可導出各關卡平均耗時。",
-        "actors": ["招募專員", "用人主管", "HRDS"],
+        "roles": ["招募專員", "用人主管", "HRDS"],
         "preconditions": ["核准流程已數位化並產生關卡時間戳"],
         "main_flow": ["進入看板", "依條件篩選", "檢視卡關案件並催辦"],
         "exception_flow": [],
@@ -202,7 +202,7 @@ DETAILS = {
         "scenario_description":
             "候選人於 offer letter 回覆連結接受或婉拒後，系統自動將結果與回覆時間回寫 SFSF 候選人狀態，"
             "並通知招募專員。婉拒時要求選擇原因分類，作為後續分析依據。此需求消除目前完全依賴人工回寫的斷點。",
-        "actors": ["候選人", "招募專員"],
+        "roles": ["候選人", "招募專員"],
         "preconditions": ["offer letter 已發出且含回覆連結"],
         "main_flow": ["候選人開啟連結", "選擇接受或婉拒", "系統回寫 SFSF 並通知招募專員"],
         "exception_flow": ["回寫失敗時進入重試佇列並通知 HRDS"],
@@ -219,7 +219,7 @@ DETAILS = {
             "依候選人所屬廠區自動套用對應語言的 offer letter 範本（繁中 / 英文 / 日文 / 德文），"
             "薪資與條件欄位以變數帶入。範本由 HR 維護，不需 IT 改版即可調整文字。"
             "此項於逐字稿中僅被簡短提及，範圍與語言清單尚需與各廠確認。",
-        "actors": ["招募專員", "HR 薪酬"],
+        "roles": ["招募專員", "HR 薪酬"],
         "preconditions": ["各語言範本已由 HR 建立"],
         "main_flow": ["依廠區選定範本", "帶入變數", "產生 PDF offer letter"],
         "exception_flow": ["該語言範本不存在時退回英文版並提示"],
@@ -376,22 +376,22 @@ REVIEW = {
          "target_subscore": "specificity"},
     ],
     "strategy": [
-        {"section": "Background & Objective",
+        {"section": "Background & Objective", "aspect": "business",
          "question": "這個專案有沒有對應的年度 KPI 或高階主管承諾的時程？",
          "rationale": "決定優先序與是否需要分階段上線。"},
-        {"section": "Requirement List",
+        {"section": "Requirement List", "aspect": "process",
          "question": "六條需求中，哪一條若沒做到會讓整個專案被視為失敗？",
          "rationale": "驗證 MoSCoW 分級是否與受訪者認知一致。"},
-        {"section": "Requirement Detail",
+        {"section": "Requirement Detail", "aspect": "角色權限",
          "question": "薪資超出級距時，實務上目前是誰拍板？需要幾個層級？",
          "rationale": "補齊例外核准路徑，這是核准引擎設計的前提。"},
-        {"section": "Requirement Detail",
+        {"section": "Requirement Detail", "aspect": "data",
          "question": "可以提供一份現行的薪資試算 Excel 嗎？",
          "rationale": "取得真實欄位與計算公式，避免 Data Fields 靠推測。"},
-        {"section": "User Roles & Scope",
+        {"section": "User Roles & Scope", "aspect": "role",
          "question": "廠區 HR 是否需要看到其他廠區的案件？有沒有跨廠調動的情境？",
          "rationale": "決定權限模型是單純廠區隔離還是需要例外授權。"},
-        {"section": "Non-Functional Requirements",
+        {"section": "Non-Functional Requirements", "aspect": "nfr",
          "question": "核准者從收到通知到能開啟畫面，可接受的等待時間是多久？",
          "rationale": "把 Performance 從 Inferred 升級為 Extracted。"},
         {"section": "Non-Functional Requirements",

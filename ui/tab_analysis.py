@@ -195,39 +195,57 @@ class AnalysisTab(QWidget):
         當時還是只列了 AI 那一層。
         """
         self._clear(self.outline_holder)
+        from core import aspect as asp
         gaps = outline_gaps(doc)
-        unconf = [g for g in gaps if g["kind"] == "unconfirmed"]
-        missing = [g for g in gaps if g["kind"] == "missing"]
         strategy = doc.analysis.strategy
+        sc = asp.scheme()
 
         self.lb_outline_sub.setText(tr(
-            "下次見使用者時要問的問題。必問 %d 項　·　AI 建議追問 %d 題。")
+            "下次見使用者時要問的問題，依**面向**分組 —— "
+            "會議通常是一類問完再換下一類。必問 %d 項　·　AI 建議追問 %d 題。")
             % (len(gaps), len(strategy)))
 
-        if gaps:
-            self.outline_holder.addWidget(
-                self._sub_header(tr("一、必問（本地計算，不是 AI 推測）")))
-            for g in unconf + missing:
-                self.outline_holder.addWidget(self._gap_row(g))
-        else:
-            self.outline_holder.addWidget(
-                self._sub_header(tr("一、必問（本地計算，不是 AI 推測）")))
-            self.outline_holder.addWidget(
-                label(tr("沒有缺口：每個必填欄位都有訪談佐證。"), "Faint"))
+        # 主軸是面向，不是 Section（2026-09-02 使用者說明：會議照面向問，
+        # 而面向本來就對得回 URD 的欄位）。每一列仍然標出它會補進哪一欄。
+        buckets = {}
+        for g in gaps:
+            buckets.setdefault(g.get("aspect") or asp.OTHER,
+                               {"gap": [], "ai": []})["gap"].append(g)
+        for st in strategy:
+            key = asp.normalize(getattr(st, "aspect", "") or "")
+            if key == asp.OTHER and st.section:
+                key = asp.of_field("", st.section)
+            buckets.setdefault(key, {"gap": [], "ai": []})["ai"].append(st)
 
-        self.outline_holder.addWidget(self._sub_header(tr("二、AI 建議追問")))
-        if strategy:
-            last = None
-            for s in strategy:
-                if s.section != last:
-                    last = s.section
-                    lb = QLabel(_section_title(s.section))
-                    lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s; margin-top:%dpx;"
-                                     % (T.FS_SM, T.TEXT_2, T.S2))
-                    self.outline_holder.addWidget(lb)
-                self.outline_holder.addWidget(self._strategy_row(s))
-        else:
-            self.outline_holder.addWidget(label(tr("尚無追問建議。"), "Faint"))
+        if not buckets:
+            self.outline_holder.addWidget(
+                label(tr("沒有缺口：每個必填欄位都有訪談佐證，AI 也沒有其他建議。"),
+                      "Faint"))
+            return
+
+        for a in sc.aspects:
+            rows = buckets.get(a.key)
+            if not rows:
+                continue
+            n = len(rows["gap"]) + len(rows["ai"])
+            self.outline_holder.addWidget(
+                self._sub_header("%s　·　%d 題" % (a.label, n)))
+            if a.hint:
+                self.outline_holder.addWidget(label(a.hint, "Faint"))
+            if rows["gap"]:
+                cap = QLabel(tr("必問（本地計算，不是 AI 推測）"))
+                cap.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
+                                  % (T.FS_XS, T.TEXT_2))
+                self.outline_holder.addWidget(cap)
+                for g in rows["gap"]:
+                    self.outline_holder.addWidget(self._gap_row(g))
+            if rows["ai"]:
+                cap = QLabel(tr("AI 建議追問"))
+                cap.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
+                                  % (T.FS_XS, T.TEXT_2))
+                self.outline_holder.addWidget(cap)
+                for st in rows["ai"]:
+                    self.outline_holder.addWidget(self._strategy_row(st))
 
     def _meta_for(self, key: str, value: int, n_sug: int) -> str:
         if key in LOCAL_SUBSCORES:

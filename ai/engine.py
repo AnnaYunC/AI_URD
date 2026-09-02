@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
-from core import (completeness, evidence as evcheck, glossary as gloss,
+from core import (aspect, completeness, evidence as evcheck, glossary as gloss,
                   lang, priority, project as proj, schema, transcript as tr)
 from core.schema import (FIELD_SPEC_BY_KEY, SRC_KIND_DOCUMENT,
                          SRC_KIND_INTERVIEW, Source,
@@ -543,7 +543,7 @@ class PipelineWorker(QObject):
                     dd = details.get(r.id)
                     if not isinstance(dd, dict):
                         continue
-                    for k in ("scenario_description", "actors", "preconditions", "main_flow",
+                    for k in ("scenario_description", "roles", "preconditions", "main_flow",
                               "exception_flow", "acceptance_criteria", "data_fields",
                               "dependencies", "flow_mermaid"):
                         if k in dd and dd[k]:
@@ -596,6 +596,7 @@ class PipelineWorker(QObject):
                                        coverage=completeness.local_coverage(doc),
                                        gap_count=gap_count,
                                        gap_list=_gap_digest(gaps),
+                                       aspects=aspect.scheme().prompt_list(),
                                        question_quota=max(3, min(12, gap_count)),
                                        output_lang=self.output_lang.prompt_name), "p4_review")
             self._apply_review(doc, d)
@@ -905,9 +906,15 @@ class PipelineWorker(QObject):
                 target_field=s.get("target_field", ""),
                 target_subscore=_norm_subscore(s.get("target_subscore"))))
         for s in data.get("strategy") or []:
-            a.strategy.append(StrategyItem(section=s.get("section", ""),
-                                           question=s.get("question", ""),
-                                           rationale=s.get("rationale", "")))
+            a.strategy.append(StrategyItem(
+                section=s.get("section", ""),
+                # AI 挑錯或沒挑都不會壞：normalize() 收斂到合法 key，
+                # 完全沒給的話用 Section 反推 —— 面向與 URD 欄位本來就
+                # 對得起來，那條退路是本地查表（鐵則 6）。
+                aspect=aspect.normalize(s.get("aspect", ""))
+                if s.get("aspect") else aspect.of_field("", s.get("section", "")),
+                question=s.get("question", ""),
+                rationale=s.get("rationale", "")))
 
         # -- 本地計算的子項一律覆寫 AI 的值（schema.LOCAL_SUBSCORES）--------
         # 提示詞已經要求 AI 不要回傳 coverage，但提示詞不是保證（§4.3 整張表
