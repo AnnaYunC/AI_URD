@@ -302,6 +302,9 @@ class PipelineWorker(QObject):
         self._terms_event = threading.Event()
         self._terms_result: List[gloss.Candidate] = []
         self._counts = {"facts": 0, "requirements": 0, "open_questions": 0, "calls": 0}
+        # 整條 pipeline 有沒有正常跑完。只有 True 時才自動清理 t-Genie 的
+        # 對話 —— 失敗時那些對話是唯一能回頭看「AI 到底回了什麼」的地方。
+        self._ok = False
 
     # -- 控制 ------------------------------------------------------------
     def cancel(self):
@@ -590,6 +593,7 @@ class PipelineWorker(QObject):
             p.save()
             ds = completeness.compute(doc)
             self.log.emit("info", completeness.summary_line(ds))
+            self._ok = True
             self.finished.emit(p)
 
         except InterruptedError:
@@ -600,10 +604,68 @@ class PipelineWorker(QObject):
             self.log.emit("error", traceback.format_exc(limit=3))
             self.failed.emit("%s: %s" % (type(e).__name__, e))
         finally:
+            self._auto_cleanup()
             try:
                 self.provider.close()
             except Exception:                                   # noqa: BLE001
                 pass
+
+    def _auto_cleanup(self):
+        """跑完就把這次建立的對話清掉 —— **但只在成功結束時**。
+
+        一次分析會在 t-Genie 建立七到十個對話，跑幾次就把使用者的側欄塞滿
+        （實測 76 個對話裡有 63 個是本工具建立的）。所以預設清掉。
+
+        **失敗時一定要留著。** 那正是最需要回頭看「AI 到底回了什麼」的時候，
+        而那時候 `runs/` 裡可能連 response 都還沒落盤。這條件不能拿掉。
+
+        成功時刪掉不會損失任何東西：每一次呼叫的 prompt 與 response 都已經
+        寫進 `runs/<ts>/`，那份才是我們真正會拿來除錯的東西。
+
+        三個「絕不」：
+
+        * **絕不中斷 pipeline。** URD 已經產好也存檔了，清不掉只是側欄髒一點。
+        * **絕不刪標題不以標記開頭的對話**（那是 `cleanup_conversations` 保證的）。
+        * **絕不在使用者關掉這個選項時動手** —— `auto_delete_conversations`。
+
+        必須在 `provider.close()` 之前呼叫：關掉之後任何 locator 都查不到東西。
+        而且它跟整條 pipeline 一樣跑在同一個 worker thread 上（鐵則 2）。
+        """
+        if not getattr(self, "_ok", False):
+            if hasattr(self.provider, "cleanup_conversations"):
+                self.log.emit("info", "這次沒有正常結束，t-Genie 的對話保留著，"
+                                      "可以回去看 AI 實際回了什麼")
+            return
+        fn = getattr(self.provider, "cleanup_conversations", None)
+        if fn is None:
+            return
+
+        # 開關關著的話要**講出來，而且講出它是哪一個檔案關的**。
+        # 個人覆寫檔在第一次執行時就被種到 %LOCALAPPDATA%，之後改隨程式
+        # 散佈的預設完全沒有效果 —— 而那是靜默的（換模型時已經吃過一次虧）。
+        cfg = getattr(self.provider, "cfg", None)
+        if cfg is not None and not getattr(cfg, "auto_delete_conversations", False):
+            hint = ""
+            try:
+                from ai.tgenie import USER_CONFIG_PATH
+                if os.path.exists(USER_CONFIG_PATH):
+                    hint = ("。你的個人設定檔可能把它關著：%s"
+                            "（跑 `python main.py --reset-config` 可還原）"
+                            % USER_CONFIG_PATH)
+            except Exception:                                   # noqa: BLE001
+                pass
+            self.log.emit("info", "未自動清理 t-Genie 對話"
+                                  "（auto_delete_conversations = false）%s" % hint)
+            return
+
+        try:
+            n = fn()
+            if n:
+                self.log.emit("info", "已清掉 %d 個本次建立的 t-Genie 對話"
+                                      "（prompt 與 response 都在 runs/ 裡）" % n)
+        except Exception as e:                                  # noqa: BLE001
+            # 清不掉不是錯誤：URD 已經產好了，側欄髒一點而已。
+            self.log.emit("warn", "自動清理對話失敗（不影響產出）：%s" % e)
 
     def _run_terms(self) -> int:
         """P0.5：讓 AI 提案專有名詞校正，但**取代動作永遠在本地做**。

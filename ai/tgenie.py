@@ -95,7 +95,12 @@ class TGenieConfig:
     delete_menu_item_text: str = "text=Delete"
     delete_menu_fallback_dx: int = -70
     delete_menu_fallback_dy: int = 70
-    auto_delete_conversations: bool = False
+    # **預設開啟（2026-09-02 使用者要求，且刪除路徑已在公司環境驗證可行）。**
+    # 一次分析會建立七到十個對話，實測跑幾次之後側欄 76 個對話裡有 63 個是
+    # 本工具建立的。engine 只在**成功結束**時才呼叫清理 —— 失敗時那些對話
+    # 是唯一能回頭看「AI 到底回了什麼」的地方（見 `_auto_cleanup`）。
+    # 要關掉：`python main.py --reset-config` 之後改個人設定檔，或直接改它。
+    auto_delete_conversations: bool = True
     # 側欄預設收合，收合時對話列不在 DOM 裡，任何定位都會命中 0 個。
     # 那顆鈕是 <div class="sidebar-bt-lg">，不是 button，而且一直在 DOM 裡。
     sidebar_toggle_button: str = ".sidebar-bt-lg, .sidebar-bt-sm"
@@ -131,7 +136,7 @@ class TGenieConfig:
 
     @staticmethod
     def provenance(keys=("url", "stop_button", "response_timeout_sec",
-                         "max_prompt_chars")) -> str:
+                         "max_prompt_chars", "auto_delete_conversations")) -> str:
         """每個關鍵設定「最後是被哪一個檔案決定的」。
 
         **這一段解決的是一整類靜默失效。** 個人覆寫檔在第一次執行時就被種到

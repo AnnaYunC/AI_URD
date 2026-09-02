@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 350 / 350
+python tools/selfcheck.py            # 應該是 354 / 354
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -356,7 +356,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（350 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（354 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -872,8 +872,34 @@ Delete），或前一步點 ⋮ 根本沒點中（往下點會落在**下一列�
 （`.sidebar-bt-lg` / `.sidebar-bt-sm`，是 `<div>` 不是 `<button>`）。
 那顆是**切換**鈕，不能盲點，本來就展開的話會被關掉。
  
-`auto_delete_conversations` 維持 `false`：pipeline 失敗時會需要回頭看那些對話，
-而那正是最需要它們的時候。使用者用 `--cleanup` 手動觸發即可。
+**`auto_delete_conversations` 現在預設 `true`（2026-09-02 使用者要求，
+刪除路徑已在公司環境驗證可行）。** 一次分析建立七到十個對話，實測跑幾次
+之後側欄 76 個對話裡有 63 個是本工具建立的 —— 那已經是在弄髒使用者自己的
+工作環境。
+
+**但只在成功結束時清（`engine._auto_cleanup()`）。** 原本不做自動清理的
+理由仍然成立，只是它只適用於失敗的那一半：
+
+* pipeline **失敗**時，那些對話是唯一能回頭看「AI 到底回了什麼」的地方，
+  而那時候 `runs/` 裡可能連 response 都還沒落盤。**這個條件不能拿掉。**
+* pipeline **成功**時刪掉不損失任何東西：每一次呼叫的 prompt 與 response
+  都已經寫進 `runs/<ts>/`，那份才是我們真正拿來除錯的東西。
+
+三個「絕不」（`tools/uitest_cleanup.test_auto_cleanup` 逐條驗，
+而且每一條都做過負向控制）：
+
+* **絕不中斷 pipeline。** URD 已經產好也存檔了，清不掉只是側欄髒一點 ——
+  讓它把整條 pipeline 拖垮是完全不成比例的。所以整段包在 try/except 裡，
+  失敗只 log 一則 warn。
+* **絕不刪標題不以標記開頭的對話**（`cleanup_conversations` 保證）。
+* **開關關著時絕不動手，而且要說出是哪一個檔案關的。** 個人覆寫檔會靜默
+  蓋掉隨程式散佈的預設（§5.4 吃過一次虧），所以那則訊息會直接印出
+  `%LOCALAPPDATA%` 的路徑並提示 `--reset-config`。
+
+必須在 `provider.close()` **之前**呼叫：關掉之後任何 locator 都查不到東西。
+它跟整條 pipeline 一樣跑在同一個 worker thread 上（鐵則 2）。
+
+要關掉就把 `auto_delete_conversations` 改回 `false`。
  
 ### 5.6 接入與維護
  
@@ -1354,7 +1380,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（350 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（354 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1543,7 +1569,7 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | 唯讀資源 / 可寫資料分離 | `resource_dir()` / `user_dir()` |
 | 模型選擇 | **已決定不做**，2026-09-02 整組移除（§5.4）|
 | **回覆完成判定** | `stop_button` 雙條件（§5.4a）。這是換模型後能跑通的關鍵 |
-| 對話清理 | `--cleanup`，標記 + 座標操作（§5.5） |
+| 對話清理 | `--cleanup` 手動，或跑完自動清（只在成功時，§5.5）|
 | 舊版 `.doc` 與加密文件 | piece table 解析 + IRM 偵測（§4.4） |
 | **優先級可編輯** | 詞彙表外置 + 本地 rank（§3.4）+ `ui/widgets/priority_editor.py` |
 | **人工補充 Note** | 資料結構 + UI + 四種匯出格式（§3.5）。handoff 區塊標 `human_notes:` |

@@ -31,6 +31,6 @@
   "confirm_dx_from_right": 62,
   "delete_menu_fallback_dx": -70,
   "delete_menu_fallback_dy": 70,
-  "auto_delete_conversations": false,
+  "auto_delete_conversations": true,
   "sidebar_toggle_button": ".sidebar-bt-lg, .sidebar-bt-sm"
 }

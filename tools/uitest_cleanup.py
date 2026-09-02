@@ -209,11 +209,89 @@ def test_log_sink():
     check(got == [("info", "hi")], "傳進去的 sink 真的會被呼叫", str(got))
 
 
+def test_auto_cleanup():
+    """跑完自動清理 —— **但只在成功結束時**。
+
+    失敗時那些對話是唯一能回頭看「AI 到底回了什麼」的地方，而那時候
+    `runs/` 裡可能連 response 都還沒落盤。這個條件不能拿掉。
+
+    清理本身也絕不可以影響產出：URD 已經產好也存檔了，清不掉只是側欄髒
+    一點 —— 讓它把整條 pipeline 拖垮是完全不成比例的。
+    """
+    print("\n[自動清理：只在成功時，而且絕不影響產出]")
+    from ai.engine import PipelineWorker
+    from core.schema import Meta
+
+    class FakeCfg:
+        auto_delete_conversations = True
+
+    class FakeProvider:
+        name = "fake"
+
+        def __init__(self, boom=False):
+            self.cfg = FakeCfg()
+            self.calls = 0
+            self.boom = boom
+
+        def cleanup_conversations(self, force=False):
+            self.calls += 1
+            if self.boom:
+                raise RuntimeError("側欄壞掉了")
+            return 7
+
+    def run_cleanup(ok, provider):
+        w = PipelineWorker(Meta(), None, provider)
+        w._ok = ok
+        logs = []
+        w.log.connect(lambda lv, m: logs.append((lv, m)))
+        w._auto_cleanup()
+        return logs
+
+    p = FakeProvider()
+    logs = run_cleanup(True, p)
+    check(p.calls == 1, "成功時會呼叫清理")
+    check(any("已清掉 7 個" in m for _l, m in logs), "而且說出刪了幾個", str(logs))
+
+    p2 = FakeProvider()
+    logs = run_cleanup(False, p2)
+    check(p2.calls == 0,
+          "**失敗時完全不清理** —— 那時候最需要回頭看 AI 回了什麼")
+    check(any("保留著" in m for _l, m in logs), "並且講明對話留著", str(logs))
+
+    p3 = FakeProvider(boom=True)
+    crashed = ""
+    try:
+        logs = run_cleanup(True, p3)
+    except Exception as e:                                     # noqa: BLE001
+        crashed = "%s: %s" % (type(e).__name__, e)
+    check(not crashed, "**清理失敗不會把整條 pipeline 拖垮**", crashed)
+    check(any(l == "warn" for l, _m in logs), "但會留一則 warn", str(logs))
+
+    class OffCfg:
+        auto_delete_conversations = False
+
+    p4 = FakeProvider()
+    p4.cfg = OffCfg()
+    logs = run_cleanup(True, p4)
+    check(p4.calls == 0, "開關關著就不動手")
+    check(any("auto_delete_conversations" in m for _l, m in logs),
+          "**而且說出是哪一個設定關的**（個人覆寫檔會靜默蓋掉預設）", str(logs))
+
+    # 隨程式散佈的預設要是開的，不然使用者拉了新版還是不會清
+    import json
+    with open(os.path.join(ROOT, "config", "tgenie_profile.json"),
+              encoding="utf-8") as f:
+        shipped = json.load(f)
+    check(shipped.get("auto_delete_conversations") is True,
+          "隨程式散佈的設定檔預設是開的", str(shipped.get("auto_delete_conversations")))
+
+
 def main() -> int:
     test_pick()
     test_old_offset_would_miss()
     test_confirm_is_in_place()
     test_log_sink()
+    test_auto_cleanup()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

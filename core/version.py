@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-02.5"
+BUILD = "2026-09-02.6"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "--cleanup 的確認鍵改成只看列右端（修「取最左邊 x=34」）"
+BUILD_NOTE = "跑完自動清掉 t-Genie 對話（只在成功結束時）"
 
 
 def git_head() -> str:
