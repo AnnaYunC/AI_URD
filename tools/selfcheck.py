@@ -714,6 +714,19 @@ CONTRACTS = [
 
 
 def main() -> int:
+    # 版本戳記印在最前面。公司環境不一定能 git pull —— 有人是**一個檔案
+    # 一個檔案手動貼**的，貼漏一個就會出現「程式行為跟說明對不上」而且
+    # 完全看不出原因（2026-09-02 為此白跑了兩趟）。
+    # 下面的 NG 清單會直接指名是哪一個檔案還是舊的，那正是這支腳本存在的理由。
+    try:
+        sys.path.insert(0, ROOT)
+        from core.version import stamp
+        print(stamp())
+        print()
+    except Exception:                                     # noqa: BLE001
+        print("（找不到 core/version.py —— 這個檔案本身就是漏貼的）")
+        print()
+
     ok, bad = 0, []
     for rel, marker, desc in CHECKS:
         path = os.path.join(ROOT, rel)
