@@ -40,7 +40,8 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
 from . import theme as T
 from .widgets.flow_canvas import FlowView
 from .widgets.common import (ClampedLabel, ClickableFrame, Pill, ProgressDot,
-                             card, hline, label, body_text, forward_text_clicks,
+                             card, edit_box, hline, label, body_text,
+                             forward_text_clicks,
                              reading_column, rich_body, spacer)
 from .widgets.note_card import NotesSection
 from .widgets.priority_editor import PriorityEditor
@@ -231,7 +232,12 @@ class OutlineRail(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(T.S3, T.S4, T.S3, T.S4)
         lay.setSpacing(T.S1)
-        head = label("OUTLINE", "Overline")
+        # **標題與按鈕必須是同一個詞。** 舊版標題寫 OUTLINE、按鈕寫
+        # 「隱藏章節」，使用者要自己在腦中把兩者連起來才知道那顆按鈕
+        # 管的是這一欄（2026-09-02 回報「對不上、不直覺」）。
+        # 這兩個標題是我們自己的 UI 標籤，不是 URD 內容 ——
+        # URD 的章節名要維持英文（公司 template），這裡不必。
+        head = label(tr("章節"), "Overline")
         head.setContentsMargins(T.S3, 0, 0, T.S2)
         lay.addWidget(head)
         self.rows: List[OutlineRow] = []
@@ -381,9 +387,7 @@ class FieldCard(QFrame):
 
     def _text_widget(self) -> QWidget:
         if self.editing:
-            ed = QTextEdit()
-            ed.setPlainText(str(self.fld.value or ""))
-            ed.setMinimumHeight(T.sp(self.spec.rows * 24))
+            ed = edit_box(str(self.fld.value or ""), rows=self.spec.rows)
             ed.textChanged.connect(lambda: self._set_value(ed.toPlainText()))
             self._editor = ed
             return ed
@@ -408,9 +412,9 @@ class FieldCard(QFrame):
     def _list_widget(self) -> QWidget:
         items = list(self.fld.value or [])
         if self.editing:
-            ed = QTextEdit()
-            ed.setPlainText("\n".join(str(x) for x in items))
-            ed.setMinimumHeight(T.sp(max(90, 26 * (len(items) + 1))))
+            # 一行一項，所以行數就是「項目數 + 一行空的可以繼續打」。
+            ed = edit_box("\n".join(str(x) for x in items),
+                          rows=len(items) + 1)
             ed.textChanged.connect(
                 lambda: self._set_value([l.strip() for l in ed.toPlainText().splitlines() if l.strip()]))
             self._editor = ed
@@ -447,7 +451,16 @@ class FieldCard(QFrame):
             for c in range(len(cols)):
                 val = str(row[c]) if c < len(row) else ""
                 tb.setItem(r, c, QTableWidgetItem(val))
-        tb.setFixedHeight(T.sp(min(360, 40 + 38 * max(1, len(rows)))))
+        # 列高從**實際字型**算，不要寫死。全域 QSS 的
+        # `QTableWidget::item { padding: 9px 12px }` 上下各吃 9px，
+        # 16px 的字加上去就超過舊的 38px —— 文字會被裁掉而且不拋錯（§8）。
+        fm = QFontMetrics(tb.font())
+        rh = max(T.sp(34), fm.height() + T.sp(20))
+        tb.verticalHeader().setDefaultSectionSize(rh)
+        for r in range(tb.rowCount()):
+            tb.setRowHeight(r, rh)
+        head_h = tb.horizontalHeader().sizeHint().height() + 2
+        tb.setFixedHeight(min(T.sp(420), head_h + rh * max(1, len(rows))))
         if self.editing:
             tb.itemChanged.connect(lambda *_: self._set_value(
                 [[tb.item(r, c).text() if tb.item(r, c) else ""
@@ -1001,8 +1014,7 @@ class RequirementDetailCard(QFrame):
     def _sub(self, lay: QVBoxLayout, title: str, text: str, attr: str = ""):
         lay.addWidget(label(title.upper(), "Overline"))
         if self.editing and attr:
-            ed = QTextEdit(str(text or ""))
-            ed.setMinimumHeight(T.sp(90))
+            ed = edit_box(str(text or ""), rows=5)
             ed.textChanged.connect(
                 lambda: (setattr(self.req, attr, ed.toPlainText()), self._mark_edited()))
             lay.addWidget(ed)
@@ -1024,9 +1036,8 @@ class RequirementDetailCard(QFrame):
         if self.editing and attr:
             # 一行一項，與 FieldCard 的 list 編輯器完全一致 —— 使用者只要
             # 學一次「清單就是一行一個」，不必記兩套規則。
-            ed = QTextEdit()
-            ed.setPlainText("\n".join(str(x) for x in (items or [])))
-            ed.setMinimumHeight(T.sp(max(80, 26 * (len(items or []) + 1))))
+            ed = edit_box("\n".join(str(x) for x in (items or [])),
+                          rows=len(items or []) + 1)
             ed.textChanged.connect(lambda: (
                 setattr(self.req, attr,
                         [l.strip() for l in ed.toPlainText().splitlines() if l.strip()]),
@@ -1084,7 +1095,7 @@ class EvidencePanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
         lay.setSpacing(T.S3)
-        lay.addWidget(label("EVIDENCE", "Overline"))
+        lay.addWidget(label(tr("佐證"), "Overline"))
         self.hint = label(tr("點選左側任一欄位，這裡會顯示對應的逐字稿原文。"), "Faint")
         self.hint.setWordWrap(True)
         lay.addWidget(self.hint)
@@ -1141,8 +1152,18 @@ class EvidencePanel(QWidget):
             if kind == "document":
                 head.addWidget(Pill(klabel, kfg, kbg))
             if not ok:
-                warn = Pill(tr("未對回原文"), T.AMBER, T.AMBER_SOFT)
-                warn.setToolTip(tr("這段引文無法在逐字稿中找到，可能是 AI 改寫或拼接，請自行核對"))
+                # 使用者問過「這是什麼意思？點回去 L0016 根本不是這段話，
+                # 那為什麼還放在證據裡？」—— 標籤太短，講不清楚它的性質。
+                # 這則佐證**不是證據**，是「AI 宣稱有、但我們查不到」的紀錄。
+                # 留著而不是刪掉，是因為刪掉就等於幫 AI 湮滅它說過的話；
+                # 但畫面必須講明它不能當證據用（§4.2、鐵則 5）。
+                warn = Pill(tr("查無此句"), T.AMBER, T.AMBER_SOFT)
+                warn.setToolTip(tr(
+                    "AI 說這句話出自 %s，但我們拿它去比對逐字稿**找不到**。\n"
+                    "常見原因：AI 把兩句話拼在一起、改寫成書面語、或根本記錯行號。\n\n"
+                    "**這一則不能當證據用。** 它留在這裡只是為了讓你知道\n"
+                    "「AI 是根據這句話寫出上面那個欄位的」—— 要採用該欄位的話，\n"
+                    "請自己回逐字稿確認一次。") % (ev.line_ref or "某一行"))
                 head.addWidget(warn)
             l.addLayout(head)
             # 引文用 14px 而不是閱讀字級：右欄只有 330px，16px 每行剩不到

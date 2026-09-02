@@ -21,7 +21,7 @@ from core.i18n import tr
 from core.schema import Note, URDDocument
 
 from .. import theme as T
-from .common import body_text, label, rich_body
+from .common import body_text, edit_box, label, rich_body
 
 
 class NoteCard(QFrame):
@@ -75,8 +75,9 @@ class NoteCard(QFrame):
         self.view = body_text(note.text)
         self.lay.addWidget(self.view)
 
-        self.edit = QTextEdit(note.text)
-        self.edit.setFixedHeight(T.sp(84))
+        # 補充是人寫的長文，跟 URD 欄位共用同一個輸入框（閱讀字級 +
+        # 真行距 + 夠高）。舊版是 84px 固定高的 QTextEdit，字還比檢視模式小。
+        self.edit = edit_box(note.text, rows=4)
         # **每個按鍵就寫回，與 FieldCard 的既有模式一致。**
         # 只在按「完成」時才存的話，打字打到一半切換章節，URDTab._clear_editor
         # 會直接 setParent(None)，文字無聲消失 —— 使用者不會知道自己剛剛白打。

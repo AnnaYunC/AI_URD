@@ -80,6 +80,56 @@ def body_text(text: str, *, size: int = 0) -> QLabel:
     return lb
 
 
+# 編輯框最少要這麼多行。rows=4 的欄位算出來只有三行多一點，
+# 打兩句話就開始捲動 —— 而使用者是來把 AI 漏掉的東西補上的，不是填表格。
+EDIT_MIN_ROWS = 5
+# QSS 給輸入框的內距（`padding: 7px 10px`）加上 1px 邊框，上下各一份。
+# 不加回去的話算出來的高度剛好少掉一行。
+_EDIT_CHROME = (7 + 1) * 2
+
+
+def edit_box(text: str = "", rows: int = 4, *, min_rows: int = EDIT_MIN_ROWS):
+    """URD 內容的輸入框。**唯一的建立入口**，所有章節共用。
+
+    兩件事以前是壞的（2026-09-02 使用者回報「編輯的框框不好辨識、不好打字」）：
+
+    1. **字會變小。** 唯讀時走 `body_text()`，那是閱讀字級 16px ＋ 真行距
+       1.65；一按編輯就換成 QTextEdit，吃全域 QSS 的 `QWidget { font-size:
+       14px }`、行距回到字型預設的 1.15。同一段文字在檢視與編輯之間換兩種
+       大小，「這是同一個東西」的感覺就沒了，而且變小的那個才是要打字的。
+    2. **高度是用寫死的 24px/行 算的**，比一行真正佔的高度（16 × 1.65 ≈ 26）
+       還小。rows=4 的欄位因此只有三行多，加上內距實際看得到的更少。
+
+    現在字級與行高都從 `T.FS_READ` / `T.LH` 推導，跟閱讀模式同一組來源。
+    **字級要同時寫進 QFont 與 QSS** —— 全域的 `QWidget { font-size }` 會蓋掉
+    只設 QFont 的情況，而 QFontMetrics 量的是 QFont，兩邊不一致就會算錯高度
+    （§8 踩過的雷）。
+    """
+    from PyQt5.QtGui import QTextBlockFormat, QTextCursor
+    from PyQt5.QtWidgets import QTextEdit
+
+    ed = QTextEdit()
+    f = QFont(ed.font())
+    f.setPixelSize(T.FS_READ)
+    ed.setFont(f)
+    ed.setStyleSheet("QTextEdit { font-size:%dpx; }" % T.FS_READ)
+    ed.setPlainText(str(text or ""))
+
+    # QSS 沒有 line-height（§6.1），QTextEdit 也不吃 —— 行距只能設在
+    # 文件的 block format 上。設一次就好：Qt 在分段時會沿用前一段的格式，
+    # 所以之後打的 Enter 也保有行距。
+    cur = QTextCursor(ed.document())
+    cur.select(QTextCursor.Document)
+    bf = QTextBlockFormat()
+    bf.setLineHeight(int(T.LH * 100), QTextBlockFormat.ProportionalHeight)
+    cur.mergeBlockFormat(bf)
+    ed.document().clearUndoRedoStacks()
+
+    line = int(QFontMetrics(f).lineSpacing() * T.LH)
+    ed.setMinimumHeight(line * max(min_rows, int(rows or 0)) + T.sp(_EDIT_CHROME))
+    return ed
+
+
 def reading_column(max_width: int, *, margin: int = None, spacing: int = 0):
     """建一個**置中、有行寬上限**的閱讀欄，回傳 (holder, column, layout)。
 

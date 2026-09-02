@@ -87,8 +87,61 @@ def workspace_dir() -> str:
     return _sub(user_dir(), "workspace")
 
 
+def program_dir() -> str:
+    """「執行程式的那個資料夾」。
+
+    * 開發時：repo 根目錄（`main.py` 旁邊）。
+    * 打包後：**exe 所在目錄**，不是 `sys._MEIPASS` —— onefile 的
+      `_MEIPASS` 是每次執行都重新解壓、關掉就消失的暫存目錄，
+      把執行紀錄寫進去等於沒有寫。
+    """
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _writable(d: str) -> bool:
+    """真的寫得進去嗎。**不要用 `os.access`** —— 它在 Windows 上對
+    唯讀屬性與部分 ACL 判斷不準，唯一可靠的方法是實際寫一個檔案。"""
+    try:
+        os.makedirs(d, exist_ok=True)
+        probe = os.path.join(d, ".write_test")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
 def runs_dir() -> str:
+    """執行紀錄的落腳處。
+
+    **預設放在程式旁邊**（2026-09-02 使用者要求）：他要看的時候人就在那個
+    資料夾裡，跑去 `%LOCALAPPDATA%` 翻是多一道沒有必要的門檻。
+
+    但鐵則 8 的理由仍然成立 —— exe 常被放在 Program Files 或共用磁碟，
+    那裡不一定寫得進去。所以**寫不進去就自動退回 `user_dir()`**，
+    而不是讓程式在使用者端拋 PermissionError。
+
+    只有 runs 搬家。`.browser_profile`（內含 SSO 登入狀態）、`workspace`、
+    個人設定一律留在 `user_dir()`：那些是「這台機器上這個人的東西」，
+    放到程式旁邊等於多人共用同一份憑證。
+    """
+    if _runs_in_program_dir():
+        d = os.path.join(program_dir(), "runs")
+        if _writable(d):
+            return d
     return _sub(user_dir(), "runs")
+
+
+def _runs_in_program_dir() -> bool:
+    # 延遲匯入：settings 反過來依賴本模組的 user_config_dir()。
+    try:
+        from . import settings
+        return bool(settings.get("runs_in_program_dir", True))
+    except Exception:                                     # noqa: BLE001
+        return True
 
 
 def user_config_dir() -> str:
@@ -110,19 +163,100 @@ def seeded_user_config(name: str) -> str:
     但打包後的資源目錄唯讀（onefile 甚至是暫存解壓目錄，重開就沒了）。
     先複製到 ``user_dir()/config/`` 才有一個穩定、可編輯的位置。
 
-    **只在檔案不存在時複製。** 已經存在就原樣保留 —— 那是使用者的修改，
-    覆蓋掉會讓人白做工。設定的讀取端請用疊加式載入（見 TGenieConfig.load），
-    這樣程式改版新增的鍵才不會被舊的個人檔擋掉。
+    **不覆蓋使用者改過的值**，但**我們改過的預設值要跟著更新** ——
+    見 `_merge_shipped_defaults()`。這兩件事以前只做了前者，
+    結果是「改了隨程式散佈的預設卻完全沒有效果」，而且是靜默的
+    （2026-09-02 為此連續踩了兩次：preferred_model 與 auto_delete_conversations）。
     """
     dst = os.path.join(user_config_dir(), name)
+    src = resource_path("config", name)
+    if not os.path.exists(src):
+        return dst
     if not os.path.exists(dst):
-        src = resource_path("config", name)
-        if os.path.exists(src):
-            try:
-                shutil.copy2(src, dst)
-            except OSError:
-                return src            # 複製不了就直接用唯讀的那份，不要中斷
+        try:
+            shutil.copy2(src, dst)
+            shutil.copy2(src, _shipped_snapshot(name))
+        except OSError:
+            return src                # 複製不了就直接用唯讀的那份，不要中斷
+        return dst
+    _merge_shipped_defaults(name, src, dst)
     return dst
+
+
+# 快照機制上線**之前**就已經存在的個人設定檔沒有基準可以比，於是我們的
+# 預設值永遠傳不過去。這裡明確列出「曾經是隨程式散佈的預設、現在改掉了」
+# 的鍵與它的舊值 —— 個人檔如果還是那個舊值，就代表使用者從來沒動過它。
+#
+# **這是一次性的補丁，不是通用機制。** 快照存下來之後，往後的預設值變更
+# 都走 `_merge_shipped_defaults()` 的三方合併，不需要再加東西進來。
+# 每一筆都要能回答「為什麼確定使用者沒改過」，答不出來就不要加。
+_LEGACY_DEFAULTS = {
+    "tgenie_profile.json": {
+        # 2026-09-02 之前一直是 false，而且從來沒有 UI 可以改它 ——
+        # 個人檔裡是 false 就一定是繼承來的，不可能是使用者設的。
+        "auto_delete_conversations": False,
+    },
+}
+
+
+def _shipped_snapshot(name: str) -> str:
+    """種下個人設定的當下，那一份「隨程式散佈的預設」長什麼樣。
+
+    存這一份是三方合併的關鍵：有了它才分得出「使用者自己改的值」與
+    「他只是繼承了舊版的預設」。沒有它就只能二選一 —— 不是覆蓋掉
+    使用者的修改，就是讓我們的預設永遠傳不過去。
+    """
+    return os.path.join(user_config_dir(), "." + name + ".shipped")
+
+
+def _merge_shipped_defaults(name: str, src: str, dst: str) -> None:
+    """把「我們這一版改掉的預設」帶進個人設定檔，但不動使用者改過的值。
+
+    三方合併，判準只有一條：
+
+        個人檔的值 == 上次種下時的預設值  ->  使用者沒動過，跟著更新
+        個人檔的值 != 上次種下時的預設值  ->  那是他自己改的，原樣保留
+
+    **為什麼一定要做這件事。** 個人設定檔在第一次執行時就被種到
+    `%LOCALAPPDATA%`，而讀取是疊加式的（個人檔說了算）。於是我們每改一次
+    預設值，對已經跑過一次的使用者都是**完全沒有效果**的 ——
+    而且沒有任何錯誤訊息，看起來就只是程式沒聽話。2026-09-02 連續踩兩次：
+    先是 `preferred_model` 改成空字串但程式還在切 Opus，
+    再是 `auto_delete_conversations` 改成 true 但跑完還是不清對話。
+
+    任何一步失敗都靜默跳過：這是啟動路徑，設定合併不了頂多是預設值沒更新，
+    不該讓程式起不來。
+    """
+    snap = _shipped_snapshot(name)
+    try:
+        with open(src, "r", encoding="utf-8") as f:
+            shipped = json.load(f)
+        with open(dst, "r", encoding="utf-8") as f:
+            personal = json.load(f)
+        old = dict(_LEGACY_DEFAULTS.get(name, {}))
+        if os.path.exists(snap):
+            with open(snap, "r", encoding="utf-8") as f:
+                old.update(json.load(f))
+    except (OSError, ValueError):
+        return
+    if not isinstance(shipped, dict) or not isinstance(personal, dict):
+        return
+
+    changed = False
+    for k, v in shipped.items():
+        if k not in personal:
+            personal[k] = v           # 新版新增的鍵，直接補上
+            changed = True
+        elif k in old and personal[k] == old[k] and v != old[k]:
+            personal[k] = v           # 使用者沒動過，跟著我們的新預設走
+            changed = True
+    try:
+        if changed:
+            with open(dst, "w", encoding="utf-8") as f:
+                json.dump(personal, f, ensure_ascii=False, indent=2)
+        shutil.copy2(src, snap)
+    except OSError:
+        pass
 
 
 def diagnose_paths() -> str:

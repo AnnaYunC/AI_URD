@@ -273,6 +273,10 @@ class PipelineWorker(QObject):
     log = pyqtSignal(str, str)                     # level(info|warn|error), text
     counters = pyqtSignal(dict)
     run_dir_ready = pyqtSignal(str)                # 這一次執行的落盤目錄（絕對路徑）
+    # (已完成的 AI 呼叫數, 預估總數)。**進度要用「呼叫數」而不是「步驟數」**：
+    # 八個步驟的份量差很多（Extract 是 N 個 chunk、Detail 是 ⌈需求數/3⌉ 批），
+    # 按步驟算的進度條會在 25% 卡住半場，那比沒有進度條更讓人焦慮。
+    overall = pyqtSignal(int, int)
     terms_proposed = pyqtSignal(object)            # list[glossary.Candidate]，等待使用者確認
     finished = pyqtSignal(object)                  # core.project.Project
     failed = pyqtSignal(str)
@@ -305,6 +309,10 @@ class PipelineWorker(QObject):
         # 整條 pipeline 有沒有正常跑完。只有 True 時才自動清理 t-Genie 的
         # 對話 —— 失敗時那些對話是唯一能回頭看「AI 到底回了什麼」的地方。
         self._ok = False
+        # 預估的 AI 呼叫總數。開跑前不可能知道確切值（需求條數要等 P2），
+        # 所以先給一個保守估計，之後每次知道更準的數字就往上修
+        # —— **只往上修，不往下**：進度條倒退比不準更難看。
+        self._calls_total = len(STEPS)
 
     # -- 控制 ------------------------------------------------------------
     def cancel(self):
@@ -329,6 +337,7 @@ class PipelineWorker(QObject):
                           % (tag, PROMPT_BUDGET, over))
         self._counts["calls"] += 1
         self.counters.emit(dict(self._counts))
+        self._emit_overall()
         raw = ""
         for attempt in range(2):
             try:
@@ -387,6 +396,11 @@ class PipelineWorker(QObject):
             # ---- 0 Preprocess ----
             self.step_started.emit(ST_PRE, STEPS[ST_PRE][0])
             chunks = self.transcript.chunks() if self.transcript else []
+            # 切完就知道 Extract 要幾次呼叫，可以給出第一個像樣的預估：
+            # 逐字稿段數 + 附件段數 + Consolidate + Detail（先估 2 批）
+            # + Narrative + Roles + Review。Detail 的實際批數等 P2 收斂完才知道。
+            self._plan(len(chunks) + sum(len(a.chunks()) for a in self.attachments)
+                       + 1 + 2 + 3)
             self.log.emit("info", "逐字稿 %d 行 / %d 字，切為 %d 段（語言：%s，輸出：%s）"
                           % (len(self.transcript.lines) if self.transcript else 0,
                              self.transcript.char_count if self.transcript else 0,
@@ -515,6 +529,8 @@ class PipelineWorker(QObject):
                 ensure_ascii=False, separators=(",", ":"))
             batches = [doc.requirements[i:i + DETAIL_BATCH]
                        for i in range(0, len(doc.requirements), DETAIL_BATCH)] or []
+            # 現在知道需求有幾條了，把估計換成實際值（Detail 批數 + 後面三步）。
+            self._plan(len(batches) + 3)
             ok_detail = 0
             for bi, batch in enumerate(batches):
                 self.step_progress.emit(ST_DETAIL, bi, len(batches))
@@ -610,6 +626,19 @@ class PipelineWorker(QObject):
             except Exception:                                   # noqa: BLE001
                 pass
 
+    def _plan(self, extra: int):
+        """把「還會有幾次呼叫」加進預估總數。
+
+        每一段流程一知道自己的份量就呼叫它（切完 chunk、收斂完需求）。
+        只往上加：進度條倒退會讓人以為程式出錯了。
+        """
+        self._calls_total = max(self._calls_total, self._counts["calls"] + extra)
+        self._emit_overall()
+
+    def _emit_overall(self):
+        done = self._counts["calls"]
+        self.overall.emit(done, max(self._calls_total, done))
+
     def _auto_cleanup(self):
         """跑完就把這次建立的對話清掉 —— **但只在成功結束時**。
 
@@ -654,7 +683,10 @@ class PipelineWorker(QObject):
                             % USER_CONFIG_PATH)
             except Exception:                                   # noqa: BLE001
                 pass
-            self.log.emit("info", "未自動清理 t-Genie 對話"
+            # **這一則要用 warn。** ACTIVITY 預設顯示的是「進度」那一層，
+            # info 只出現在「技術細節」裡 —— 使用者根本看不到，
+            # 於是他會以為功能沒做（2026-09-02 實際發生）。
+            self.log.emit("warn", "未自動清理 t-Genie 對話"
                                   "（auto_delete_conversations = false）%s" % hint)
             return
 

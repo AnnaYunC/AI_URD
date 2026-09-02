@@ -13,8 +13,10 @@
 它不會參與標準分組。
 """
 
-from PyQt5.QtCore import QEvent, Qt, pyqtSignal
-from PyQt5.QtWidgets import QComboBox, QHBoxLayout, QSizePolicy, QWidget
+import sip
+from PyQt5.QtCore import QEvent, Qt, QTimer, pyqtSignal
+from PyQt5.QtWidgets import (QComboBox, QHBoxLayout, QListView, QSizePolicy,
+                             QWidget)
 
 from core import priority as pri
 
@@ -78,15 +80,54 @@ class PriorityEditor(QWidget):
         # 最小值只要放得下最長的詞彙加箭頭即可，其餘跟著可用寬度伸縮。
         cb.setMinimumWidth(T.sp(76))
         cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        # **自己給一個 QListView 當彈出清單。** 預設的彈出清單在 Windows 上
+        # 是一個吃系統調色盤的 top-level 視窗，QSS 蓋不完整 —— 深色 Windows
+        # 下就是一片黑（2026-09-02 使用者回報）。全域調色盤已經釘成淺色，
+        # 這裡再把顏色與列高明確寫死一次：這一格只有 107px 寬，
+        # 清單是使用者唯一看得到選項的地方，不能讓它有任何機會壞掉。
+        view = QListView(cb)
+        view.setStyleSheet(
+            "QListView { background:%s; color:%s; border:1px solid %s;"
+            " border-radius:%dpx; padding:%dpx; outline:none; }"
+            "QListView::item { min-height:%dpx; padding:%dpx %dpx; color:%s; }"
+            "QListView::item:selected, QListView::item:hover {"
+            " background:%s; color:%s; }"
+            % (T.SURFACE, T.TEXT, T.BORDER, T.R_INPUT, T.S1,
+               T.sp(26), T.S1, T.S2, T.TEXT, T.PRIMARY_SOFT, T.TEXT))
+        cb.setView(view)
         cb.setCurrentText(self._label)
         cb.installEventFilter(self)
         cb.lineEdit().installEventFilter(self)
         cb.hide()
         # activated 只在使用者真的選了東西時才發，setCurrentText 不會觸發。
-        cb.activated.connect(lambda _i: self._commit())
-        cb.lineEdit().returnPressed.connect(self._commit)
-        cb.lineEdit().editingFinished.connect(self._commit_if_editing)
+        #
+        # **不可以在這裡直接 commit。** `_commit()` 會 `hide()` 這顆
+        # QComboBox，而 activated 是在 `hidePopup()` 進行到一半時發出的 ——
+        # 等於在 widget 自己的事件處理途中把它藏掉，Qt 隨後還要收尾那個
+        # 彈出視窗。跟流程圖編輯器的 `NodeItem` 當機是同一類問題
+        # （§7.1 的 `FlowScene.defer`），差別只在這裡不一定每次都炸。
+        # 延到事件迴圈的下一輪，彈出視窗已經完整關掉，就沒有這個風險。
+        cb.activated.connect(lambda _i: self._defer(self._commit))
+        cb.lineEdit().returnPressed.connect(lambda: self._defer(self._commit))
+        cb.lineEdit().editingFinished.connect(
+            lambda: self._defer(self._commit_if_editing))
         return cb
+
+    def _defer(self, fn):
+        """把收尾動作延到事件迴圈下一輪。
+
+        `try/except RuntimeError` 是因為這顆編輯器住在表格的儲存格裡，
+        重繪需求清單時會被 `setCellWidget` 換掉 —— 那時候底層 C++ 物件
+        已經不存在，延後的 lambda 若直接呼叫就會拋
+        `wrapped C/C++ object of type PriorityEditor has been deleted`。
+        """
+        def run():
+            try:
+                if not sip.isdeleted(self):
+                    fn()
+            except RuntimeError:
+                pass
+        QTimer.singleShot(0, run)
 
     def _refresh_pill(self):
         fg, bg = T.priority_colors(self._rank)

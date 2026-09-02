@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 from core.i18n import tr
-from PyQt5.QtCore import Qt, QTime, pyqtSignal
+from PyQt5.QtCore import Qt, QTime, QTimer, pyqtSignal
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
-                             QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+                             QProgressBar, QPushButton, QStackedWidget,
+                             QVBoxLayout, QWidget)
 
 from ai.engine import STEPS
 from core import settings
@@ -92,6 +93,42 @@ class ProcessingPage(QWidget):
         rr.addLayout(head)
 
         # 計數卡
+        # --- 總進度 -------------------------------------------------
+        #
+        # **依 AI 呼叫數，不依步驟數。** 八個步驟的份量差很多（Extract 是
+        # N 個 chunk、Detail 是 ⌈需求數/3⌉ 批），照步驟算的話進度條會在 25%
+        # 卡住半場 —— 那比沒有進度條更讓人焦慮。呼叫數才是真正的工作單位。
+        #
+        # **不顯示「預估剩餘時間」。** 每次呼叫的長短差很多（擷取一段 vs
+        # 產出整份 Review），算出來的 ETA 會一路跳動；一個會自己變來變去的
+        # 剩餘時間，比只說「7 / 12」更不可信。已經跑了多久是事實，照實說。
+        prog_card, pl = card(padding=T.S4, spacing=T.S2)
+        prow = QHBoxLayout()
+        prow.setSpacing(T.S2)
+        prow.addWidget(label(tr("總進度"), "Overline"))
+        prow.addStretch(1)
+        self.prog_text = label("", "Muted")
+        prow.addWidget(self.prog_text)
+        pl.addLayout(prow)
+        self.prog = QProgressBar()
+        self.prog.setTextVisible(False)
+        self.prog.setFixedHeight(T.sp(8))
+        self.prog.setRange(0, 100)
+        self.prog.setValue(0)
+        self.prog.setStyleSheet(
+            "QProgressBar { background:%s; border:none; border-radius:%dpx; }"
+            "QProgressBar::chunk { background:%s; border-radius:%dpx; }"
+            % (T.GREY_SOFT, T.sp(4), T.PRIMARY, T.sp(4)))
+        pl.addWidget(self.prog)
+        rr.addWidget(prog_card)
+
+        # 經過時間每秒更新一次。使用者離開座位再回來時，第一個想知道的是
+        # 「這到底跑了多久」—— 那是事實，不是預測。
+        self._t0 = None
+        self._elapsed = QTimer(self)
+        self._elapsed.setInterval(1000)
+        self._elapsed.timeout.connect(self._tick)
+
         self.counter_row = QHBoxLayout()
         self.counter_row.setSpacing(T.S3)
         self.counters = {}
@@ -175,6 +212,22 @@ class ProcessingPage(QWidget):
 
         lay.addWidget(right, 1)
 
+    # -- 總進度 ---------------------------------------------------------
+    def on_overall(self, done: int, total: int):
+        self._done, self._total = done, max(1, total)
+        self._tick()
+
+    def _tick(self):
+        done = getattr(self, "_done", 0)
+        total = getattr(self, "_total", 1)
+        pct = int(round(100.0 * min(done, total) / total))
+        self.prog.setValue(pct)
+        bits = [tr("AI 呼叫 %d / %d") % (done, total)]
+        if self._t0 is not None:
+            secs = max(0, self._t0.secsTo(QTime.currentTime()))
+            bits.append(tr("已跑 %d 分 %02d 秒") % (secs // 60, secs % 60))
+        self.prog_text.setText("　·　".join(bits))
+
     def set_run_dir(self, path: str):
         self._run_dir = path or ""
 
@@ -242,6 +295,10 @@ class ProcessingPage(QWidget):
         self.btn_open.setVisible(False)
         self.btn_cancel.setVisible(True)
         self.h_title.setText("Analyzing Transcript")
+        self._done, self._total = 0, 1
+        self._t0 = QTime.currentTime()
+        self._elapsed.start()
+        self._tick()
         self.h_title.setStyleSheet("")
         self.status.setText("")
 
@@ -286,6 +343,11 @@ class ProcessingPage(QWidget):
         self.log.verticalScrollBar().setValue(self.log.verticalScrollBar().maximum())
 
     def set_ready(self):
+        # 停在 100%：跑完之後那條進度條還卡在 90% 會讓人以為沒做完。
+        self._elapsed.stop()
+        self._done = self._total = max(getattr(self, "_total", 1),
+                                       getattr(self, "_done", 1))
+        self._tick()
         self.h_title.setText("Ready")
         self.h_title.setStyleSheet("color:%s;" % T.GREEN)
         self.h_sub.setText(tr("URD 草稿已產生，請進入審核工作台確認每個欄位"))
@@ -293,6 +355,7 @@ class ProcessingPage(QWidget):
         self.btn_open.setVisible(True)
 
     def set_failed(self, msg: str):
+        self._elapsed.stop()
         self.h_title.setText("Stopped")
         self.h_title.setStyleSheet("color:%s;" % T.RED)
         self.h_sub.setText(msg)

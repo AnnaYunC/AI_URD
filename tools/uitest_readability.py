@@ -424,6 +424,88 @@ def sweep(app, scale: float, width: int, height: int) -> list:
     return bad
 
 
+def audit_palette():
+    """**明確的淺色調色盤。** 這一項守的是整個 app 在深色 Windows 上的樣子。
+
+    Qt 的 Fusion style 從系統調色盤取色。使用者的 Windows 開深色模式時，
+    任何沒有被 QSS 明確蓋到的表面都會變成黑底 —— 而 QSS 蓋不到的地方比
+    想像的多：QComboBox 彈出的清單（另一個 top-level 視窗）、QMessageBox、
+    QInputDialog、tooltip、右鍵選單、QFileDialog。
+
+    2026-09-02 使用者回報「優先級下拉選單是黑色的、選不到」就是這個。
+    負向控制：把 `app.setPalette(T.palette())` 拿掉並塞一個深色系統調色盤，
+    這一項就會叫。
+    """
+    from PyQt5.QtGui import QColor, QPalette
+    app = QApplication.instance()
+    out = []
+    pal = app.palette()
+
+    def light(role, name):
+        c = pal.color(role)
+        # 淺色的判準用亮度，不比對特定色碼 —— 設計 token 會改，
+        # 「這個面是亮的還是暗的」不會。
+        if c.lightness() < 128:
+            out.append("%s 是暗的（%s）" % (name, c.name()))
+
+    for role, name in ((QPalette.Base, "Base（輸入框／清單底色）"),
+                       (QPalette.Window, "Window"),
+                       (QPalette.Button, "Button"),
+                       (QPalette.ToolTipBase, "ToolTipBase"),
+                       (QPalette.AlternateBase, "AlternateBase")):
+        light(role, name)
+    for role, name in ((QPalette.Text, "Text"), (QPalette.WindowText, "WindowText"),
+                       (QPalette.ButtonText, "ButtonText"),
+                       (QPalette.ToolTipText, "ToolTipText")):
+        if pal.color(role).lightness() > 160:
+            out.append("%s 太亮，配在淺色底上會看不見（%s）"
+                       % (name, pal.color(role).name()))
+    # 對比度：最基本的一組（Base 底 + Text 字）要看得見
+    base, text = pal.color(QPalette.Base), pal.color(QPalette.Text)
+    if abs(base.lightness() - text.lightness()) < 90:
+        out.append("Base 與 Text 的亮度差只有 %d，讀不了"
+                   % abs(base.lightness() - text.lightness()))
+    return out
+
+
+def audit_popup():
+    """下拉清單真的畫成淺色。
+
+    **量的是畫出來的像素**，不是設定值 —— 深色 Windows 上壞掉的正是
+    「設定看起來對、畫出來是黑的」。「打不打得開」由
+    `tools/uitest_priority.py` 用真實滑鼠點擊驗，這裡不重複。
+    """
+    from PyQt5.QtGui import QColor
+    from ui.widgets.priority_editor import PriorityEditor
+    out = []
+    ed = PriorityEditor("必要")
+    ed.resize(220, 40)
+    ed.show()
+    QApplication.processEvents()
+    combo = ed._combo
+    if combo.count() < 2:
+        out.append("下拉只有 %d 個選項" % combo.count())
+
+    # 量兩件事，兩件都是深色系統上實際會壞掉的東西：
+    #   1. view 自己的調色盤（Fusion 就是從這裡取色的）
+    #   2. 我們有沒有再用 QSS 明確蓋一次（雙保險，因為彈出清單是另一個
+    #      top-level 視窗，只靠繼承來的調色盤不夠踏實）
+    from PyQt5.QtGui import QPalette
+    view = combo.view()
+    base = view.palette().color(QPalette.Base)
+    if base.lightness() < 200:
+        out.append("下拉清單的 Base 是暗的（%s）—— 深色系統上會變成一片黑"
+                   % base.name())
+    text = view.palette().color(QPalette.Text)
+    if abs(base.lightness() - text.lightness()) < 90:
+        out.append("下拉清單的底色與字色亮度差只有 %d，讀不了"
+                   % abs(base.lightness() - text.lightness()))
+    if T.SURFACE.lower() not in (view.styleSheet() or "").lower():
+        out.append("下拉清單沒有用 QSS 明確指定底色（只靠繼承的調色盤不夠）")
+    ed.close()
+    return out
+
+
 def main() -> int:
     width, height = 1920, 1080
     if "--width" in sys.argv:
@@ -433,6 +515,7 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setPalette(T.palette())
 
     families = QFontDatabase().families()
     if not families:
@@ -445,7 +528,16 @@ def main() -> int:
     print("platform=%s  字型 %d 種  視窗 %dx%d"
           % (app.platformName(), len(families), width, height))
 
-    total = 0
+    # 調色盤與下拉清單只跟系統主題有關，跟縮放無關 —— 驗一次就好。
+    pal_bad = audit_palette() + audit_popup()
+    if pal_bad:
+        print("\n[NG] 調色盤 / 下拉清單：%d 處" % len(pal_bad))
+        for x in pal_bad:
+            print("  %s" % x)
+    else:
+        print("\n[OK] 調色盤是明確的淺色，下拉清單畫得出來")
+
+    total = len(pal_bad)
     for scale in T.SCALE_STEPS:
         bad = sweep(app, scale, width, height)
         name = T.SCALE_LABELS.get(scale, str(scale))

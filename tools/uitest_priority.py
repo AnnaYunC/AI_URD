@@ -257,6 +257,7 @@ def sweep(app, scale: float) -> list:
 def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setPalette(T.palette())
 
     families = QFontDatabase().families()
     if not families:

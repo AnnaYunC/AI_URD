@@ -93,6 +93,7 @@ def show(title: str, subtitle: str, body: str, file_path: str = "") -> int:
     if created:
         app = QApplication([])
         app.setStyle("Fusion")
+        app.setPalette(T.palette())
         from core import settings
         T.apply_scale(settings.get("ui_scale", 1.0))
         app.setStyleSheet(T.qss())

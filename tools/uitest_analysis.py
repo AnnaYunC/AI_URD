@@ -238,6 +238,54 @@ def test_landing():
     win.close()
 
 
+def test_progress():
+    """總進度條：依 AI 呼叫數、只會前進、最後一定到 100%。
+
+    2026-09-02 使用者問「要不要進度條讓人知道還剩多少」。做了，
+    但**依呼叫數而不是步驟數** —— 八個步驟的份量差很多（Extract 是 N 個
+    chunk），照步驟算會在 25% 卡住半場，那比沒有進度條更讓人焦慮。
+    """
+    print("\n[總進度條]")
+    from PyQt5.QtWidgets import QApplication
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+    from ui.w_processing import ProcessingPage
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+
+    page = ProcessingPage()
+    page.reset()
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    w = PipelineWorker(Meta(title="X"), t, MockProvider(delay=0))
+    w.terms_proposed.connect(w.set_terms)
+    seen = []
+    w.overall.connect(lambda d, tot: seen.append((d, tot)))
+    w.overall.connect(page.on_overall)
+    w.run()
+
+    check(bool(seen), "pipeline 有發出總進度")
+    if not seen:
+        return
+    dones = [d for d, _t in seen]
+    totals = [tot for _d, tot in seen]
+    check(dones == sorted(dones), "**進度只會前進，不會倒退**", str(dones))
+    check(totals == sorted(totals),
+          "預估總數只往上修（往下修會讓進度條倒退）", str(totals))
+    check(all(d <= tot for d, tot in seen), "已完成數不會超過總數", str(seen))
+    check(dones[-1] == totals[-1],
+          "跑完時 done == total（進度條到 100%）", str(seen[-1]))
+    check(page.prog.value() == 100, "畫面上的進度條真的是 100%",
+          str(page.prog.value()))
+    page.set_ready()
+    check(page.prog.value() == 100, "set_ready 之後仍然是 100%",
+          str(page.prog.value()))
+    check("AI 呼叫" in page.prog_text.text() and "已跑" in page.prog_text.text(),
+          "旁邊寫得出「呼叫幾次 / 共幾次」與已經跑了多久", page.prog_text.text())
+    check("剩餘" not in page.prog_text.text() and "預估" not in page.prog_text.text(),
+          "**不顯示預估剩餘時間**（每次呼叫長短差太多，算出來只會一直跳）")
+
+
 def test_digest():
     print("\n[送進 Review 的摘要]")
     from ai import engine
@@ -292,6 +340,7 @@ def main() -> int:
     test_screen_equals_export(doc2)
     test_no_interview(_mock_project()["p"].doc)
     test_landing()
+    test_progress()
     test_digest()
 
     print()

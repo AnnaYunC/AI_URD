@@ -245,6 +245,11 @@ def main() -> int:
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication([sys.argv[0]] + qt_args)
     app.setStyle("Fusion")
+    # **必須明確設調色盤。** Fusion 從系統調色盤取色，使用者的 Windows 開
+    # 深色模式時，QSS 蓋不到的表面（下拉清單、QMessageBox、tooltip、
+    # 右鍵選單、檔案對話框）全部會變成黑底 —— 2026-09-02 使用者回報
+    # 「優先級下拉選單是黑色的、選不到」就是這個。見 theme.palette()。
+    app.setPalette(theme.palette())
     app.setApplicationName("URD Studio")
 
     # 使用者偏好的額外縮放。與 DPI 無關：DPI 管「不同螢幕上看起來一樣大」，

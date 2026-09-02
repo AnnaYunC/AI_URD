@@ -34,6 +34,11 @@ DEFAULTS: Dict[str, Any] = {
     # 1280x800 上左欄 250px 是**真的**吃掉閱讀寬度（那個尺寸下閱讀欄
     # 還沒碰到行寬上限），1920 上則完全免費。所以做成可收合而不是拿掉。
     "outline_collapsed": False,
+    # 執行紀錄（runs）放在程式旁邊，而不是 %LOCALAPPDATA%。
+    # 2026-09-02 使用者要求：他要看的時候人就在那個資料夾裡。
+    # 寫不進去（Program Files、共用磁碟）時 `project.runs_dir()` 會自動
+    # 退回 user_dir()，不會讓程式在使用者端拋 PermissionError。
+    "runs_in_program_dir": True,
 }
 
 

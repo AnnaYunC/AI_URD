@@ -206,6 +206,48 @@ FONT_UI = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif'
 FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
 
 
+def palette():
+    """明確的淺色調色盤。**這一行不設，整個 app 在深色 Windows 上會壞掉。**
+
+    Qt 的 Fusion style 是從**系統調色盤**取色的。使用者的 Windows 開深色
+    模式時，任何沒有被我們的 QSS 明確蓋到的表面都會用系統的深色 ——
+    而 QSS 蓋不到的地方比想像的多：QComboBox 彈出的清單（它是另一個
+    top-level 視窗）、QMessageBox、QInputDialog、tooltip、右鍵選單、
+    QFileDialog。
+
+    2026-09-02 使用者回報「優先級下拉選單是黑色的、選不到」，根因就是這個。
+    整個產品的視覺設計是一套淺色系統（§6.1），沒有第二套；與其逐個 widget
+    補 QSS，不如把調色盤一次釘死。
+
+    色碼一律取自本模組的 token（鐵則 9），不要在這裡另外寫死顏色。
+    """
+    from PyQt5.QtGui import QColor, QPalette
+    p = QPalette()
+    c = QColor
+    p.setColor(QPalette.Window, c(BG))
+    p.setColor(QPalette.WindowText, c(TEXT))
+    p.setColor(QPalette.Base, c(SURFACE))
+    p.setColor(QPalette.AlternateBase, c(SURFACE_ALT))
+    p.setColor(QPalette.Text, c(TEXT))
+    p.setColor(QPalette.Button, c(SURFACE))
+    p.setColor(QPalette.ButtonText, c(TEXT))
+    p.setColor(QPalette.BrightText, c(RED))
+    p.setColor(QPalette.Highlight, c(PRIMARY_SOFT))
+    p.setColor(QPalette.HighlightedText, c(TEXT))
+    p.setColor(QPalette.Link, c(PRIMARY))
+    p.setColor(QPalette.LinkVisited, c(PRIMARY_PRESS))
+    p.setColor(QPalette.ToolTipBase, c(SURFACE))
+    p.setColor(QPalette.ToolTipText, c(TEXT))
+    p.setColor(QPalette.PlaceholderText, c(TEXT_3))
+    # Disabled 也要給，否則深色系統下「不能按的按鈕」會變成黑底黑字。
+    for role, col in ((QPalette.Text, TEXT_3), (QPalette.ButtonText, TEXT_3),
+                      (QPalette.WindowText, TEXT_3), (QPalette.Base, GREY_SOFT),
+                      (QPalette.Button, GREY_SOFT), (QPalette.Highlight, GREY_SOFT),
+                      (QPalette.HighlightedText, TEXT_3)):
+        p.setColor(QPalette.Disabled, role, c(col))
+    return p
+
+
 def qss() -> str:
     return """
 * { font-family: %(font)s; }

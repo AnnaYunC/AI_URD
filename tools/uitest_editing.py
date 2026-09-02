@@ -221,6 +221,73 @@ def test_note_title():
         print("  --  跳過 DOCX：這個環境沒有 python-docx")
 
 
+def test_edit_box(win, app):
+    """每個章節的編輯框都要夠大、而且字級不能比檢視模式小。
+
+    2026-09-02 使用者回報「編輯的框框不好辨識、不好打字」。兩個原因：
+
+    * 唯讀時走 `body_text()`（閱讀字級 16px ＋ 真行距 1.65），一按編輯就
+      換成吃全域 QSS 的 QTextEdit（14px、行距 1.15）。**同一段文字在檢視
+      與編輯之間換兩種大小，而且變小的那個才是要打字的。**
+    * 高度用寫死的 24px/行 算，比一行真正佔的高度（16 × 1.65 ≈ 26）還小。
+    """
+    print("\n[每個章節的編輯框]")
+    from PyQt5.QtGui import QFontMetrics
+    from PyQt5.QtWidgets import QTextEdit
+    from core.schema import SECTIONS
+    from ui import theme as T
+    from ui.tab_urd import FieldCard
+    from ui.widgets.common import EDIT_MIN_ROWS, edit_box
+
+    probe = edit_box("x", rows=4)
+    check(probe.font().pixelSize() == T.FS_READ,
+          "**編輯框的字級 == 閱讀字級**（按編輯不會突然變小）",
+          "%d vs %d" % (probe.font().pixelSize(), T.FS_READ))
+    line = int(QFontMetrics(probe.font()).lineSpacing() * T.LH)
+    check(line > 24, "一行的高度是量出來的，不是寫死的 24px", str(line))
+
+    thin = []
+    for spec in SECTIONS:
+        win.tab_urd.show_section(spec.key)
+        app.processEvents()
+        for card in win.tab_urd.findChildren(FieldCard):
+            if card.spec.kind not in ("text", "list"):
+                continue
+            card._toggle_edit()
+            app.processEvents()
+            for ed in card.findChildren(QTextEdit):
+                rows = (ed.minimumHeight() - T.sp(16)) / float(line)
+                if rows < EDIT_MIN_ROWS - 0.2:
+                    thin.append("%s/%s=%.1f 行" % (spec.key, card.spec.key, rows))
+                if ed.font().pixelSize() != T.FS_READ:
+                    thin.append("%s/%s 字級 %d" % (spec.key, card.spec.key,
+                                                   ed.font().pixelSize()))
+            card._toggle_edit()
+            app.processEvents()
+    check(not thin, "**每一個編輯框都至少 %d 行、字級正確**" % EDIT_MIN_ROWS,
+          "、".join(thin[:6]))
+
+
+def test_panel_labels(win):
+    """側欄標題與切換按鈕必須是同一個詞。
+
+    舊版標題寫 OUTLINE / EVIDENCE、按鈕寫「隱藏章節」/「隱藏佐證」，
+    使用者要自己在腦中把兩者連起來才知道那顆按鈕管的是哪一欄
+    （2026-09-02 回報「對不上、使用不直覺」）。
+    """
+    print("\n[側欄標題與按鈕用同一個詞]")
+    from PyQt5.QtWidgets import QLabel
+    texts = [w.text() for w in win.tab_urd.findChildren(QLabel)]
+    btn_outline = win.tab_urd.summary.btn_outline.text()
+    btn_ev = win.tab_urd.summary.btn_ev.text()
+    check(any("章節" in t for t in texts),
+          "章節欄的標題就叫「章節」", btn_outline)
+    check("章節" in btn_outline, "按鈕也用「章節」", btn_outline)
+    check("佐證" in btn_ev, "佐證欄的按鈕用「佐證」", btn_ev)
+    check("OUTLINE" not in texts and "EVIDENCE" not in texts,
+          "**畫面上不再出現與按鈕對不起來的 OUTLINE / EVIDENCE**")
+
+
 def test_export_defaults(win):
     """三個附加選項預設都不勾。"""
     print("\n[Export 選項的預設值]")
@@ -258,6 +325,8 @@ def main() -> int:
     test_field_card(win, app)
     test_requirement_card(win, app)
     test_note_title()
+    test_edit_box(win, app)
+    test_panel_labels(win)
     test_export_defaults(win)
     test_filename(project)
     win.close()

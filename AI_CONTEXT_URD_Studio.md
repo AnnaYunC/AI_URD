@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 354 / 354
+python tools/selfcheck.py            # 應該是 368 / 368
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -54,6 +54,21 @@ python main.py --provider tgenie --selftest
 
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-02（晚）第三批：完整流程試跑之後的七項
+
+| 回報 | 一句話根因 |
+|---|---|
+| 「優先級下拉是黑色的、選不到，按幾次工具就跳掉」 | **使用者的 Windows 是深色模式，而程式從來沒有設定調色盤**（§6.1a）。另外下拉的收尾在自己的訊號裡執行（§8） |
+| 「隱藏章節／隱藏佐證跟 OUTLINE／EVIDENCE 對不上」 | 面板標題與按鈕用了兩套詞 |
+| 「編輯的框框不夠大、不好打字」 | 按下編輯，字級從 16px 掉到 14px、行距從 1.65 掉到 1.15，而高度是用寫死的 24px/行 算的（§6.2） |
+| 「未對回原文是什麼意思？點回去根本不是那句話」 | 標籤太短，講不出它的性質。改成「查無此句」＋明講不能當證據（§4.2） |
+| 「要不要進度條」 | 做了，**依 AI 呼叫數不依步驟數**（§6.8） |
+| 「跑完還是沒有自動刪對話」 | 個人設定檔的舊值蓋掉新預設 —— **同一個坑第三次**。這次修的是機制本身（§5.4a） |
+| 「runs 想放在程式旁邊」 | 照做，寫不進去時自動退回 `user_dir()`（鐵則 8 的例外，§0.3） |
+
+**其中兩項是同一類**：深色調色盤與個人設定檔，都是「環境／舊資料把我們的
+設定悄悄換掉」，而且都不拋錯。
 
 ### 2026-09-02（下午）第二批：驗收 §1 §2 通過之後回報的七項
 
@@ -292,6 +307,14 @@ AST 掃描代替 —— 但要記得那條路徑因此完全沒被驗證過。
    開發機因為專案目錄可寫而完全看不出來。
    `.browser_profile` 尤其重要：它內含 SSO 登入狀態，放共用位置等於多人共用憑證。
    絕對不要用 cwd —— 打包後 cwd 是使用者當下的任意目錄。
+
+   **唯一的例外是 `runs/`**（2026-09-02 使用者要求）：它預設放在
+   `program_dir()`（開發時是 repo 根目錄、打包後是 exe 所在目錄，
+   **不是 `_MEIPASS`** —— 那是重開就消失的暫存目錄）。理由是使用者要看
+   執行紀錄的時候人就在那個資料夾裡。但鐵則的理由仍然成立，所以
+   `runs_dir()` 會**實際寫一個測試檔**確認寫得進去，寫不進去就自動退回
+   `user_dir()`（不要用 `os.access`，它在 Windows 上對 ACL 判斷不準）。
+   `workspace`、`config`、`.browser_profile` 一律不搬。
 9. **UI 顏色一律從 `ui/theme.py` 取，不得在 widget 內寫死色碼**。
 10. **QLabel 繼承自 QFrame**。widget-level 的 `setStyleSheet("QFrame { ... }")`
     會外洩到所有子 QLabel（畫出邊框與底色）。→ 一律用 objectName 限定選擇器
@@ -356,7 +379,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（354 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（368 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -745,7 +768,21 @@ launch = dict(channel=..., headless=...,
 而載入是疊加式的 —— **個人檔說了算**。於是「我明明改了」與「程式沒變」
 同時為真，而且沒有任何錯誤訊息。
 
-兩道解法都已實作，缺一不可：
+**根本解法（2026-09-02 第三次踩到之後才做對）：三方合併。**
+`core/project.py` 的 `seeded_user_config()` 現在會在種下個人檔的同時，
+把「那一刻的隨程式散佈預設」另存一份快照（`.<name>.shipped`）。
+之後每次啟動比對三方：
+
+    個人檔的值 == 快照裡的值  ->  使用者沒動過，跟著我們的新預設更新
+    個人檔的值 != 快照裡的值  ->  那是他自己改的，原樣保留
+    個人檔沒有這個鍵          ->  新版新增的，直接補上
+
+快照機制上線之前就存在的個人檔沒有基準可比，所以另有一張
+`_LEGACY_DEFAULTS` 明確列出「曾經是預設、現在改掉了」的鍵與舊值。
+**那是一次性的補丁，不是通用機制** —— 快照存下來之後就用不到了，
+每一筆都要能回答「為什麼確定使用者沒改過」。
+
+順帶的兩道解法也留著，缺一不可：
 
 * `TGenieConfig.provenance()` 把兩層各自的值與來源印出來，
   `--selftest` 一定會印。看到「來自 個人覆寫 <- 這一份說了算」就知道原因。
@@ -951,6 +988,24 @@ UI 字級 11 / 13 / 14 / 16 / 20 / 26；**內文另有一個 token `FS_READ` = 1
 原則：層次靠**間距 + 背景明度差**（白卡片 `#FFFFFF` 疊在 `#F8F9FA` 上），
 不用陰影、不用裝飾性 Unicode。**框線本身是訊號，不是裝飾** —— 見 §6.4。
 
+#### 必須明確設定 QPalette（深色 Windows）
+
+`main.py` 一定要 `app.setPalette(theme.palette())`。
+
+Qt 的 Fusion style 是從**系統調色盤**取色的。使用者的 Windows 開深色模式時，
+任何沒有被 QSS 明確蓋到的表面都會用系統的深色 —— 而 QSS 蓋不到的地方比
+想像的多：**QComboBox 彈出的清單**（它是另一個 top-level 視窗）、
+QMessageBox、QInputDialog、tooltip、右鍵選單、QFileDialog。
+
+2026-09-02 使用者回報「優先級下拉選單是黑色的、選不到」，根因就是這個。
+整個產品的視覺設計是一套淺色系統，沒有第二套；與其逐個 widget 補 QSS，
+不如把調色盤一次釘死。色碼一律取自 `ui/theme.py` 的 token（鐵則 9）。
+
+**每一個建立 QApplication 的地方都要設**，包括 `tools/` 底下的驗收工具 ——
+不然它們量到的東西跟使用者看到的不一樣。
+`tools/uitest_readability.py` 的 `audit_palette()` 守這一條，
+負向控制是「塞一個深色系統調色盤」，會叫出九處。
+
 #### 內文字級與 UI chrome 字級為什麼要分開
 
 內文是要一句一句讀完的，chrome（按鈕、pill、表頭）是要一眼掃過的，
@@ -982,6 +1037,21 @@ UI 字級 11 / 13 / 14 / 16 / 20 / 26；**內文另有一個 token `FS_READ` = 1
 ### 6.2 可編輯 vs 唯讀
 
 唯讀 = 純文字，完全沒有輸入框外觀。按 `Edit` 才換成 QTextEdit 並出現 2px 藍色邊框。
+
+#### 編輯框：字級與行高跟閱讀模式同源
+
+所有 URD 內容的輸入框一律走 `ui/widgets/common.edit_box()`，
+**不要自己 new 一個 QTextEdit**。
+
+以前唯讀時走 `body_text()`（閱讀字級 16px ＋ 真行距 1.65），一按編輯就換成
+吃全域 QSS 的 QTextEdit（14px、行距 1.15）—— **同一段文字在檢視與編輯之間
+換兩種大小，而且變小的那個才是要打字的**。高度又是用寫死的 24px/行 算的，
+比一行真正佔的高度（16 × 1.65 ≈ 26）還小，rows=4 的欄位實際只有三行多。
+
+`edit_box()` 的三件事：字級 = `T.FS_READ`（同時寫進 QFont 與 QSS，
+因為全域 `QWidget { font-size }` 會蓋掉只設 QFont 的情況）、
+行距用 `QTextBlockFormat` 設在文件上（QSS 沒有 `line-height`，§6.1）、
+高度 = 實際行高 × 行數，且**最少 `EDIT_MIN_ROWS`（5）行**。
 
 #### 按鈕的兩條規則（2026-09-02 使用者回報後定案）
 
@@ -1201,6 +1271,20 @@ event filter，規則有三條：
 （`URDTab._pager()`）。它放在捲動內容裡而不是釘在上方 —— 釘住就變成新的
 chrome，那正是這一輪要省掉的東西。
 
+### 6.8 Processing 的總進度：依 AI 呼叫數，不依步驟數
+
+八個步驟的份量差非常多：Extract 是 N 個 chunk、Requirement Detail 是
+⌈需求數/3⌉ 批，其餘各一次。**照步驟算的進度條會在 25% 卡住半場**，
+那比沒有進度條更讓人焦慮。呼叫數才是真正的工作單位。
+
+總數在開跑前不可能算準（需求條數要等 P2 收斂完），所以 `engine._plan()`
+分兩次修正：切完 chunk 時知道 Extract 的份量，收斂完需求時知道 Detail 的
+批數。**只往上修，不往下** —— 進度條倒退會讓人以為程式出錯了。
+
+**不顯示「預估剩餘時間」。** 每次呼叫的長短差很多（擷取一段 vs 產出整份
+Review），算出來的 ETA 會一路跳動；一個會自己變來變去的剩餘時間，
+比只說「AI 呼叫 7 / 12」更不可信。已經跑了多久是事實，照實說。
+
 ### 6.9 換章節時版面不可以位移
 
 使用者按「下一節」，回報「URD 左上角的位置不一樣」。三個來源，全部不拋錯：
@@ -1343,6 +1427,10 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 使用者找不到 `runs` 資料夾 | 它在 `%LOCALAPPDATA%\URD Studio\`（鐵則 8），但沒有任何 UI 指得到那裡 | Processing 與 Export 兩頁各加一顆「開啟」按鈕；log 明講「不在程式目錄」|
 | 專案檔叫 `URD-101454A5.urdproj`，使用者認不出哪份是哪份 | 檔名用了內部識別碼 | `Project.default_filename()` 改成 `URD_日期_專案名稱`，撞名時加序號**不覆蓋**舊檔 |
 | AI Analysis 說「已取得關鍵量化數據」，但 URD 的 Business KPI 是空的 | P4 只拿到缺口的**數量**，不知道是哪些欄位空著，於是拿【原始事實】評分卻照著 URD 的口吻寫 | `_gap_digest()` 把缺口清單一起送進提示詞（§4.5）|
+| 優先級下拉是一片黑、選不到；按幾次程式就跳掉 | 兩件事：(1) 使用者的 Windows 是深色模式，而程式**從來沒有設定 QPalette**，Fusion 於是沿用系統的深色 —— QSS 蓋不到彈出清單那個 top-level 視窗；(2) `activated` 的處理函式裡直接 `hide()` 那顆 QComboBox，等於在 `hidePopup()` 進行到一半時把它藏掉 | `app.setPalette(theme.palette())`（§6.1a）＋ 自己給一個 QListView 並明確寫死顏色 ＋ 收尾一律走 `_defer()` 延到事件迴圈下一輪 |
+| 按下「編輯」之後字變小、框變窄 | 唯讀走 `body_text()`（16px / 1.65），編輯走吃全域 QSS 的 QTextEdit（14px / 1.15）；高度用寫死的 24px/行 算，比真正的行高還小 | 統一走 `common.edit_box()`（§6.2）|
+| 側欄標題寫 OUTLINE / EVIDENCE，按鈕寫「隱藏章節」/「隱藏佐證」 | 同一個東西用了兩套詞 | 標題改用 `tr("章節")` / `tr("佐證")`。那兩個是我們自己的 UI 標籤，不是 URD 內容（URD 的章節名要維持英文）|
+| 改了隨程式散佈的預設，使用者端完全沒有效果（**三次**）| 個人設定檔在第一次執行就被種下，而讀取是疊加式的 | `seeded_user_config()` 改成三方合併，另存一份「種下當時的預設」快照當基準（§5.4）|
 | 第一個分頁標籤左緣被切 | QTabBar 預設貼齊左緣；選中態加粗後寬度超出預算 | `QTabWidget::tab-bar { left: 20px; }`，且選中態不加粗（用顏色與底線表示） |
 | Transcript 行號欄佔掉半個畫面 | HTML table 自動配寬 | 第一欄 `width="58"`、第二欄 `width="100%"` |
 | Chrome 頂端出現「不受支援的命令列旗標」 | Playwright `chromium_sandbox` 預設 False，自動加 `--no-sandbox` | `chromium_sandbox=True` + `ignore_default_args=["--enable-automation"]` |
@@ -1380,7 +1468,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（354 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（368 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

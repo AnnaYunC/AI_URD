@@ -81,6 +81,7 @@ def shot(widget, name: str):
 def build_app(scale: float = 1.0) -> QApplication:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setPalette(theme.palette())
     theme.apply_scale(scale)
     f = QFont("Noto Sans CJK TC")
     f.setPixelSize(theme.FS_MD)
