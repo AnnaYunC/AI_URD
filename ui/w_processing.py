@@ -156,6 +156,15 @@ class ProcessingPage(QWidget):
         foot.addWidget(self.status, 1)
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.clicked.connect(self.cancel_requested.emit)
+        # 執行紀錄（runs）寫在 %LOCALAPPDATA%\URD Studio\，不在程式目錄
+        # （鐵則 8）。log 裡印了絕對路徑，但使用者要的是「按一下打開」——
+        # 2026-09-02 回報「沒有 runs 資料夾」，其實只是找錯地方。
+        self.btn_runs = QPushButton(tr("開啟執行紀錄"))
+        self.btn_runs.setObjectName("Pill")
+        self.btn_runs.setToolTip(tr("這一次執行的 prompt 與 response 都在裡面。\n"
+                                    "它不在程式目錄，而在你的個人資料夾底下。"))
+        self.btn_runs.clicked.connect(self._open_runs)
+        foot.addWidget(self.btn_runs)
         self.btn_open = QPushButton("Open URD")
         self.btn_open.setObjectName("Primary")
         self.btn_open.setVisible(False)
@@ -165,6 +174,19 @@ class ProcessingPage(QWidget):
         rr.addLayout(foot)
 
         lay.addWidget(right, 1)
+
+    def set_run_dir(self, path: str):
+        self._run_dir = path or ""
+
+    def _open_runs(self):
+        import os
+        from PyQt5.QtCore import QUrl
+        from PyQt5.QtGui import QDesktopServices
+        from core.project import runs_dir
+        target = getattr(self, "_run_dir", "") or ""
+        if not target or not os.path.isdir(target):
+            target = runs_dir()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(target))
 
     # -- ACTIVITY 兩層 --------------------------------------------------
     def _toggle_tech(self):

@@ -194,11 +194,25 @@ class Note:
       - 章節 key（``background``）
       - 欄位 key（``as_is_narrative``）
       - 需求（``req:REQ-01``）
+
+    ``title`` 是選填的小標。一則補充常常不只一句話（「量測方式」「例外情況」
+    「跟 IT 確認過的結論」），沒有標題的話同一個章節底下三則補充會糊成一片
+    —— 使用者要的是「像 URD 一樣有標題有內容」。舊的 `.urdproj` 沒有這個
+    欄位，讀回來就是空字串，畫面上只是不顯示標題那一列。
     """
     target: str = ""
+    title: str = ""
     text: str = ""
     author: str = ""
     created_at: str = ""
+
+    def is_empty(self) -> bool:
+        """標題與內容都空才算空。
+
+        **只看 text 是不夠的**：使用者可能先打標題再想內容，
+        那時候 `prune_empty_notes()` 會把他剛打的標題整筆刪掉。
+        """
+        return not (self.title or "").strip() and not (self.text or "").strip()
 
     @staticmethod
     def from_dict(d: dict) -> "Note":
@@ -483,8 +497,9 @@ class URDDocument:
     def notes_for(self, target: str) -> List[Note]:
         return [nt for nt in self.notes if nt.target == target]
 
-    def add_note(self, target: str, text: str, author: str = "") -> Note:
-        note = Note(target=target, text=text, author=author,
+    def add_note(self, target: str, text: str, author: str = "",
+                 title: str = "") -> Note:
+        note = Note(target=target, title=title, text=text, author=author,
                     created_at=_now_iso())
         self.notes.append(note)
         return note
@@ -499,12 +514,16 @@ class URDDocument:
     def note_count(self, target: str) -> int:
         """只算有內容的。剛按下「新增補充」但還沒打字的那一筆不該計入，
         否則清單上會出現「1 則補充」卻點不到東西。"""
-        return len([nt for nt in self.notes_for(target) if nt.text.strip()])
+        return len([nt for nt in self.notes_for(target) if not nt.is_empty()])
 
     def prune_empty_notes(self) -> int:
-        """移除完全沒有內容的補充，回傳移除筆數。"""
+        """移除完全沒有內容的補充，回傳移除筆數。
+
+        判準走 `Note.is_empty()`（標題與內容都空才算空）—— 只看 `text`
+        會把「只打了標題、內容還沒寫」的那一筆整個刪掉。
+        """
         before = len(self.notes)
-        self.notes = [nt for nt in self.notes if nt.text.strip()]
+        self.notes = [nt for nt in self.notes if not nt.is_empty()]
         return before - len(self.notes)
 
     # -- 來源 ------------------------------------------------------------

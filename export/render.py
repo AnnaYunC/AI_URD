@@ -91,12 +91,19 @@ def _md_notes(doc: URDDocument, target: str) -> List[str]:
         return []
     out = [""]
     for nt in notes:
-        if not (nt.text or "").strip():
+        if nt.is_empty():
             continue
-        body = " ".join(nt.text.split("\n"))
+        body = " ".join((nt.text or "").split("\n"))
         stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
-        out.append("> **補充說明（人工）**：%s%s"
-                   % (body, ("　_%s_" % stamp) if stamp else ""))
+        # 標題單獨成一段小標，跟 URD 欄位一樣是「標題 + 內文」兩層。
+        head = "> **補充說明（人工）**"
+        if (nt.title or "").strip():
+            head += "　·　**%s**" % nt.title.strip()
+        if stamp:
+            head += "　_%s_" % stamp
+        out.append(head)
+        if body:
+            out.append("> %s" % body)
         out.append("")
     return out
 
@@ -187,8 +194,11 @@ def _handoff_block(doc: URDDocument, ds) -> str:
     # 人工補充另外開一區。下游 AI 必須分得出哪些是人寫的 ——
     # 它們沒有 evidence，也沒有經過引文驗證。
     lines.append("human_notes:")
-    human = ["  - [%s] %s" % (nt.target, " ".join((nt.text or "").split("\n")))
-             for nt in doc.notes if (nt.text or "").strip()]
+    human = ["  - [%s] %s%s"
+             % (nt.target,
+                ("%s：" % nt.title.strip()) if (nt.title or "").strip() else "",
+                " ".join((nt.text or "").split("\n")))
+             for nt in doc.notes if not nt.is_empty()]
     lines += human or ["  - 無"]
     lines.append("-->")
     return "\n".join(lines)
@@ -228,6 +238,7 @@ font-weight:700;vertical-align:middle}
       border-left:3px solid var(--gy);border-radius:6px;font-size:13px}
 .note b{color:#5F6368;font-size:11px;letter-spacing:.04em}
 .note .stamp{color:#9AA0A6;font-size:11px;margin-left:6px}
+.note .note-title{font-weight:600;color:#1F2328;margin-top:4px}
 table{width:100%;border-collapse:collapse;background:var(--sf);border:1px solid var(--bd);
 border-radius:8px;overflow:hidden;margin:10px 0}
 th{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;
@@ -388,12 +399,14 @@ def _html_notes(doc: URDDocument, target: str) -> str:
     """人工補充的 HTML。中性灰 + 左側細邊條，與 Extracted/Inferred 的配色區隔。"""
     out = []
     for nt in doc.notes_for(target):
-        if not (nt.text or "").strip():
+        if nt.is_empty():
             continue
         stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
+        title = ('<div class="note-title">%s</div>' % _h(nt.title.strip())
+                 if (nt.title or "").strip() else "")
         out.append('<div class="note"><b>補充說明（人工）</b>'
-                   '<span class="stamp">%s</span><div>%s</div></div>'
-                   % (_h(stamp), _h(nt.text).replace("\n", "<br>")))
+                   '<span class="stamp">%s</span>%s<div>%s</div></div>'
+                   % (_h(stamp), title, _h(nt.text or "").replace("\n", "<br>")))
     return "".join(out)
 
 
@@ -616,17 +629,18 @@ def _qnote(nt) -> str:
     """Qt 預覽版的補充卡片。QTextBrowser 不支援 border-radius 與 flex，
     所以改用 table 畫左側細邊條 —— 與 _qquote 同一套手法。"""
     stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
+    title = ('<b>%s</b><br>' % _h(nt.title.strip())) if (nt.title or "").strip() else ""
     return ('<table border="0" cellpadding="6" cellspacing="0" width="100%%">'
             '<tr><td width="3" bgcolor="#80868B"></td>'
             '<td bgcolor="#FAFBFC" style="font-size:12px; color:#1F2328;">'
-            '<font color="#5F6368" size="1"><b>補充說明（人工）</b> %s</font><br>%s'
+            '<font color="#5F6368" size="1"><b>補充說明（人工）</b> %s</font><br>%s%s'
             '</td></tr></table>'
-            % (_h(stamp), _h(nt.text).replace("\n", "<br>")))
+            % (_h(stamp), title, _h(nt.text or "").replace("\n", "<br>")))
 
 
 def _qnotes_for(doc: URDDocument, target: str) -> str:
     return "".join(_qnote(nt) for nt in doc.notes_for(target)
-                   if (nt.text or "").strip())
+                   if not nt.is_empty())
 
 
 def _qt_flow(text: str, max_w: int = QT_FLOW_W) -> str:
@@ -715,7 +729,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                     for e in r.evidence:
                         P.append(_qquote(e, doc))
                 for nt in doc.notes_for("req:%s" % r.id):
-                    if (nt.text or "").strip():
+                    if not nt.is_empty():
                         P.append(_qnote(nt))
         else:
             for fs in spec.fields:

@@ -239,6 +239,7 @@ class MainWindow(QMainWindow):
         self.worker.step_finished.connect(self.processing.on_step_finished)
         self.worker.log.connect(self.processing.on_log)
         self.worker.counters.connect(self.processing.on_counters)
+        self.worker.run_dir_ready.connect(self.processing.set_run_dir)
         self.worker.terms_proposed.connect(self._on_terms_proposed)
         self.worker.finished.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)

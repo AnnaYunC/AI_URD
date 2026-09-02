@@ -34,7 +34,7 @@ from core import completeness
 from core import mermaid as MM
 from core import settings
 from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
-                         SectionSpec, URDDocument, ST_CONFIRMED, ST_EDITED,
+                         SectionSpec, URDDocument, ST_AI_DRAFT, ST_CONFIRMED, ST_EDITED,
                          SRC_KIND_INTERVIEW, SRC_MISSING, PRIORITIES,
                          resolve_source)
 from . import theme as T
@@ -303,6 +303,8 @@ class FieldCard(QFrame):
         self.fld = fld
         self.doc = doc
         self.editing = False
+        # 載入時就是「已編輯」的話，代表上一次開檔前人改過它。
+        self._touched = fld.status == ST_EDITED
         self.setObjectName("Card")
         self._lay = QVBoxLayout(self)
         self._lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
@@ -454,17 +456,33 @@ class FieldCard(QFrame):
 
     # -- foot ----------------------------------------------------------
     def _build_foot(self):
+        """**編輯中只留一顆按鈕。**
+
+        舊版不管在不在編輯模式，都同時顯示 `Confirm` 與 `Edit`／`Done`，
+        於是編輯時畫面上是「Confirm」和「Done」並排 —— 使用者無從判斷
+        哪一顆才是存檔（實際上兩顆都不是：內容每打一個字就寫回去了）。
+        而且 `Confirm` 按下去之後就永遠灰掉，**按錯了無法退回**。
+
+        現在的規則：
+
+        * 編輯中 → 只有「完成編輯」。正在改的東西沒有「確認」可言。
+        * 沒在編輯 → 「編輯」＋一個**可以再按一次取消**的確認開關。
+
+        確認是使用者對自己的審閱下的判斷，不是不可逆的提交；做成單向的
+        只會讓人不敢按。
+        """
         self.foot = QHBoxLayout(); self.foot.setSpacing(T.S2)
-        self.btn_confirm = QPushButton("Confirm")
-        self.btn_confirm.setObjectName("Pill")
-        self.btn_confirm.clicked.connect(self._confirm)
-        self.btn_edit = QPushButton("Edit")
+        self.btn_edit = QPushButton()
         self.btn_edit.setObjectName("Pill")
         self.btn_edit.clicked.connect(self._toggle_edit)
+        self.btn_confirm = QPushButton()
+        self.btn_confirm.setObjectName("Pill")
+        self.btn_confirm.setCheckable(True)
+        self.btn_confirm.clicked.connect(self._toggle_confirm)
         self.lb_status = QLabel("")
         self.lb_status.setStyleSheet("color:%s; font-size:%dpx;" % (T.GREEN, T.FS_XS))
-        self.foot.addWidget(self.btn_confirm)
         self.foot.addWidget(self.btn_edit)
+        self.foot.addWidget(self.btn_confirm)
         self.foot.addWidget(self.lb_status)
         self.foot.addStretch(1)
         self.lb_ev = QLabel("")
@@ -476,12 +494,27 @@ class FieldCard(QFrame):
     def _refresh_foot(self):
         n = len(self.fld.evidence)
         self.lb_ev.setText(tr("%d 則佐證") % n if n else tr("無佐證"))
-        self.btn_edit.setText("Done" if self.editing else "Edit")
         st = self.fld.status
-        self.lb_status.setText(tr("已確認") if st == ST_CONFIRMED else (tr("已編輯") if st == ST_EDITED else ""))
+        confirmed = st == ST_CONFIRMED
+
+        if self.spec.kind == "mermaid":
+            self.btn_edit.setText(tr("編輯流程圖"))
+        else:
+            self.btn_edit.setText(tr("完成編輯") if self.editing else tr("編輯"))
+
+        # 編輯中不顯示確認鍵 —— 兩顆意義不同的按鈕並排是上一版最被誤解的地方。
+        self.btn_confirm.setVisible(not self.editing)
+        self.btn_confirm.setChecked(confirmed)
+        # 按鈕上寫的是「按下去會發生什麼」，不是「現在是什麼狀態」（§6.5a）。
+        self.btn_confirm.setText(tr("取消確認") if confirmed else tr("標為已確認"))
+        self.btn_confirm.setToolTip(
+            tr("這一欄我看過了，內容沒問題。按錯了可以再按一次退回。"))
+        self.btn_confirm.setEnabled(confirmed or not self.fld.is_empty())
+
+        self.lb_status.setText(tr("已確認") if confirmed
+                               else (tr("已編輯") if st == ST_EDITED else ""))
         self.lb_status.setStyleSheet(
-            "color:%s; font-size:%dpx;" % (T.GREEN if st == ST_CONFIRMED else T.AMBER, T.FS_XS))
-        self.btn_confirm.setEnabled(st != ST_CONFIRMED and not self.fld.is_empty())
+            "color:%s; font-size:%dpx;" % (T.GREEN if confirmed else T.AMBER, T.FS_XS))
 
     def _apply_border(self):
         """**有框 = 要看一眼。**
@@ -518,6 +551,9 @@ class FieldCard(QFrame):
     # -- actions -------------------------------------------------------
     def _set_value(self, v):
         self.fld.value = v
+        # 記住「人改過這一欄」。取消確認時要靠它決定退回 ST_EDITED
+        # 還是 ST_AI_DRAFT —— 不記的話一按確認再取消，就會謊稱這欄被編輯過。
+        self._touched = True
         if self.fld.status != ST_EDITED:
             self.fld.status = ST_EDITED
         if self.fld.source == SRC_MISSING and not self.fld.is_empty():
@@ -551,8 +587,18 @@ class FieldCard(QFrame):
         self.pill_src.setText(
             T.SOURCE_COLORS.get(self.fld.source, T.SOURCE_COLORS["missing"])[2])
 
-    def _confirm(self):
-        self.fld.status = ST_CONFIRMED
+    def _toggle_confirm(self):
+        """確認是可以退回的。
+
+        使用者按錯、或後來發現內容其實不對，都必須能改回來 ——
+        單向的確認會讓人根本不敢按，而「已確認」的比例正是這個工具
+        用來說服主管的東西之一。退回時回到「已編輯」或「AI 草稿」，
+        看這一欄有沒有被人改過。
+        """
+        if self.fld.status == ST_CONFIRMED:
+            self.fld.status = ST_EDITED if self._touched else ST_AI_DRAFT
+        else:
+            self.fld.status = ST_CONFIRMED
         self._refresh_foot()
         self._apply_border()
         self.changed.emit()
@@ -741,13 +787,41 @@ class RequirementTable(QFrame):
             self.focused.emit(req.evidence)
 
 
+def _drop_layout(lay):
+    """遞迴清空一個 layout。
+
+    切換版面時一律 `setParent(None)` 而不是只用 `deleteLater()`：
+    後者要等事件迴圈，中間會出現疊字（鐵則 11）。
+    """
+    while lay.count():
+        it = lay.takeAt(0)
+        if it.widget():
+            it.widget().setParent(None)
+        elif it.layout():
+            _drop_layout(it.layout())
+
+
 class RequirementDetailCard(QFrame):
     focused = pyqtSignal(object)
     changed = pyqtSignal()
 
+    # 可編輯的欄位。順序就是畫面上的順序（誰做 -> 前提 -> 主流程 -> 例外
+    # -> 驗收 -> 資料 -> 相依），`ordered` 只影響前面的編號樣式。
+    LIST_FIELDS = (
+        ("Actors", "actors", False, False),
+        ("Preconditions", "preconditions", False, False),
+        ("Main Flow", "main_flow", True, False),
+        ("Exception Flow", "exception_flow", False, False),
+        ("Acceptance Criteria", "acceptance_criteria", False, False),
+        ("Data Fields", "data_fields", False, True),
+        ("Dependencies", "dependencies", False, True),
+    )
+
     def __init__(self, req: Requirement, parent=None):
         super().__init__(parent)
         self.req = req
+        self.editing = False
+        self._touched = req.status == ST_EDITED
         self.setObjectName("Card")
         # 同 FieldCard：坐在白紙上，所以不畫自己的白底與外框，
         # 只用一條細分隔線把一條需求與下一條分開。
@@ -778,21 +852,50 @@ class RequirementDetailCard(QFrame):
         lay.addLayout(head)
         lay.addWidget(hline())
 
-        self._sub(lay, "Scenario Description", req.scenario_description)
+        # 內容放進一個可重建的容器：切換編輯模式時整段重畫，
+        # 與 FieldCard 的 `body_holder` 同一個做法。
+        self.body = QVBoxLayout()
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(T.S3)
+        lay.addLayout(self.body)
+        self._lay = lay
+        self._build_body()
+        self._build_foot()
+
+    # -- body ----------------------------------------------------------
+    def _build_body(self):
+        while self.body.count():
+            it = self.body.takeAt(0)
+            if it.widget():
+                it.widget().setParent(None)
+            elif it.layout():
+                _drop_layout(it.layout())
+        self._fill_body(self.body)
+        # 重建之後要再接一次：可選取的 QLabel 會吃掉點擊，
+        # 不轉發的話「點需求 -> 顯示佐證」在點到文字時完全失效（§8）。
+        forward_text_clicks(self, lambda: self.focused.emit(self.req.evidence))
+
+    def _fill_body(self, lay: QVBoxLayout):
+        req = self.req
+        self._sub(lay, "Scenario Description", req.scenario_description,
+                  "scenario_description")
         # **單欄，不是兩欄。** 卡片跟章節標題一樣走 760 的窄欄（不然標題會
         # 看起來內縮），兩欄在那個寬度下每欄只剩 ~350px、一行 25 個全形字，
         # 低於中文的舒適區；收成一欄之後每行 45 字，跟其他章節一致。
         # 順序照閱讀順序排：誰做 -> 前提 -> 主流程 -> 例外 -> 驗收 -> 資料。
-        self._sub_list(lay, "Actors", req.actors)
-        self._sub_list(lay, "Preconditions", req.preconditions)
-        self._sub_list(lay, "Main Flow", req.main_flow, ordered=True)
-        self._sub_list(lay, "Exception Flow", req.exception_flow)
-        self._sub_list(lay, "Acceptance Criteria", req.acceptance_criteria)
-        self._sub_list(lay, "Data Fields", req.data_fields, inline=True)
-        self._sub_list(lay, "Dependencies", req.dependencies, inline=True)
+        # **單欄，不是兩欄。** 卡片跟章節標題一樣走 760 的窄欄（不然標題會
+        # 看起來內縮），兩欄在那個寬度下每欄只剩 ~350px、一行 25 個全形字，
+        # 低於中文的舒適區；收成一欄之後每行 45 字，跟其他章節一致。
+        # 順序照閱讀順序排：誰做 -> 前提 -> 主流程 -> 例外 -> 驗收 -> 資料。
+        for title, attr, ordered, inline in self.LIST_FIELDS:
+            self._sub_list(lay, title, getattr(req, attr), attr,
+                           ordered=ordered, inline=inline)
 
+        # **流程圖一定要有自己的編輯入口。** 需求層級的流程圖以前完全編不了：
+        # 這張卡片底下那兩顆 Confirm / Edit 從來沒有接過任何 slot，
+        # 按下去什麼都不會發生也不會報錯（2026-09-02 使用者回報「流程圖不能編輯」）。
+        lay.addWidget(label("FLOW", "Overline"))
         if req.flow_mermaid:
-            lay.addWidget(label("FLOW", "Overline"))
             view = flow_preview(req.flow_mermaid)
             if view is not None:
                 lay.addWidget(view)
@@ -805,24 +908,105 @@ class RequirementDetailCard(QFrame):
                     % (T.SURFACE_ALT, T.DIVIDER, T.R_INPUT, T.S3,
                        T.FONT_MONO, T.FS_SM, T.TEXT_2))
                 lay.addWidget(mm)
+        else:
+            e = QLabel(tr("這條需求還沒有流程圖"))
+            e.setStyleSheet("color:%s; font-style:italic; font-size:%dpx;"
+                            % (T.TEXT_3, T.FS_SM))
+            lay.addWidget(e)
+        row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0)
+        btn_flow = QPushButton(tr("編輯流程圖") if req.flow_mermaid else tr("繪製流程圖"))
+        btn_flow.setObjectName("Ghost")
+        btn_flow.clicked.connect(self._edit_flow)
+        row.addWidget(btn_flow)
+        row.addStretch(1)
+        holder = QWidget(); holder.setStyleSheet("background:transparent;")
+        holder.setLayout(row)
+        lay.addWidget(holder)
 
+    # -- foot ----------------------------------------------------------
+    def _build_foot(self):
+        """與 FieldCard 同一套：編輯中只留一顆，確認可以退回。
+
+        舊版這裡是 `for txt in ("Confirm", "Edit")` 建了兩顆按鈕**然後沒有
+        接任何 slot** —— 點下去毫無反應也不報錯。那正是這個專案自己的鐵則
+        「寧可少做一個功能，不要多做一個沒接線的功能」講的情形。
+        """
         foot = QHBoxLayout(); foot.setSpacing(T.S2)
-        for txt in ("Confirm", "Edit"):
-            b = QPushButton(txt)
-            b.setObjectName("Pill")
-            foot.addWidget(b)
+        self.btn_edit = QPushButton()
+        self.btn_edit.setObjectName("Pill")
+        self.btn_edit.clicked.connect(self._toggle_edit)
+        self.btn_confirm = QPushButton()
+        self.btn_confirm.setObjectName("Pill")
+        self.btn_confirm.setCheckable(True)
+        self.btn_confirm.clicked.connect(self._toggle_confirm)
+        self.lb_status = QLabel("")
+        foot.addWidget(self.btn_edit)
+        foot.addWidget(self.btn_confirm)
+        foot.addWidget(self.lb_status)
         foot.addStretch(1)
-        ev = QLabel(tr("%d 則佐證") % len(req.evidence))
+        ev = QLabel(tr("%d 則佐證") % len(self.req.evidence))
         ev.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
         foot.addWidget(ev)
-        lay.addLayout(foot)
+        self._lay.addLayout(foot)
+        self._refresh_foot()
 
-        # 內容建完才接線：可選取的 QLabel 會吃掉點擊，不轉發的話
-        # 「點需求 -> 顯示佐證」在點到文字時完全失效（§8）。
-        forward_text_clicks(self, lambda: self.focused.emit(self.req.evidence))
+    def _refresh_foot(self):
+        confirmed = self.req.status == ST_CONFIRMED
+        self.btn_edit.setText(tr("完成編輯") if self.editing else tr("編輯"))
+        self.btn_confirm.setVisible(not self.editing)
+        self.btn_confirm.setChecked(confirmed)
+        self.btn_confirm.setText(tr("取消確認") if confirmed else tr("標為已確認"))
+        self.btn_confirm.setToolTip(
+            tr("這條需求我看過了，內容沒問題。按錯了可以再按一次退回。"))
+        self.lb_status.setText(tr("已確認") if confirmed
+                               else (tr("已編輯") if self.req.status == ST_EDITED else ""))
+        self.lb_status.setStyleSheet(
+            "color:%s; font-size:%dpx;"
+            % (T.GREEN if confirmed else T.AMBER, T.FS_XS))
 
-    def _sub(self, lay: QVBoxLayout, title: str, text: str):
+    # -- actions -------------------------------------------------------
+    def _mark_edited(self):
+        self._touched = True
+        if self.req.status != ST_EDITED:
+            self.req.status = ST_EDITED
+        self.changed.emit()
+
+    def _toggle_edit(self):
+        self.editing = not self.editing
+        self._build_body()
+        self._refresh_foot()
+        if not self.editing:
+            self.changed.emit()
+
+    def _toggle_confirm(self):
+        if self.req.status == ST_CONFIRMED:
+            self.req.status = ST_EDITED if self._touched else ST_AI_DRAFT
+        else:
+            self.req.status = ST_CONFIRMED
+        self._refresh_foot()
+        self.changed.emit()
+
+    def _edit_flow(self):
+        from .widgets.flow_editor import edit_flow
+        out = edit_flow(str(self.req.flow_mermaid or ""),
+                        title="%s — %s" % (self.req.id, self.req.item),
+                        parent=self.window())
+        if out is None:                      # 取消：一個字都不能動
+            return
+        self.req.flow_mermaid = out
+        self._mark_edited()
+        self._build_body()
+        self._refresh_foot()
+
+    def _sub(self, lay: QVBoxLayout, title: str, text: str, attr: str = ""):
         lay.addWidget(label(title.upper(), "Overline"))
+        if self.editing and attr:
+            ed = QTextEdit(str(text or ""))
+            ed.setMinimumHeight(T.sp(90))
+            ed.textChanged.connect(
+                lambda: (setattr(self.req, attr, ed.toPlainText()), self._mark_edited()))
+            lay.addWidget(ed)
+            return
         if text:
             lay.addWidget(body_text(text))
         else:
@@ -830,12 +1014,25 @@ class RequirementDetailCard(QFrame):
             e.setStyleSheet("color:%s; font-style:italic;" % T.TEXT_3)
             lay.addWidget(e)
 
-    def _sub_list(self, lay: QVBoxLayout, title: str, items, ordered=False, inline=False):
+    def _sub_list(self, lay: QVBoxLayout, title: str, items, attr: str = "",
+                  ordered=False, inline=False):
         # Overline 標題與它底下的內容屬於同一組，用外層 S3 會讓標題離自己的
         # 內容跟離上一組一樣遠。負的 spacing 不能用，所以標題自己往下貼。
         head = label(title.upper(), "Overline")
         head.setContentsMargins(0, T.S1, 0, 0)
         lay.addWidget(head)
+        if self.editing and attr:
+            # 一行一項，與 FieldCard 的 list 編輯器完全一致 —— 使用者只要
+            # 學一次「清單就是一行一個」，不必記兩套規則。
+            ed = QTextEdit()
+            ed.setPlainText("\n".join(str(x) for x in (items or [])))
+            ed.setMinimumHeight(T.sp(max(80, 26 * (len(items or []) + 1))))
+            ed.textChanged.connect(lambda: (
+                setattr(self.req, attr,
+                        [l.strip() for l in ed.toPlainText().splitlines() if l.strip()]),
+                self._mark_edited()))
+            lay.addWidget(ed)
+            return
         if not items:
             e = QLabel(tr("未取得"))
             e.setStyleSheet("color:%s; font-style:italic; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
@@ -1187,6 +1384,9 @@ class URDTab(QWidget):
             for req in self.doc.requirements:
                 c = RequirementDetailCard(req)
                 c.focused.connect(self._focus_evidence)
+                # **這條線以前沒接。** 需求細節被改過之後，完整度統計與
+                # 「尚未儲存」的標記都不會更新 —— 使用者以為存過了。
+                c.changed.connect(self._on_changed)
                 narrow.addWidget(c)
                 narrow.addWidget(self._notes("req:%s" % req.id))
         else:

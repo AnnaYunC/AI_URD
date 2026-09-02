@@ -327,7 +327,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
 def _notes(d, doc_model: URDDocument, target: str):
     """人工補充。中性灰底、左側細邊條，刻意不用綠 / 琥珀 ——
     那兩色在本產品代表 Extracted / Inferred，混用會讓來源分類失去意義。"""
-    items = [nt for nt in doc_model.notes_for(target) if (nt.text or "").strip()]
+    items = [nt for nt in doc_model.notes_for(target) if not nt.is_empty()]
     for nt in items:
         stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
         t = d.add_table(rows=1, cols=1)
@@ -337,7 +337,11 @@ def _notes(d, doc_model: URDDocument, target: str):
         _run(p, "補充說明（人工）", size=8, bold=True, color="5F6368")
         if stamp:
             _run(p, "　" + stamp, size=8, color="9AA0A6")
-        _run(cell.add_paragraph(), nt.text, size=10)
+        # 標題自己一段並加粗 —— 跟 URD 欄位一樣的「標題 + 內文」結構。
+        if (nt.title or "").strip():
+            _run(cell.add_paragraph(), nt.title.strip(), size=10, bold=True)
+        if (nt.text or "").strip():
+            _run(cell.add_paragraph(), nt.text, size=10)
         _clear_borders(t)
 
 

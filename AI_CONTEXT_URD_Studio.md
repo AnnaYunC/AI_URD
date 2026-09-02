@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 326 / 326
+python tools/selfcheck.py            # 應該是 339 / 339
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -54,6 +54,27 @@ python main.py --provider tgenie --selftest
 
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-02（下午）第二批：驗收 §1 §2 通過之後回報的七項
+
+模型選擇移除後重跑，連線與 selector 全綠、短逐字稿走得完。使用者接著
+逐項挑出七個問題，全部已修：
+
+| 回報 | 一句話根因 |
+|---|---|
+| 「沒有 runs 資料夾」 | 它在 `%LOCALAPPDATA%\URD Studio\runs\`（鐵則 8），但使用者只會去程式目錄找。**不是 bug，是找不到** —— 兩頁各加一顆按鈕 |
+| 「流程圖不能編輯」 | `RequirementDetailCard` 的 Confirm / Edit **從來沒有接過任何 slot**，`changed` 也沒有接出去（§8） |
+| 「Confirm 跟 Done 兩顆易誤導，而且 Confirm 後不能取消」 | 兩顆意義不同的按鈕並排；確認做成單向不可逆（§6.2） |
+| 「KPI 是空的，但 AI 說取得了量化數據」 | P4 只拿到缺口的**數量**，不知道是哪些欄位空著（§4.5） |
+| 「Export 三個選項想預設不勾」 | 預設全開，每次匯出都要手動取消 |
+| 「`URD-101454A5.urdproj` 看不懂」 | 檔名用內部識別碼。改成 `URD_20260902_專案名稱` |
+| 「補充說明要有標題，而且可以多筆」 | `Note` 只有 `text`。加上 `title`，四種匯出都跟著改 |
+
+**其中兩項是同一個病**：按鈕做出來了但沒接線、卡片的 `changed` 沒接出去。
+它們不拋錯、不留 log，使用者只會覺得「這個功能壞了」。所以新增
+`tools/uitest_editing.py`，裡面有一條**通則檢查**：工作台裡每一顆
+QPushButton 都必須至少有一個接收者（`receivers(clicked) > 0`）。
+它抓的不是某個特定 bug，是整類「做了一半的 UI」。
 
 ### 2026-09-02 這一輪做了什麼（**第一次公司實測的回歸**）
 
@@ -201,6 +222,7 @@ python tools/uitest_attachment.py                          # 動到 pii / attach
 python tools/uitest_analysis.py                            # 動到品質評分／訪談大綱後
 python tools/uitest_readability.py                         # 動到內文字級／行距／行寬後
 python tools/uitest_priority.py                            # 動到優先級控制項／需求清單欄寬後
+QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py   # 動到編輯／確認控制項、Note、匯出選項後
 ```
 
 **`uitest_scale.py` 與 `uitest_readability.py` 千萬不要加
@@ -332,7 +354,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（326 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（339 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -340,6 +362,7 @@ tools/
   uitest_analysis.py    品質評分：本地 coverage / 扣分可追溯 / 畫面＝匯出
   uitest_readability.py 內文：行距真的存在 / 行寬有上限 / 沒被裁掉 / 點得到
   uitest_priority.py    優先級下拉：點得到 / 打得開 / 選得中 / 退得回
+  uitest_editing.py     按鈕有沒有接線 / 確認退不退得回 / 補充標題 / 檔名
   sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
@@ -406,6 +429,15 @@ Evidence.source_id                # 預設 "T1"，舊的 .urdproj 直接相容
  
 `URDDocument.notes: List[Note]`，`target` 可以是章節 key、欄位 key
 或 `req:REQ-01`，一套機制涵蓋所有層級。
+
+**`Note` 有 `title` 與 `text` 兩層，跟 URD 欄位一樣。** 一個章節底下
+常常有三四則補充（量測方式、例外情況、跟 IT 確認過的結論…），
+沒有標題的話它們在畫面上會糊成一片，匯出的文件也讀不出結構。
+`title` 是後加的欄位，舊的 `.urdproj` 讀回來是空字串，只是不顯示標題那一列。
+
+**空的判準走 `Note.is_empty()`（標題與內容都空才算空）**，不要只看
+`text` —— 使用者常常先打標題再想內容，只看 text 的話
+`prune_empty_notes()` 會把他剛打的標題整筆刪掉。
  
 **絕對不要把補充文字併進 `Field.value`。** 那個欄位帶著四個追溯屬性，
 混入人工文字之後，一個標著 `Extracted / 信心高` 的欄位裡就同時有
@@ -607,6 +639,14 @@ Coverage 本來是 AI 評的，三個具體壞處讓它非搬回本地不可：
 - **追問題數由缺口數決定，不由分數決定**（`question_quota`）。
   分數會飄，題數跟著飄的話那份大綱沒有人敢用。上限 12：一場訪談問得完
   8–12 題，丟 30 題等於什麼都沒給。
+- **送進 P4 的摘要要標得出**「哪些欄位是空的」，不只是空了幾個。
+  舊版只傳 `gap_count`，於是 AI 知道有 21 項缺口但不知道是哪些 —— 它看到
+  【原始事實】裡有「10 分鐘判定時限」就給 quantification 高分並寫進 summary，
+  而使用者打開 URD 看到 Business KPI 是空的。**兩句話都對，擺在一起卻像
+  自相矛盾**（2026-09-02 使用者回報）。`_gap_digest()` 把本地算出來的缺口
+  清單一起送過去，AI 才寫得出真正有用的那句話：「訪談問到了 10 分鐘判定
+  時限，但它還沒有落進 Business KPI」。缺口本身仍然是本地決定性計算，
+  這裡只是把結果告訴 AI，鐵則 6 不變。
 - **送進 P4 的摘要要標得出來源**：`_urd_digest()` 每個項目標 `[doc-only]`、
   `_facts_digest()` 每段標 `[訪談]` / `[文件]`。不標的話 AI 分不出哪一則是人
   講的、哪一則是 SOP 寫的，一份沒有訪談的執行也能拿到高分。
@@ -874,8 +914,24 @@ UI 字級 11 / 13 / 14 / 16 / 20 / 26；**內文另有一個 token `FS_READ` = 1
 只抓真的傳給 `setStyleSheet()` 的字串，註解裡的說明不算違規。
  
 ### 6.2 可編輯 vs 唯讀
- 
+
 唯讀 = 純文字，完全沒有輸入框外觀。按 `Edit` 才換成 QTextEdit 並出現 2px 藍色邊框。
+
+#### 按鈕的兩條規則（2026-09-02 使用者回報後定案）
+
+1. **編輯中只留一顆按鈕。** 舊版不管在不在編輯模式都同時顯示 `Confirm`
+   與 `Edit`／`Done`，於是編輯時畫面上是「Confirm」和「Done」並排 ——
+   使用者無從判斷哪一顆是存檔（實際上兩顆都不是：內容每打一個字就寫回去了）。
+2. **確認是可以退回的開關，不是不可逆的提交。** 舊版按下 `Confirm` 之後
+   按鈕永遠灰掉。單向的確認會讓人根本不敢按，而「已確認的比例」正是這個
+   工具用來說服主管的東西之一。退回時回到「已編輯」或「AI 草稿」，
+   看這一欄有沒有真的被人改過（`_touched`）—— 不記的話一按一退就會謊稱
+   這欄被編輯過。
+
+按鈕文字一律寫「按下去會發生什麼」（標為已確認／取消確認），不是「現在是
+什麼狀態」，與 §6.5a 的佐證開關同一個原則。
+
+`FieldCard` 與 `RequirementDetailCard` 用同一套，`tools/uitest_editing.py` 兩邊都驗。
 `FieldCard._apply_border()` 決定卡片外框：編輯中藍色 / inferred 淡琥珀 /
 confirmed 淡綠 / 其餘灰。
  
@@ -1216,6 +1272,11 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | pipeline 跑完停在 Processing 頁，要再按一次才進工作台 | `_on_finished()` 只做了`set_ready()` 與 `_load_project()`，沒有換頁 | 自動 `_goto(PAGE_WORKBENCH)`；**但有分頁載入失敗時留在原地** —— 那些錯誤訊息只印在 Processing 的 log 裡，自動切走等於把唯一的線索藏起來 |
 | 改了 `config/tgenie_profile.json` 但程式行為完全沒變 | 個人覆寫檔在第一次執行就被種到 `%LOCALAPPDATA%`，而載入是疊加式的：個人檔說了算。「我改了」與「沒生效」同時為真且無任何訊息 | `TGenieConfig.provenance()` 把兩層的值與來源印進 `--selftest`；`main.py --reset-config` 一鍵還原（備份 .bak）|
 | `--selftest` 每次都在使用者眼前開一次模型選單 | 程式會把 t-Genie 切到指定模型，而開新對話會整頁重載、模型被重設，所以每一次呼叫都要重選一次（一次分析七到十次）| **整組移除**（§5.4）。`selfcheck` 加「模型選擇必須維持移除」契約，用 AST 掃描以免誤判墓碑註解 |
+| 需求細節的 Confirm / Edit 按下去毫無反應 | 那兩顆按鈕是 `for txt in ("Confirm", "Edit")` 建出來的，**從來沒有接過任何 slot**；同一張卡片的 `changed` 也沒有接出去 | 全部接上，並新增 `tools/uitest_editing.py` 的通則檢查：工作台裡每一顆 QPushButton 的 `receivers(clicked)` 都必須 > 0 |
+| 編輯欄位時畫面上同時有「Confirm」與「Done」，而且 Confirm 按了不能退 | 兩顆意義不同的按鈕並排；確認做成單向 | 編輯中只留一顆；確認改成可退回的開關（§6.2）|
+| 使用者找不到 `runs` 資料夾 | 它在 `%LOCALAPPDATA%\URD Studio\`（鐵則 8），但沒有任何 UI 指得到那裡 | Processing 與 Export 兩頁各加一顆「開啟」按鈕；log 明講「不在程式目錄」|
+| 專案檔叫 `URD-101454A5.urdproj`，使用者認不出哪份是哪份 | 檔名用了內部識別碼 | `Project.default_filename()` 改成 `URD_日期_專案名稱`，撞名時加序號**不覆蓋**舊檔 |
+| AI Analysis 說「已取得關鍵量化數據」，但 URD 的 Business KPI 是空的 | P4 只拿到缺口的**數量**，不知道是哪些欄位空著，於是拿【原始事實】評分卻照著 URD 的口吻寫 | `_gap_digest()` 把缺口清單一起送進提示詞（§4.5）|
 | 第一個分頁標籤左緣被切 | QTabBar 預設貼齊左緣；選中態加粗後寬度超出預算 | `QTabWidget::tab-bar { left: 20px; }`，且選中態不加粗（用顏色與底線表示） |
 | Transcript 行號欄佔掉半個畫面 | HTML table 自動配寬 | 第一欄 `width="58"`、第二欄 `width="100%"` |
 | Chrome 頂端出現「不受支援的命令列旗標」 | Playwright `chromium_sandbox` 預設 False，自動加 `--no-sandbox` | `chromium_sandbox=True` + `ignore_default_args=["--enable-automation"]` |
@@ -1253,7 +1314,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（326 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（339 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1261,6 +1322,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | `tools/uitest_analysis.py` | **分數是誰算的** / 扣分有沒有人解釋 / 畫面等不等於匯出 | 動到 P4、`completeness` 或 Analysis 分頁後 |
 | `tools/uitest_priority.py` | **表格儲存格裡的下拉點不點得到**（幾何：箭頭有沒有被裁）/ 一次點擊有沒有打開清單 / 選了有沒有生效、rank 對不對 / Esc 退不退得回 / 自訂詞彙 / 唯讀模式。走真實平台 | 動到 `PriorityEditor`、需求清單欄寬、或任何放進表格儲存格的控制項後 |
 | `tools/uitest_readability.py` | **行距是不是真的存在** / 行寬有沒有上限 / 內文有沒有被自己的高度裁掉 / **點在文字上有沒有反應**（並驗拖曳選字不會誤觸發）/ **換章節時版面不位移**（標題、分頁器、卡片三者切齊，且無水平捲軸）。走真實平台、1920 寬 | 動到內文字級、行距、行寬、`reading_column`、章節版面、或任何可選取標籤後 |
+| `tools/uitest_editing.py` | **按鈕有沒有接線**（通則：`receivers(clicked) > 0`）/ 確認退不退得回 / 需求細節編不編得動 / 補充的標題有沒有進到四種匯出 / Export 預設 / 檔名 | 動到 FieldCard、RequirementDetailCard、Note、匯出選項或檔名之後 |
 | `tools/sync_context.py` | 文件單一權威來源，`--check` 可驗是否落後 | 改完 CLAUDE.md |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |
 | `tools/report.py` | 把一次執行壓成可貼上的診斷報告 | 每次真實跑完 pipeline |

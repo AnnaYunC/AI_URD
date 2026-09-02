@@ -14,8 +14,8 @@ QLabel 繼承自 QFrame，widget-level 的 ``QFrame { ... }`` 會外洩到每一
 """
 
 from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
-                             QTextEdit, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit,
+                             QPushButton, QTextEdit, QVBoxLayout, QWidget)
 
 from core.i18n import tr
 from core.schema import Note, URDDocument
@@ -51,6 +51,25 @@ class NoteCard(QFrame):
         head.addWidget(self.stamp)
         self.lay.addLayout(head)
 
+        # **標題 + 內容，跟 URD 欄位一樣的兩層結構。**
+        # 一個章節底下常常有三、四則補充（量測方式、例外情況、跟 IT 確認的
+        # 結論…），沒有標題的話它們在畫面上會糊成一整片，也沒辦法在匯出的
+        # 文件裡當成小節來讀。標題用與 FieldCard 標題相同的字級與字重，
+        # 使用者才會認得那是同一種東西。
+        self.title_view = QLabel(note.title)
+        self.title_view.setWordWrap(True)
+        self.title_view.setStyleSheet(
+            "font-size:%dpx; font-weight:600; color:%s; background:transparent;"
+            % (T.FS_MD, T.TEXT))
+        self.title_view.setVisible(bool((note.title or "").strip()))
+        self.lay.addWidget(self.title_view)
+
+        self.title_edit = QLineEdit(note.title)
+        self.title_edit.setPlaceholderText(tr("標題（選填）"))
+        self.title_edit.textChanged.connect(self._live_save)
+        self.title_edit.hide()
+        self.lay.addWidget(self.title_edit)
+
         # 補充是人寫的、也是拿來讀的，所以跟欄位內文同一組排版
         # （真行距 + 閱讀字級）。走 rich text 是因為 QSS 沒有 line-height。
         self.view = body_text(note.text)
@@ -79,6 +98,7 @@ class NoteCard(QFrame):
         self.lay.addLayout(foot)
 
     def _live_save(self):
+        self.note.title = self.title_edit.text()
         self.note.text = self.edit.toPlainText()
         self.changed.emit()
 
@@ -96,18 +116,26 @@ class NoteCard(QFrame):
 
     def _toggle(self):
         if self.editing:
+            self.note.title = self.title_edit.text().strip()
             self.note.text = self.edit.toPlainText().strip()
+            self.title_view.setText(self.note.title)
+            self.title_view.setVisible(bool(self.note.title))
             self.view.setText(rich_body(self.note.text))
+            self.title_edit.hide()
             self.edit.hide()
             self.view.show()
             self.btn_edit.setText(tr("編輯"))
             self.editing = False
             self.changed.emit()
         else:
+            self.title_edit.setText(self.note.title)
             self.edit.setPlainText(self.note.text)
+            self.title_view.hide()
             self.view.hide()
+            self.title_edit.show()
             self.edit.show()
-            self.edit.setFocus()
+            # 焦點給標題：新增一則補充之後的第一個動作是替它命名。
+            self.title_edit.setFocus()
             self.btn_edit.setText(tr("完成"))
             self.editing = True
 
@@ -166,7 +194,7 @@ class NotesSection(QWidget):
         # 還要再按一次「編輯」是多餘的。
         for i in range(self.lay.count()):
             w = self.lay.itemAt(i).widget()
-            if isinstance(w, NoteCard) and not w.note.text:
+            if isinstance(w, NoteCard) and w.note.is_empty():
                 w._toggle()
                 break
         self.changed.emit()

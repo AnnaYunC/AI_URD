@@ -94,6 +94,29 @@ def _clip(text: str, limit: int):
     return text[:limit] + _CLIP_MARK, True
 
 
+def _gap_digest(gaps: List[dict], limit: int = 40) -> str:
+    """把本地算出來的缺口列成清單給 P4 看。
+
+    **只給數字是不夠的。** 舊版只傳 `gap_count`，於是 AI 知道「有 21 項缺口」
+    但不知道是哪些 —— 它看得到【原始事實】裡有「10 分鐘判定時限」這種量化
+    資訊，就據此給 quantification 高分並寫進 summary，而使用者打開 URD 看到
+    Business KPI 是空的。**兩句話都對，擺在一起卻像自相矛盾**（2026-09-02
+    使用者回報）。給了清單，AI 才寫得出真正有用的那句話：
+    「訪談中問到了 10 分鐘判定時限，但它還沒有落進 Business KPI」。
+
+    缺口本身仍然由本地決定性計算，這裡只是把結果告訴 AI（鐵則 6 不變）。
+    """
+    if not gaps:
+        return "（沒有缺口）"
+    rows = ["- %s / %s（%s）" % (g.get("section", ""), g.get("field", ""),
+                                "沒有資料" if g.get("kind") == "missing"
+                                else "只有文件佐證")
+            for g in gaps[:limit]]
+    if len(gaps) > limit:
+        rows.append("- …另外還有 %d 項" % (len(gaps) - limit))
+    return "\n".join(rows)
+
+
 def _urd_digest(doc: URDDocument, limit: int = 5000):
     """給 P4 Review 用的 URD 摘要。回傳 ``(text, clipped)``。
 
@@ -249,6 +272,7 @@ class PipelineWorker(QObject):
     step_finished = pyqtSignal(int, bool, str)     # step, ok, note
     log = pyqtSignal(str, str)                     # level(info|warn|error), text
     counters = pyqtSignal(dict)
+    run_dir_ready = pyqtSignal(str)                # 這一次執行的落盤目錄（絕對路徑）
     terms_proposed = pyqtSignal(object)            # list[glossary.Candidate]，等待使用者確認
     finished = pyqtSignal(object)                  # core.project.Project
     failed = pyqtSignal(str)
@@ -336,7 +360,11 @@ class PipelineWorker(QObject):
     def run(self):
         try:
             self.run_dir = proj.new_run_dir()
-            self.log.emit("info", "執行目錄：%s" % self.run_dir)
+            # 路徑一定要寫成絕對路徑，而且講清楚它不在程式目錄 ——
+            # 可寫資料一律走 user_dir()（鐵則 8），但使用者只會去程式旁邊找。
+            self.log.emit("info", "執行紀錄（不在程式目錄，按下方「開啟執行紀錄」）：%s"
+                          % self.run_dir)
+            self.run_dir_ready.emit(self.run_dir)
             self.provider.start()
             doc = URDDocument.blank(self.meta)
             # 記下這一次用到的所有輸入。UI 與匯出都靠它判斷哪些內容
@@ -531,7 +559,8 @@ class PipelineWorker(QObject):
             # 這種沒人會發現的不一致。局部 import：`export.render` 只依賴 core，
             # 但放在模組層會讓 ai → export 的相依在 import 時就成立，沒必要。
             from export.render import outline_gaps
-            gap_count = len(outline_gaps(doc))
+            gaps = outline_gaps(doc)
+            gap_count = len(gaps)
             urd_txt, urd_cut = _urd_digest(doc)
             facts_txt, facts_cut = _facts_digest(facts, iv_facts)
             if urd_cut or facts_cut:
@@ -543,6 +572,7 @@ class PipelineWorker(QObject):
                                        facts=facts_txt,
                                        coverage=completeness.local_coverage(doc),
                                        gap_count=gap_count,
+                                       gap_list=_gap_digest(gaps),
                                        question_quota=max(3, min(12, gap_count)),
                                        output_lang=self.output_lang.prompt_name), "p4_review")
             self._apply_review(doc, d)

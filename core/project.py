@@ -157,6 +157,34 @@ def new_run_dir() -> str:
     return d
 
 
+# Windows 檔名不能有的字元，外加控制字元。中文、空白、括號都是合法的，
+# 不要為了保險把它們也剝掉 —— 那樣檔名又會變回一串看不懂的東西。
+_BAD_FILENAME = set('\\/:*?"<>|')
+
+
+def _safe_filename(text: str, limit: int = 60) -> str:
+    out = "".join(" " if (ch in _BAD_FILENAME or ord(ch) < 32) else ch
+                  for ch in str(text or ""))
+    out = "_".join(out.split())               # 連續空白收成一個底線
+    return out.strip("._")[:limit]
+
+
+def _unique_path(path: str) -> str:
+    """檔名已存在就加 `_2`、`_3`。
+
+    **不可以直接覆蓋。** 兩場不同的訪談在同一天、標題又相近時，
+    自動命名很容易撞在一起 —— 而使用者不會知道自己剛剛蓋掉了什麼。
+    """
+    if not os.path.exists(path):
+        return path
+    stem, ext = os.path.splitext(path)
+    for i in range(2, 1000):
+        cand = "%s_%d%s" % (stem, i, ext)
+        if not os.path.exists(cand):
+            return cand
+    return path
+
+
 @dataclass
 class Project:
     doc: URDDocument = field(default_factory=URDDocument.blank)
@@ -179,9 +207,25 @@ class Project:
                            else TranscriptDoc().to_dict()),
         }
 
+    def default_filename(self) -> str:
+        """`URD_20260902_Offer核准流程數位化.urdproj`。
+
+        舊版用的是 `URD-101454A5.urdproj` —— 那串是內部識別碼，**使用者在
+        檔案總管裡完全認不出哪一份是哪一份**，而他一週會存好幾份。
+        檔名是給人看的，識別碼在檔案內容裡（`meta.urd_id`）一直都在。
+
+        日期優先用文件自己的 `meta.date`（那是這場訪談的日期，不是存檔日期）。
+        """
+        m = self.doc.meta
+        date = "".join(ch for ch in str(m.date or "") if ch.isdigit())[:8]
+        if len(date) != 8:
+            date = datetime.now().strftime("%Y%m%d")
+        name = _safe_filename(m.title) or _safe_filename(m.urd_id) or "Untitled"
+        return "URD_%s_%s%s" % (date, name, PROJECT_EXT)
+
     def save(self, path: Optional[str] = None) -> str:
-        path = path or self.path or os.path.join(
-            workspace_dir(), "%s%s" % (self.doc.meta.urd_id, PROJECT_EXT))
+        path = path or self.path or _unique_path(
+            os.path.join(workspace_dir(), self.default_filename()))
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)

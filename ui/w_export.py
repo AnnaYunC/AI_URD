@@ -30,10 +30,14 @@ FORMATS = [
     ("outline", tr("訪談大綱"), tr("必須向使用者確認的缺口清單，可直接帶去訪談"), True),
 ]
 
+# **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
+# 主管看的是 URD 本身。預設全開的話，第一次匯出就會拿到一份夾滿引文與內部
+# 註記的檔案，然後每次都要記得手動取消三個勾 —— 預設值應該是最常用的那個。
+# 需要佐證時勾起來即可，資料一直都在。
 OPTIONS = [
-    ("evidence", tr("包含逐字稿佐證引文"), True),
-    ("appendix", tr("包含 Appendix（待確認 / 假設 / 名詞）"), True),
-    ("handoff", tr("包含 PRD 交接註記（寫在 Markdown 檔尾，需用文字編輯器開啟才看得到）"), True),
+    ("evidence", tr("包含逐字稿佐證引文"), False),
+    ("appendix", tr("包含 Appendix（待確認 / 假設 / 名詞）"), False),
+    ("handoff", tr("包含 PRD 交接註記（寫在 Markdown 檔尾，需用文字編輯器開啟才看得到）"), False),
 ]
 
 
@@ -127,6 +131,17 @@ class ExportPage(QWidget):
             tr("以系統預設瀏覽器開啟完整樣式的 HTML，保真度 100%"))
         self.btn_browser.clicked.connect(self._open_in_browser)
         hl.addWidget(self.btn_browser)
+        # **檔案在哪裡，要有一顆按鈕可以按。** 專案檔與執行紀錄寫在
+        # `%LOCALAPPDATA%\URD Studio\`（鐵則 8：可寫資料不放程式旁邊），
+        # 但使用者只會去程式目錄找 —— 2026-09-02 回報「沒有 runs 資料夾」，
+        # 其實它一直都在，只是在一個沒人會去翻的地方。
+        self.btn_files = QPushButton(tr("開啟資料夾"))
+        self.btn_files.setObjectName("Pill")
+        self.btn_files.setToolTip(
+            tr("開啟存放專案檔與執行紀錄（runs）的資料夾。\n"
+               "那些檔案不在程式目錄，而在你的個人資料夾底下。"))
+        self.btn_files.clicked.connect(self._open_data_folder)
+        hl.addWidget(self.btn_files)
         rl.addWidget(head)
         rl.addWidget(hline())
         self.preview = QTextBrowser()
@@ -189,6 +204,23 @@ class ExportPage(QWidget):
                 self, tr("請手動開啟"), tr("無法呼叫預設瀏覽器，檔案已產生於：\n%s") % path)
             return
         self.status.setText(tr("預覽已在瀏覽器開啟：%s") % path)
+
+    def _open_data_folder(self):
+        """開啟個人資料夾（專案檔 / runs / config 都在這裡）。
+
+        優先開這一次執行的 `runs/<timestamp>/` —— 使用者想看的通常是
+        「剛剛那一次跑的 prompt 與 response」，不是整個資料夾。
+        沒有的話退回上層。
+        """
+        from core.project import runs_dir, user_dir
+        target = (self.project.run_dir if self.project else "") or ""
+        if not target or not os.path.isdir(target):
+            target = runs_dir() if os.path.isdir(runs_dir()) else user_dir()
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(target)):
+            QMessageBox.information(self, tr("請手動開啟"),
+                                    tr("無法開啟檔案總管，路徑是：\n%s") % target)
+            return
+        self.status.setText(tr("已開啟：%s") % target)
 
     def _export(self):
         if not self.project:

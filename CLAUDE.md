@@ -45,7 +45,7 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 目前 326 / 326
+python tools/selfcheck.py                                # 目前 339 / 339
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
@@ -56,6 +56,7 @@ python tools/uitest_attachment.py                        # 動到 pii / attachme
 python tools/uitest_analysis.py                          # 動到品質評分／訪談大綱
 python tools/uitest_readability.py                       # 動到內文字級／行距／行寬
 python tools/uitest_priority.py                          # 動到優先級控制項／需求清單
+QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py # 動到編輯／確認控制項、Note、匯出選項
 ```
 
 第三行不能省：`compileall` 抓不到 NameError 與漏掉的 import。
