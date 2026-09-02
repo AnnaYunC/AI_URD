@@ -100,7 +100,9 @@ python main.py --cleanup                      # 刪除本工具在 t-Genie 建�
 4. selftest 會逐項回報哪個 selector 失效。公司前端改版時，
    只需要改 `config/tgenie_profile.json`，**不必動程式**。
 
-指定模型在同一個設定檔的 `preferred_model`（預設 `Claude Opus 4.6`）。
+**模型由 t-Genie 網頁決定，這支程式不去動它。** 想換模型就在網頁上自己選
+一次，`use_persistent_profile` 會把選擇留在 `.browser_profile` 裡。
+（曾經有 `preferred_model` 設定，2026-09-02 移除，理由見 AI_CONTEXT §5.4。）
 t-Genie 的預設模型是 Flash 等級，不適合長逐字稿 + 嚴格 JSON 契約 + 逐字精確引文
 這種吃能力的任務。找不到指定的模型時會沿用預設並記錄 warn，不會中斷。
 

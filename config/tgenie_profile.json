@@ -21,10 +21,6 @@
   "retry_delay_sec": 3,
   "max_prompt_chars": 20000,
 
-  "preferred_model": "",
-  "model_button_keywords": ["gemini", "claude", "gpt", "model"],
-  "model_button_max_width": 400,
-
   "conversation_marker": "[URD Studio]",
   "conversation_title": "div[data-tooltip-id^='conversation-name']",
   "conversation_row": "div[class*='group']",

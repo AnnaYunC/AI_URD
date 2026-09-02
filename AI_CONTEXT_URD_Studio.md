@@ -12,7 +12,7 @@
  
 **PyQt5 桌面應用**，多檔專案。流程：**Upload（填單 + 上傳逐字稿）→ Processing（AI pipeline，
 8 步）→ Workbench（AI Analysis / URD / Transcript / Export 四分頁）**。
-逐字稿經本地前處理（行號 `L0001`、PII 遮罩、切 chunk）後送公司 Web AI（t-Genie，指定使用 Claude Opus 4.6，
+逐字稿經本地前處理（行號 `L0001`、PII 遮罩、切 chunk）後送公司 Web AI（t-Genie，用它網頁上的預設模型，
 無 API，走 Playwright 瀏覽器自動化），產出的每個欄位都帶 **source / confidence /
 evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**本地決定性計算**，
 只有質性評分交給 AI。
@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 327 / 327
+python tools/selfcheck.py            # 應該是 326 / 326
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -63,7 +63,7 @@ python main.py --provider tgenie --selftest
 
 | 現場回報 | 一句話根因 | 狀態 |
 |---|---|---|
-| 想改回預設模型，Opus 一次要跑 20 分鐘 | 取捨：品質沒有輸，但等待本身是可用性問題 | `preferred_model` 留空（§5.4） |
+| 想改回預設模型，Opus 一次要跑 20 分鐘；而且每次呼叫都在眼前開一次模型選單 | 開新對話會整頁重載、模型被重設，所以正確的實作必須每次呼叫都重選一次 | **模型選擇整組移除**（§5.4） |
 | 跑完停在 pipeline 畫面，要人自己點 URD | `_on_finished()` 沒有換頁 | 自動進工作台（§8） |
 | 按「連線」整個工具跳掉 | 在 item 的滑鼠事件裡 emit，接收端 rebuild 把它 delete 掉 | `FlowScene.defer()`（§7.1） |
 | 不是所有流程圖都變成圖片 | 解析器不認得 AI 常寫的 Mermaid 方言，失敗後**靜默**退回原始碼 | 補方言 ＋ log warn（§7.1、§8） |
@@ -332,7 +332,7 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（327 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（326 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -665,25 +665,42 @@ launch = dict(channel=..., headless=...,
 啟用沙箱不只消除提示列，安全性也更好——用的是使用者自己的 Chrome，本來就該啟用。
 **不要用 `--disable-infobars`**，Chrome 早就忽略它了。
  
-### 5.4 模型選擇（`preferred_model`）—— **目前刻意留空**
- 
-**現況（2026-09-02 公司實測後拍板）：`preferred_model` 設為空字串，
-程式完全不去動 t-Genie 的模型選擇。**
+### 5.4 **不做模型選擇**（2026-09-02 整組移除）
 
-原本指定 `"Claude Opus 4.6"`，理由是長逐字稿、嚴格 JSON 契約、逐字精確引文
-都吃模型能力。使用者實際兩邊跑過之後改回預設：產出品質沒有輸，而 Opus
-一次完整 pipeline 要 **20 分鐘**。取捨順序是可用性 > UI/UX > 功能完整性，
-一個每天要用的工具，二十分鐘的等待本身就是可用性問題。
+程式**完全不去動 t-Genie 的模型**。`preferred_model`、
+`model_button_keywords`、`model_button_max_width` 三個設定鍵，
+以及 `_select_model()` / `_ensure_model()` / `_find_model_button()`
+三個函式都已刪除。`selfcheck` 的「模型選擇必須維持移除」契約守著這件事
+（用 AST，因為程式裡刻意留了一段墓碑註解說明它們去哪了）。
 
-**要換回去只要改一個字串**，下面整套機制原封不動 —— 這一節講的是
-「填了值之後會發生什麼」，不是「一定要填」。
+**兩個理由，第二個才是關鍵：**
+
+1. **使用者要的是預設模型。** 曾經指定 `"Claude Opus 4.6"`，理由是長逐字稿、
+   嚴格 JSON 契約、逐字精確引文都吃模型能力。使用者實際兩邊跑過之後選擇
+   預設：產出品質沒有輸，而 Opus 一次完整 pipeline 要 **20 分鐘**。
+   取捨順序是可用性 > UI/UX > 功能完整性 —— 一個每天要用的工具，
+   二十分鐘的等待本身就是可用性問題。
+2. **代價不在程式，在畫面。** 開新對話會整頁重載、模型被重設回預設，
+   所以正確的實作必須在**每一次呼叫**都重選一次。一次分析七到十次呼叫，
+   使用者就看著瀏覽器自己開七到十次模型選單 —— 那是很嚇人的畫面，
+   而且它換來的東西我們並不想要。使用者的原話是「請移除」。
+
+**要換模型的話在 t-Genie 網頁上自己選一次就好**：
+`use_persistent_profile` 會把那個選擇留在 `.browser_profile` 裡。
+
+> **不要把這套機制加回來。** 它很容易被好意加回去 —— 「指定強一點的模型，
+> 產出品質應該會更好」聽起來完全合理，程式碼也只有五十行。
+> 真要重新開放這個討論，請連同上面第 2 點一起解決（也就是先找到
+> 「開新對話不會重設模型」的方法），不要只把程式加回來。
 
 #### 個人覆寫檔會讓你改了設定卻沒有效果
 
-這是換模型當下真的踩到的：`config/tgenie_profile.json` 改成空字串之後，
-程式仍然在切 Opus。因為個人覆寫檔（`%LOCALAPPDATA%\URD Studio\config\`）
-在第一次執行時就被種下，而載入是疊加式的 —— **個人檔說了算**。
-於是「我明明改了」與「程式沒變」同時為真，而且沒有任何錯誤訊息。
+移除模型選擇的過程中順手抓到的，**而且它適用於每一個設定鍵**：
+
+`config/tgenie_profile.json` 改了之後程式行為完全沒變。因為個人覆寫檔
+（`%LOCALAPPDATA%\URD Studio\config\`）在第一次執行時就被種下，
+而載入是疊加式的 —— **個人檔說了算**。於是「我明明改了」與「程式沒變」
+同時為真，而且沒有任何錯誤訊息。
 
 兩道解法都已實作，缺一不可：
 
@@ -691,29 +708,15 @@ launch = dict(channel=..., headless=...,
   `--selftest` 一定會印。看到「來自 個人覆寫 <- 這一份說了算」就知道原因。
 * `python main.py --reset-config` 一鍵還原（舊檔備份成 `.bak`，不直接刪 ——
   裡面可能有使用者自己量過的 selector）。
- 
-**填了值的話，最重要的一點：開新對話會整頁重新載入，模型被重設回預設值。**
- 
-這是實測抓到的缺陷。`_select_model()` 若只在 `start()` 呼叫一次，
-則一次分析中只有第一則訊息用到指定的模型，
-**其餘七到十次呼叫全部跑在預設的 Flash 上，而且從外部完全看不出來**。
- 
-所以 `_new_conversation()` 結尾必須呼叫 `_ensure_model()`：
-它先比對目前按鈕上的文字，已經正確就不動，成本很低。
 
 **設定檔的載入必須是疊加式，不能「有個人覆寫就整份取代」。**
 `%LOCALAPPDATA%\URD Studio\config\tgenie_profile.json` 是舊版留下的話，
-新版程式加的 `stop_button` / `preferred_model` 會被舊檔的空字串蓋掉，
-而且完全不報錯 —— 只會讓整條 pipeline 安靜地跑在預設模型上。
+新版程式加的鍵（例如 `stop_button`）會被舊檔的空字串蓋掉，而且完全不報錯
+—— 只會讓完成判定安靜地退化成「只靠文字穩定」。
 `TGenieConfig.load()` 因此是三層：dataclass 預設 → 隨程式散佈的預設 → 個人覆寫。
- 
-其他實作要點：
- 
-- 模型鈕沒有穩定的 id 或 `data-*`，靠特徵找：文字含 `gemini` / `claude` / `gpt`
-  且寬度小於 `model_button_max_width`（400）。
-- **找不到指定的模型時沿用預設，絕不中斷** —— 模型清單會隨時間變動，
-  寫死名稱又沒有退路的話，哪天下架就整條 pipeline 掛掉。
-- 模型清單用 locator 掃描是安全的，不像側欄的 ⋮ 會因為掃描而消失（見 5.5）。
+反過來，個人檔裡有而程式已經拿掉的鍵（例如舊的 `preferred_model`）
+會被 `_overlay()` 的 `hasattr` 過濾掉，不會出事。
+
 ### 5.4a 回覆完成判定（`stop_button`）
  
 **兩個條件同時成立才算完成，缺一不可：**
@@ -1212,16 +1215,15 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | PDF 與 Export 預覽少了需求層級的流程圖 | `to_qt_preview()` 的需求細節區塊根本沒有處理 `r.flow_mermaid`，而 Markdown / HTML / DOCX 三種都有 —— 典型的「四份輸出漏一份」 | 補上，並在 `uitest_flow` 數每一種格式的圖片數 |
 | pipeline 跑完停在 Processing 頁，要再按一次才進工作台 | `_on_finished()` 只做了`set_ready()` 與 `_load_project()`，沒有換頁 | 自動 `_goto(PAGE_WORKBENCH)`；**但有分頁載入失敗時留在原地** —— 那些錯誤訊息只印在 Processing 的 log 裡，自動切走等於把唯一的線索藏起來 |
 | 改了 `config/tgenie_profile.json` 但程式行為完全沒變 | 個人覆寫檔在第一次執行就被種到 `%LOCALAPPDATA%`，而載入是疊加式的：個人檔說了算。「我改了」與「沒生效」同時為真且無任何訊息 | `TGenieConfig.provenance()` 把兩層的值與來源印進 `--selftest`；`main.py --reset-config` 一鍵還原（備份 .bak）|
+| `--selftest` 每次都在使用者眼前開一次模型選單 | 程式會把 t-Genie 切到指定模型，而開新對話會整頁重載、模型被重設，所以每一次呼叫都要重選一次（一次分析七到十次）| **整組移除**（§5.4）。`selfcheck` 加「模型選擇必須維持移除」契約，用 AST 掃描以免誤判墓碑註解 |
 | 第一個分頁標籤左緣被切 | QTabBar 預設貼齊左緣；選中態加粗後寬度超出預算 | `QTabWidget::tab-bar { left: 20px; }`，且選中態不加粗（用顏色與底線表示） |
 | Transcript 行號欄佔掉半個畫面 | HTML table 自動配寬 | 第一欄 `width="58"`、第二欄 `width="100%"` |
 | Chrome 頂端出現「不受支援的命令列旗標」 | Playwright `chromium_sandbox` 預設 False，自動加 `--no-sandbox` | `chromium_sandbox=True` + `ignore_default_args=["--enable-automation"]` |
-| 指定了 Opus，實際整條 pipeline 跑在 Flash 上 | 開新對話會整頁重載，模型被重設；`_select_model()` 只在 start() 呼叫一次 | `_new_conversation()` 結尾呼叫 `_ensure_model()` |
 | 側欄 selector 全部命中 0 個但看不出原因 | 側欄預設收合，對話列不在 DOM 裡 | `_ensure_sidebar()`，且先判斷狀態再點切換鈕 |
 | 自動包 `tr()` 的腳本把程式碼切得亂七八糟 | `ast` 的 `col_offset` 是 **UTF-8 位元組偏移**，中文一字三位元組，直接切 str 會錯位 | 全程用 `bytes` 操作 |
 | 切換語言後 Export 頁停在舊語言 | 模組層級的 `tr()` 在 import 當下就求值 | 延到 `_build()` 執行時再翻譯；函式預設參數同理（`padding = padding or T.S4`） |
 | 英文逐字稿的發言者全部落空 | `_SPEAKER_RE` 的字元類別不含括號，`Karen (PM):` 整段被當內文 | 字元類別補上 `()`，另加 `[Name]` 格式 |
 | 換模型後 `p0_terms` 只收到「Reasoning...」半截內容 | 完成判定只靠文字穩定，模型思考期間文字不變被誤判為結束 | 接上 `stop_button`，雙條件判定（§5.4a） |
-| 指定了 Opus，實際整條 pipeline 跑在預設模型上 | 開新對話會整頁重載，模型被重設 | `_new_conversation()` 結尾呼叫 `_ensure_model()` |
 | 「不必要」被判成「必要」 | 優先級用包含比對，命中了否定詞後面的字 | 命中位置前緊接否定詞就跳過 |
 | 字級調到「大」以上時 Upload 的輸入框只剩一條線、文字被切掉上下半截 | Upload 頁沒有捲動區。卡片需要的高度超過視窗時，**Qt 會把子 widget 壓到 minimum 以下且不拋任何錯誤**（實測 1440x900 / 縮放 1.3 時 QLineEdit 只剩 8px，一行字需要 26px） | `w_upload.py` 包一層 `QScrollArea(widgetResizable=True)`；`tools/uitest_scale.py` 守住 |
 | Export 頁加了第六種格式之後，縮放 1.3 起六個格式名稱全部被壓扁 | 左欄（FORMAT + OPTIONS 兩張卡片）沒有捲動區，與 Upload 頁同一個根因。**加一列就踩到，而且既有的五列一起被壓** | 左欄包 `QScrollArea`。新增任何一列選項之後都要重跑 `tools/uitest_scale.py` |
@@ -1251,7 +1253,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（327 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（326 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1347,8 +1349,8 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
   八到十次呼叫等於四十分鐘後才發現（§5.4a）。
 - `[OK] 往返測試` 若在 45 秒內沒完成，原因幾乎一定是上一行。
 
-還要確認 `[OK] 使用中的模型：Claude Opus 4.6`。落在預設模型上的話，
-整條 pipeline 的品質會無聲下降（§5.4）。
+還要看 `--- 設定檔來源 ---` 那一段：個人覆寫檔會讓你改了設定卻完全沒有
+效果，而且是靜默的（§5.4）。要回到預設跑 `python main.py --reset-config`。
 
 ```
 2. 用一份「短的」逐字稿跑完整流程
@@ -1418,13 +1420,12 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | DOCX / PDF 匯出 | `export/docx_writer.py` / `pdf_writer.py` |
 | 開啟既有專案 | TopBar 的 Open |
 | 唯讀資源 / 可寫資料分離 | `resource_dir()` / `user_dir()` |
-| 模型選擇 | `preferred_model`，每次開新對話重選（§5.4） |
+| 模型選擇 | **已決定不做**，2026-09-02 整組移除（§5.4）|
 | **回覆完成判定** | `stop_button` 雙條件（§5.4a）。這是換模型後能跑通的關鍵 |
 | 對話清理 | `--cleanup`，標記 + 座標操作（§5.5） |
 | 舊版 `.doc` 與加密文件 | piece table 解析 + IRM 偵測（§4.4） |
 | **優先級可編輯** | 詞彙表外置 + 本地 rank（§3.4）+ `ui/widgets/priority_editor.py` |
 | **人工補充 Note** | 資料結構 + UI + 四種匯出格式（§3.5）。handoff 區塊標 `human_notes:` |
-| **`_ensure_model()`** | 開新對話後重選模型（§5.4）。不修的話整條 pipeline 跑在預設模型上 |
 | **對話清理可用** | starts-with 定位 + 選單備援落點 + `probe_dom` / `probe_buttons`（§5.5） |
 | **`--cleanup`** | `main.py` 手動觸發，刪不掉時直接附上 DOM 探測結果 |
 | **路徑韌性** | `_RESOURCE_MARKER` 探測式資源目錄、`seeded_user_config()`、`diagnose_paths()` |

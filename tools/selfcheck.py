@@ -110,8 +110,7 @@ CHECKS = [
     ("ui/app.py", "示範模式", "示範模式警示標籤"),
     ("ui/tab_analysis.py", "_section_title", "策略章節標題可讀化"),
     # --- t-Genie driver（8/25–8/28 實測回報）---
-    ("ai/tgenie.py", "def _ensure_model", "開新對話後重選模型"),
-    ("ai/tgenie.py", "self._ensure_model()", "_ensure_model 真的被呼叫"),
+    ("ai/tgenie.py", "不做模型選擇", "模型選擇已移除，且文件說明了為什麼"),
     ("ai/tgenie.py", "def _read_last", "讀取最後一則回覆"),
     ("ai/tgenie.py", "seen_stop", "停止鈕雙條件完成判定"),
     ("ai/tgenie.py", "def _wait_stable(self, deadline: float, tag", "完成判定帶 tag"),
@@ -122,10 +121,6 @@ CHECKS = [
     ("ai/tgenie.py", "def probe_buttons", "hover 前後按鈕探測"),
     ("ai/tgenie.py", "def _overlay", "設定疊加式載入"),
     ("config/tgenie_profile.json", "stop-tooltip", "停止鈕 selector 已設定"),
-    # preferred_model 現在刻意留空（用 t-Genie 的預設，見 AI_CONTEXT §5.4），
-    # 所以標記改成「這個鍵存在」而不是「值是某個模型名」——
-    # 鍵不見了才是真的壞掉（疊加式載入會靜默退回程式預設）。
-    ("config/tgenie_profile.json", "preferred_model", "模型設定的鍵還在"),
     ("ai/tgenie.py", "def provenance", "設定值的來源印得出來（個人覆寫會蓋掉預設）"),
     ("main.py", "def _reset_config", "個人設定可以一鍵還原成預設"),
     ("ai/tgenie.py", "def _delete_diagnosis", "刪除失敗時印得出該改哪個偏移量"),
@@ -570,6 +565,49 @@ def _contract_doc_sync():
     return []
 
 
+def _contract_no_model_switch():
+    """模型選擇必須保持「不存在」。
+
+    這是少數幾條**檢查某個東西不在**的契約。理由是它很容易被好意加回來：
+    「指定強一點的模型，產出品質應該會更好」聽起來完全合理，而程式碼也
+    只有五十行。但成本不在程式 —— 開新對話會整頁重載、模型被重設，所以
+    正確的實作必須在**每一次呼叫**都重選一次，一次分析就是七到十次；
+    使用者會看著瀏覽器自己開七到十次模型選單。2026-09-02 實測後移除。
+
+    順帶擋住設定檔：`preferred_model` 留在 json 裡的話，看起來像還能用。
+
+    **用 AST 而不是字串比對**：程式裡刻意留了一段墓碑註解說明這三個函式
+    去哪了，字串比對會把那段註解本身當成違規（實測踩到）。
+    註解要留 —— 沒有它，下一個人只會覺得功能是忘了做。
+    """
+    import ast
+    out = []
+    src = _read("ai/tgenie.py")
+    gone = {"_select_model", "_ensure_model", "_find_model_button"}
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        return ["ai/tgenie.py 解析失敗：%s" % e]
+    for node in ast.walk(tree):
+        name = ""
+        if isinstance(node, ast.FunctionDef):
+            name = node.name
+        elif isinstance(node, ast.Attribute):
+            name = node.attr
+        if name in gone:
+            out.append("ai/tgenie.py 又出現 %s（第 %d 行）—— 模型選擇已於 "
+                       "2026-09-02 移除，理由見類別 docstring 的「不做模型選擇」"
+                       % (name, getattr(node, "lineno", 0)))
+    cfg = _read("config/tgenie_profile.json")
+    for token in ("preferred_model", "model_button_"):
+        if token in cfg:
+            out.append("config/tgenie_profile.json 還有 %s，程式已經不讀它了" % token)
+    if "不做模型選擇" not in src:
+        out.append("ai/tgenie.py 少了「不做模型選擇」的說明，"
+                   "下一個人會以為只是忘了做")
+    return out
+
+
 def _contract_tab_order():
     """URD 必須是第一格，而且沒有人寫死分頁索引。
 
@@ -641,6 +679,7 @@ def _contract_no_qss_line_height():
 
 CONTRACTS = [
     ("分頁順序與索引", _contract_tab_order),
+    ("模型選擇必須維持移除", _contract_no_model_switch),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),

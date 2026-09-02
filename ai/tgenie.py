@@ -71,19 +71,10 @@ class TGenieConfig:
     retry_delay_sec: int = 3
     max_prompt_chars: int = 20000
 
-    # --- 模型選擇 ---
-    # **留空 = 用 t-Genie 自己的預設模型，程式完全不去動它。**
-    #
-    # 曾經指定 "Claude Opus 4.6"（理由：長逐字稿 + 嚴格 JSON 契約 + 逐字精確
-    # 引文吃模型能力）。2026-09-02 公司實測後改回預設：使用者實際比較過
-    # 兩者的產出，認為預設模型的品質不輸，而 Opus 一次完整 pipeline 要跑
-    # 20 分鐘 —— 而這個工具的第一順位是可用性（每天用得下去），不是
-    # 「理論上最強的模型」。要換回去只要改這一個字串。
-    #
-    # 填了但找不到那個模型時沿用預設，絕不中斷。
-    preferred_model: str = ""
-    model_button_keywords: tuple = ("gemini", "claude", "gpt", "model")
-    model_button_max_width: int = 400          # 模型鈕比一般按鈕窄，用來排除誤判
+    # --- 模型選擇：**沒有這個功能了** ---
+    # `preferred_model` / `model_button_keywords` / `model_button_max_width`
+    # 三個鍵在 2026-09-02 移除。舊的個人覆寫檔裡還留著它們也沒關係：
+    # `_overlay()` 用 `hasattr` 過濾，認不得的鍵會被安靜忽略。
 
     # --- 對話清理 ---
     # 只刪標題含 conversation_marker 的對話。座標偏移外置成設定，
@@ -127,8 +118,11 @@ class TGenieConfig:
         """三層疊加：dataclass 預設 → 隨程式散佈的預設 → 個人覆寫。
 
         **不是「有個人檔就整份取代」。** 那樣的話使用者機器上留著的舊版覆寫檔
-        會把新版程式加的鍵（stop_button / preferred_model）蓋成空字串，
-        而且完全不會報錯 —— 只會讓整條 pipeline 安靜地跑在預設模型上。
+        會把新版程式加的鍵（例如 stop_button）蓋成空字串，而且完全不會報錯
+        —— 只會讓完成判定安靜地退化成「只靠文字穩定」。
+
+        反過來也成立：個人檔裡有而程式已經拿掉的鍵（例如舊的
+        preferred_model）會被 `_overlay()` 的 `hasattr` 過濾掉，不會出事。
         """
         cfg = TGenieConfig()
         TGenieConfig._overlay(cfg, BASE_CONFIG_PATH)
@@ -136,14 +130,15 @@ class TGenieConfig:
         return cfg
 
     @staticmethod
-    def provenance(keys=("preferred_model", "stop_button", "url")) -> str:
+    def provenance(keys=("url", "stop_button", "response_timeout_sec",
+                         "max_prompt_chars")) -> str:
         """每個關鍵設定「最後是被哪一個檔案決定的」。
 
         **這一段解決的是一整類靜默失效。** 個人覆寫檔在第一次執行時就被種到
         ``%LOCALAPPDATA%\\URD Studio\\config\\``，之後隨程式散佈的預設檔怎麼改
-        都蓋不過它。於是「我明明把 preferred_model 改成空字串了」與
-        「程式還是在切模型」可以同時為真，而且**沒有任何錯誤訊息** ——
-        看起來就只是程式沒聽話。
+        都蓋不過它。於是「我明明改了設定檔」與「程式行為完全沒變」可以同時
+        為真，而且**沒有任何錯誤訊息** —— 看起來就只是程式沒聽話。
+        2026-09-02 換模型時就是這樣浪費了一趟。
 
         所以 selftest 直接把兩層各自的值印出來，不必猜。
         """
@@ -187,6 +182,22 @@ class TGenieProvider(AIProvider):
 
     engine 已保證整條 pipeline 在單一 worker thread 內執行（start / send / close
     都在 ``PipelineWorker.run()`` 裡），請勿把同一個 instance 跨執行緒共用。
+
+    **不做模型選擇。**
+
+    這裡曾經有一整套「把 t-Genie 切到指定模型」的機制（`preferred_model`
+    ＋ 三個函式 ＋ 每次開新對話重選）。2026-09-02 使用者實測後整組移除，
+    兩個理由：
+
+    1. **使用者要的是預設模型。** 指定 Opus 之後一次完整 pipeline 要 20 分鐘，
+       而產出品質沒有比較好。取捨順序是可用性 > UI/UX > 功能完整性。
+    2. **代價不在程式，在畫面。** 開新對話會整頁重載、模型被重設，所以
+       正確的實作必須在**每一次呼叫**都重選一次 —— 一次分析七到十次，
+       使用者就看著瀏覽器自己開七到十次模型選單。那是很嚇人的畫面，
+       而且它換來的東西我們並不想要。
+
+    要換模型的話請在 t-Genie 網頁上自己選一次；`use_persistent_profile`
+    會把那個選擇留在 `.browser_profile` 裡。**不要把這套機制加回來。**
     """
     name = "t-Genie"
 
@@ -201,8 +212,6 @@ class TGenieProvider(AIProvider):
         self._browser = None
         self._context = None
         self._page = None
-        # 實際使用中的模型名稱，寫進 log 與 runs/，事後比對報告時才知道差異來源
-        self.model_in_use = ""
         # 這則對話還沒送過東西 —— 決定要不要在提示詞前面加上標記行
         self._fresh = True
 
@@ -230,15 +239,7 @@ class TGenieProvider(AIProvider):
         self._log("info", "開啟 t-Genie：%s" % self.cfg.url)
         self._page.goto(self.cfg.url, wait_until="domcontentloaded")
         self._ensure_logged_in()
-        self.model_in_use = self._select_model()
-        want = (self.cfg.preferred_model or "").strip()
-        # 一定要說出「有沒有指定」。只印模型名的話，使用者無從分辨
-        # 「程式指定了這個」與「這是 t-Genie 自己的預設」——
-        # 而個人覆寫檔可以讓設定檔改了卻不生效（見 provenance()）。
-        self._log("info", "AI 模型：%s（%s）"
-                  % (self.model_in_use or "無法判斷",
-                     ("指定 %s，來源見 --selftest" % want) if want
-                     else "未指定，用 t-Genie 的預設"))
+        # **這裡刻意不碰模型選擇。** 見類別 docstring 的「不做模型選擇」。
 
     def _open_context(self):
         # chromium_sandbox=True 是關鍵：Playwright 預設是 False，會加上 --no-sandbox，
@@ -336,31 +337,6 @@ class TGenieProvider(AIProvider):
         self._page.goto(self.cfg.url, wait_until="domcontentloaded")
         self._page.wait_for_selector(self.cfg.input_box, timeout=30000)
         self._fresh = True
-        self._ensure_model()
-
-    def _ensure_model(self) -> str:
-        """確認目前仍在指定的模型上，不是就重選。
-
-        **開新對話會整頁重新載入，模型被重設回預設值。** 這是實測抓到的缺陷：
-        若只在 start() 選一次，一次分析中就只有第一則訊息用到指定的模型，
-        其餘七到十次呼叫全部跑在預設的 Flash 上，而且從外部完全看不出來。
-
-        先比對目前按鈕上的文字，已經正確就不動，成本很低。
-        """
-        want = (self.cfg.preferred_model or "").strip()
-        if not want:
-            return self.model_in_use
-        btn = self._find_model_button()
-        if btn is not None:
-            try:
-                current = btn.inner_text().strip().splitlines()[0]
-                if want.lower() in current.lower():
-                    self.model_in_use = current
-                    return current
-            except Exception:                             # noqa: BLE001
-                pass
-        self.model_in_use = self._select_model()
-        return self.model_in_use
 
     def _send_once(self, prompt: str, tag: str = "") -> str:
         page = self._page
@@ -463,85 +439,11 @@ class TGenieProvider(AIProvider):
         return last
 
     # -- 收尾 ------------------------------------------------------------
-    # ------------------------------------------------------------------
-    # 模型選擇
-    # ------------------------------------------------------------------
-    def _find_model_button(self):
-        """找出模型切換鈕。
-
-        t-Genie 沒給它穩定的 id 或 data-*，只能靠特徵：
-        文字含模型名（gemini / claude / gpt）且寬度明顯小於一般容器。
-        模型清單用 locator 掃描是安全的 —— 不像側欄的 ⋮ 會因為掃描而消失。
-        """
-        btns = self._page.locator("button")
-        for i in range(btns.count()):
-            try:
-                b = btns.nth(i)
-                if not b.is_visible(timeout=500):
-                    continue
-                box = b.bounding_box()
-                if not box or box["width"] >= self.cfg.model_button_max_width:
-                    continue
-                txt = b.inner_text().lower()
-                if any(k in txt for k in self.cfg.model_button_keywords):
-                    return b
-            except Exception:                             # noqa: BLE001
-                continue
-        return None
-
-    def _select_model(self) -> str:
-        """切換到 preferred_model，回傳最終使用中的模型名稱。
-
-        **找不到指定的模型時沿用預設，絕不中斷**：模型清單會隨時間變動，
-        寫死名稱又沒有退路的話，哪天下架就整條 pipeline 掛掉。
-        使用的模型會寫進 log 與 runs/，事後比較兩份報告時才知道差異來自哪裡。
-        """
-        btn = self._find_model_button()
-        if btn is None:
-            self._log("warn", "找不到模型切換鈕，沿用預設模型")
-            return ""
-        try:
-            current = btn.inner_text().strip().splitlines()[0]
-        except Exception:                                 # noqa: BLE001
-            current = ""
-
-        want = (self.cfg.preferred_model or "").strip()
-        if not want or want.lower() in current.lower():
-            return current
-
-        page = self._page
-        try:
-            box = btn.bounding_box()
-            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-            page.wait_for_timeout(1000)
-
-            options = page.locator("button, div[role='option'], div[role='menuitem']")
-            for i in range(options.count()):
-                try:
-                    opt = options.nth(i)
-                    if not opt.is_visible(timeout=300):
-                        continue
-                    if want.lower() not in opt.inner_text().lower():
-                        continue
-                    ob = opt.bounding_box()
-                    page.mouse.click(ob["x"] + ob["width"] / 2, ob["y"] + ob["height"] / 2)
-                    page.wait_for_timeout(1000)
-                    now = ""
-                    nb = self._find_model_button()
-                    if nb is not None:
-                        now = nb.inner_text().strip().splitlines()[0]
-                    self._log("info", "已切換模型：%s -> %s" % (current or "?", now or want))
-                    return now or want
-                except Exception:                         # noqa: BLE001
-                    continue
-            raise LookupError("清單中沒有「%s」" % want)
-        except Exception as e:                            # noqa: BLE001
-            self._log("warn", "無法切換到「%s」，沿用 %s：%s" % (want, current or "預設", e))
-            try:
-                page.keyboard.press("Escape")
-            except Exception:                             # noqa: BLE001
-                pass
-            return current
+    # 這裡曾經有 _find_model_button / _select_model / _ensure_model 三個函式，
+    # 用來把 t-Genie 切到指定的模型。2026-09-02 使用者實測後整組移除，
+    # 理由與判準寫在類別 docstring 的「不做模型選擇」。
+    # **不要因為「加回來很簡單」就加回來** —— 它的成本不在程式，
+    # 在於每次呼叫都要在使用者眼前開一次模型選單。
 
     # ------------------------------------------------------------------
     # 對話清理
@@ -900,11 +802,7 @@ class TGenieProvider(AIProvider):
         try:
             self.start()
             report.append("[OK] 開啟瀏覽器與登入")
-            want = (self.cfg.preferred_model or "").strip()
-            report.append("[%s] 使用中的模型：%s（設定：%s）"
-                          % ("OK" if self.model_in_use else "--",
-                             self.model_in_use or "無法判斷",
-                             want or "不指定，用 t-Genie 的預設"))
+            report.append("[--] 模型：由 t-Genie 網頁決定，本程式不去動它")
             # 設定的來源要印出來。個人覆寫檔在第一次執行時就被種下，
             # 之後改隨程式散佈的預設完全沒有效果 —— 而那是靜默的。
             report.append("--- 設定檔來源 ---")
