@@ -29,6 +29,34 @@ from .widgets.common import (ClickableFrame, MiniBar, Pill, ScoreRing, card, hli
 
 SUBSCORE_TITLE = {k: t for k, t, _d in QUALITY_SUBSCORES}
 
+# 每一項到底在評什麼、扣分的依據是什麼。滑鼠移到 ⓘ 上就看得到。
+# 寫得比 QUALITY_SUBSCORES 的一句話 desc 更具體：使用者要拿這份評分去
+# 決定「下一場訪談要補問什麼」，含糊的定義幫不了他。
+SUBSCORE_HELP = {
+    "coverage":
+        "六大 Section 的必填欄位有多少比例拿到了**訪談**佐證。\n\n"
+        "· 每個 Section 等權平均，不是所有欄位加總 ——\n"
+        "  否則需求條數會壓過其他 Section。\n"
+        "· 只有參考文件佐證的欄位**不算填好**（那是現行規定，\n"
+        "  不代表有人提出過這個需求）。\n"
+        "· 由程式本地計算，同一份輸入跑幾次都一樣。",
+    "specificity":
+        "受訪者的回答是否具體到可以據以設計。\n\n"
+        "扣分的情況：只講「希望比較方便」而沒有講清楚是哪一步、\n"
+        "誰做、什麼情況下發生；或整條需求是 AI 從上下文推導的\n"
+        "（標 Inferred）而不是受訪者說過的。",
+    "quantification":
+        "有沒有問到頻率、人數、工時、金額這類可以驗證的數字。\n\n"
+        "扣分的情況：講「很花時間」但沒有講幾分鐘、\n"
+        "講「常常出錯」但沒有講一個月幾次。\n"
+        "沒有數字，之後就無法證明這個系統到底有沒有改善。",
+    "to_be_clarity":
+        "期望的結果是否明確到可以驗收。\n\n"
+        "扣分的情況：只說「希望系統化」而沒有說系統化之後\n"
+        "誰在什麼時候看到什麼；或驗收條件寫成\n"
+        "「操作順暢」這種無法判斷真假的句子。",
+}
+
 # 低於這個分數就該有一則建議解釋它。與 ai/engine.py 的 SCORE_GOOD 同一個值：
 # engine 在那裡 log warn，這裡在畫面上呈現，兩邊不一致會出現
 # 「顯示 0 項扣分、log 卻說沒有解釋」這種對不上的狀況。
@@ -89,6 +117,7 @@ class AnalysisTab(QWidget):
         grid = QGridLayout(); grid.setHorizontalSpacing(T.S5); grid.setVerticalSpacing(T.S3)
         for i, (key, title, desc) in enumerate(QUALITY_SUBSCORES):
             bar = MiniBar(title, desc)
+            bar.set_help(SUBSCORE_HELP.get(key, desc))
             self.bars[key] = bar
             grid.addWidget(bar, i // 2, i % 2)
         grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)

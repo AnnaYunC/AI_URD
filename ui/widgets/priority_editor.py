@@ -13,7 +13,21 @@
 它不會參與標準分組。
 """
 
-import sip
+# PyQt5 >= 5.11 把 sip 搬到 `PyQt5.sip`；獨立的 `sip` 套件不一定裝得到。
+# 匯入失敗時退成「假設物件還活著」—— `_defer` 另外有 try/except RuntimeError
+# 兜底，少一層檢查不會出事，但整個模組 import 失敗會讓 URD 分頁開不起來。
+try:
+    from PyQt5 import sip
+except ImportError:                                       # pragma: no cover
+    try:
+        import sip
+    except ImportError:
+        class _Sip:
+            @staticmethod
+            def isdeleted(_obj):
+                return False
+        sip = _Sip()
+
 from PyQt5.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt5.QtWidgets import (QComboBox, QHBoxLayout, QListView, QSizePolicy,
                              QWidget)
@@ -22,6 +36,9 @@ from core import priority as pri
 
 from .. import theme as T
 from .common import Pill
+
+# 清單最後一項：明確的「我要自己打」入口。
+CUSTOM_ITEM = "自訂…"
 
 
 class PriorityEditor(QWidget):
@@ -74,12 +91,25 @@ class PriorityEditor(QWidget):
         # 每次建立時重讀詞彙表：那是使用者可以隨時編輯的設定檔，
         # 快取會讓「改了 JSON 卻沒生效」變成難查的問題。
         cb.addItems(pri.choices())
+        # **最後一項是「自訂…」。** 這一格只有 107px，點一下就把清單打開
+        # （不然那顆 22px 的箭頭在觸控板上點不準），但清單一開，鍵盤就歸
+        # 清單管 —— 使用者於是打不出詞彙表以外的值（2026-09-02 回報
+        # 「之前可以編輯自訂，現在不行了」）。
+        # 給一個明確的入口：選它就關掉清單、把游標放進輸入框、全選現有文字。
+        cb.addItem(CUSTOM_ITEM)
         # **不要寫死一個比容器還大的最小寬度。** 實測這一格只有 107px，
         # 舊的 `setMinimumWidth(120)` 讓下拉右邊那 21px（正好是箭頭）被裁掉，
         # 使用者按不到箭頭 —— 症狀就是「跑版而且打不開清單」。
         # 最小值只要放得下最長的詞彙加箭頭即可，其餘跟著可用寬度伸縮。
         cb.setMinimumWidth(T.sp(76))
         cb.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        # **不要讓儲存格的寬度跟著清單內容跑。** 預設的 SizeAdjustPolicy
+        # 會把彈出清單的內容寬度算進 minimumSizeHint —— 清單多一項、
+        # 或它的 padding 大一點，這顆下拉就會變得比儲存格還寬，
+        # 右邊的箭頭又被裁掉（就是先前「點不到」的老問題）。
+        # 彈出清單本來就可以比按鈕寬，兩者不必互相牽制。
+        cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLength)
+        cb.setMinimumContentsLength(3)
         # **自己給一個 QListView 當彈出清單。** 預設的彈出清單在 Windows 上
         # 是一個吃系統調色盤的 top-level 視窗，QSS 蓋不完整 —— 深色 Windows
         # 下就是一片黑（2026-09-02 使用者回報）。全域調色盤已經釘成淺色，
@@ -107,11 +137,28 @@ class PriorityEditor(QWidget):
         # 彈出視窗。跟流程圖編輯器的 `NodeItem` 當機是同一類問題
         # （§7.1 的 `FlowScene.defer`），差別只在這裡不一定每次都炸。
         # 延到事件迴圈的下一輪，彈出視窗已經完整關掉，就沒有這個風險。
-        cb.activated.connect(lambda _i: self._defer(self._commit))
+        cb.activated.connect(self._on_activated)
         cb.lineEdit().returnPressed.connect(lambda: self._defer(self._commit))
         cb.lineEdit().editingFinished.connect(
             lambda: self._defer(self._commit_if_editing))
         return cb
+
+    def _on_activated(self, index: int):
+        if self._combo.itemText(index) == CUSTOM_ITEM:
+            # 不 commit：使用者才剛說「我要自己打」。
+            self._defer(self._start_custom)
+            return
+        self._defer(self._commit)
+
+    def _start_custom(self):
+        """關掉清單、把游標放進輸入框、全選目前的值。"""
+        cb = self._combo
+        cb.hidePopup()
+        cb.setCurrentText(self._label)
+        le = cb.lineEdit()
+        le.setFocus()
+        le.selectAll()
+        # 打完按 Enter 或點別的地方就會 commit（returnPressed / editingFinished）。
 
     def _defer(self, fn):
         """把收尾動作延到事件迴圈下一輪。
@@ -123,8 +170,14 @@ class PriorityEditor(QWidget):
         """
         def run():
             try:
-                if not sip.isdeleted(self):
-                    fn()
+                if sip.isdeleted(self):
+                    return
+                if self._combo.view().isVisible():
+                    # 清單還開著就再等一輪。這時候動它等於在彈出視窗關到
+                    # 一半時把它砍掉 —— 不是掛掉就是留下一個抓著滑鼠的鬼視窗。
+                    QTimer.singleShot(50, run)
+                    return
+                fn()
             except RuntimeError:
                 pass
         QTimer.singleShot(0, run)
@@ -136,6 +189,15 @@ class PriorityEditor(QWidget):
         self._custom.setVisible(pri.scheme().is_custom(self._label))
 
     def _show_read_only(self):
+        # **先把彈出清單關掉，再藏 QComboBox。**
+        #
+        # 清單是一個會抓住滑鼠的彈出視窗。在它還開著的時候把 QComboBox 藏掉，
+        # 那個視窗就沒有人負責關 —— 滑鼠 grab 留在一個看不見的東西上，
+        # 之後每一次點擊都被它吃掉，整個程式看起來就像當掉了。
+        # 2026-09-02 使用者回報「點一點又掛機」的症狀正是如此，而且它不會
+        # 拋任何錯誤：程式其實還活著，只是收不到任何輸入。
+        if self._combo.view().isVisible():
+            self._combo.hidePopup()
         self._combo.hide()
         self._pill.show()
         self._refresh_pill()

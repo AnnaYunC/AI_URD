@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import html
 
-from PyQt5.QtCore import QEvent, QObject, QRectF, QSize, Qt, pyqtSignal
+from PyQt5.QtCore import (QEvent, QObject, QPointF, QRectF, QSize, Qt,
+                          pyqtSignal)
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout,
                              QWidget)
@@ -88,7 +89,7 @@ EDIT_MIN_ROWS = 5
 _EDIT_CHROME = (7 + 1) * 2
 
 
-def edit_box(text: str = "", rows: int = 4, *, min_rows: int = EDIT_MIN_ROWS):
+def edit_box(text: str = "", rows: int = 4, *, min_rows=EDIT_MIN_ROWS):
     """URD 內容的輸入框。**唯一的建立入口**，所有章節共用。
 
     兩件事以前是壞的（2026-09-02 使用者回報「編輯的框框不好辨識、不好打字」）：
@@ -126,7 +127,8 @@ def edit_box(text: str = "", rows: int = 4, *, min_rows: int = EDIT_MIN_ROWS):
     ed.document().clearUndoRedoStacks()
 
     line = int(QFontMetrics(f).lineSpacing() * T.LH)
-    ed.setMinimumHeight(line * max(min_rows, int(rows or 0)) + T.sp(_EDIT_CHROME))
+    floor = EDIT_MIN_ROWS if min_rows is None else int(min_rows)
+    ed.setMinimumHeight(line * max(floor, int(rows or 0)) + T.sp(_EDIT_CHROME))
     return ed
 
 
@@ -483,10 +485,23 @@ class ScoreRing(QWidget):
         p.setPen(QPen(QColor(self._color()), self.thickness, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(rect, 90 * 16, -int(360 * 16 * self._value / 100))
 
-        f = QFont(); f.setPixelSize(int(self.height() * 0.29)); f.setBold(True)
-        p.setFont(f); p.setPen(QColor(T.TEXT))
-        p.drawText(rect.adjusted(0, -6 if self._caption else 0, 0, -6 if self._caption else 0),
-                   Qt.AlignCenter, str(self._value))
+        # **把滿分寫出來。** 「87」單獨放在一個圓環裡，使用者第一個問題是
+        # 「87 分是滿分幾分？」—— 那個問題不該存在（2026-09-02 回報）。
+        # 分子用大字、「/100」用小字接在後面，一眼就看得出比例。
+        big = QFont(); big.setPixelSize(int(self.height() * 0.29)); big.setBold(True)
+        small = QFont(); small.setPixelSize(int(self.height() * 0.15)); small.setBold(True)
+        dy = -6 if self._caption else 0
+        num, denom = str(self._value), "/100"
+        w_num = QFontMetrics(big).horizontalAdvance(num)
+        w_den = QFontMetrics(small).horizontalAdvance(denom)
+        x0 = rect.center().x() - (w_num + w_den) / 2.0
+        base = rect.center().y() + dy + QFontMetrics(big).capHeight() / 2.0
+        p.setPen(QColor(T.TEXT))
+        p.setFont(big)
+        p.drawText(QPointF(x0, base), num)
+        p.setFont(small)
+        p.setPen(QColor(T.TEXT_3))
+        p.drawText(QPointF(x0 + w_num + 1, base), denom)
         if self._caption:
             f2 = QFont(); f2.setPixelSize(T.FS_XS)
             p.setFont(f2); p.setPen(QColor(T.TEXT_2))
@@ -515,9 +530,17 @@ class MiniBar(QWidget):
         lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(4)
         row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0)
         self.lb = label(title, "Label")
+        # 說明圖示：滑鼠移上去才出現，不佔畫面也不製造噪音。
+        # 四個子項的名字都是抽象名詞（Specificity / Quantification…），
+        # 使用者看得到分數卻不知道那一項在評什麼（2026-09-02 回報）。
+        self.info = label("ⓘ", "Faint")
+        self.info.setVisible(False)
         self.val = label("0", "Label")
         self.val.setAlignment(Qt.AlignRight)
-        row.addWidget(self.lb); row.addStretch(1); row.addWidget(self.val)
+        row.addWidget(self.lb)
+        row.addWidget(self.info)
+        row.addStretch(1)
+        row.addWidget(self.val)
         lay.addLayout(row)
         self.bar = _Bar()
         lay.addWidget(self.bar)
@@ -532,8 +555,16 @@ class MiniBar(QWidget):
 
     def set_value(self, v: int):
         self._v = v
-        self.val.setText(str(v))
+        # 與 ScoreRing 一致：分數一定帶滿分，不讓使用者自己猜基準。
+        self.val.setText("%d / 100" % v)
         self.bar.set_value(v)
+
+    def set_help(self, text: str):
+        """設定說明。空字串就不顯示圖示 —— 一個點了沒反應的 ⓘ 比沒有更糟。"""
+        text = (text or "").strip()
+        self.info.setVisible(bool(text))
+        for w in (self.info, self.lb, self.bar):
+            w.setToolTip(text)
 
     def set_meta(self, text: str):
         self.meta.setText(text or "")

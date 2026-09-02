@@ -254,6 +254,41 @@ def sweep(app, scale: float) -> list:
     return bad
 
 
+def audit_custom_entry():
+    """清單裡要有明確的「自訂…」入口，而且選它不會 commit。
+
+    這一格只有 107px，所以點一下就把清單打開 —— 但清單一開，鍵盤就歸清單
+    管，使用者於是打不出詞彙表以外的值（2026-09-02 回報「之前可以編輯
+    自訂，現在不行了」）。給一個明確的入口才是這個尺寸該有的解法。
+    """
+    from ui.widgets.priority_editor import CUSTOM_ITEM, PriorityEditor
+    out = []
+    ed = PriorityEditor("必要")
+    cb = ed._combo
+    if cb.itemText(cb.count() - 1) != CUSTOM_ITEM:
+        out.append("清單最後一項不是「%s」" % CUSTOM_ITEM)
+    before = ed.value()
+    ed._show_editor(popup=False)
+    ed._on_activated(cb.count() - 1)
+    QApplication.processEvents()
+    for _ in range(6):
+        QApplication.processEvents()
+    if ed.value() != before:
+        out.append("選了「自訂…」竟然就 commit 了（值變成 %r）" % ed.value())
+    if cb.isHidden():
+        out.append("選了「自訂…」之後輸入框沒有留著")
+    # 打一個詞彙表以外的值，要收得下並且標成自訂
+    cb.setCurrentText("法規要求")
+    ed._commit()
+    if ed.value() != "法規要求":
+        out.append("自訂值沒有被收下（得到 %r）" % ed.value())
+    from core import priority as pri
+    if not pri.scheme().is_custom(ed.value()):
+        out.append("自訂值沒有被標成 custom")
+    ed.close()
+    return out
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -267,7 +302,15 @@ def main() -> int:
 
     print("platform=%s  字型 %d 種" % (app.platformName(), len(families)))
 
-    total = 0
+    custom_bad = audit_custom_entry()
+    if custom_bad:
+        print("[NG] 自訂入口：%d 處" % len(custom_bad))
+        for x in custom_bad:
+            print("  %s" % x)
+    else:
+        print("[OK] 自訂入口：選得到「自訂…」，打得進詞彙表以外的值")
+
+    total = len(custom_bad)
     for scale in T.SCALE_STEPS:
         bad = sweep(app, scale)
         name = T.SCALE_LABELS.get(scale, str(scale))

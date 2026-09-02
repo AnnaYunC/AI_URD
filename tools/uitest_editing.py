@@ -168,11 +168,19 @@ def test_requirement_card(win, app):
     from PyQt5.QtWidgets import QTextEdit
     eds = rc.findChildren(QTextEdit)
     check(len(eds) >= 3, "編輯模式真的換成輸入框", "只有 %d 個" % len(eds))
-    if eds:
-        eds[0].setPlainText("人工改寫的情境描述")
-        app.processEvents()
-        check(rc.req.scenario_description == "人工改寫的情境描述",
-              "打字就寫回 model（切章節不會白打）")
+    # 需求的標題 / 描述 / 完成日以前**沒有任何地方改得動**：清單唯讀、
+    # 細節卡片也只編情境與七個清單（2026-09-02 回報「requirement list
+    # 好像不能編輯?」）。現在它們排在最前面，所以前三個框就是它們。
+    if len(eds) >= 4:
+        for i, (text, attr) in enumerate((("改過的需求名稱", "item"),
+                                          ("改過的一句話描述", "description"),
+                                          ("2026-12-31", "expected_completion_date"),
+                                          ("人工改寫的情境描述", "scenario_description"))):
+            eds[i].setPlainText(text)
+            app.processEvents()
+            check(getattr(rc.req, attr) == text,
+                  "打字就寫回 model：%s" % attr,
+                  "得到 %r" % getattr(rc.req, attr))
     rc._toggle_edit()
 
     # 流程圖：這是 2026-09-02 回報的那一項
@@ -268,6 +276,122 @@ def test_edit_box(win, app):
           "、".join(thin[:6]))
 
 
+def test_evidence_grouping(win, app):
+    """查無此句的引文要另外分一組，而且行號要標明是「AI 宣稱」。
+
+    使用者問了兩次：「既然不是證據，為什麼還混在證據裡？怎麼又有行號？」
+    混在一起就是在暗示它們是同一種東西；直接印 `L0016` 則是在說
+    「內容就在那一行」，而點過去發現不是 —— 於是連帶不信任其他
+    真的對得上的佐證。
+    """
+    print("\n[佐證面板：查無此句要另外分組]")
+    from PyQt5.QtWidgets import QLabel
+    from core.schema import Evidence
+    from ui.tab_urd import EvidencePanel
+
+    panel = EvidencePanel()
+    panel.set_document(win.tab_urd.doc)
+    items = [
+        Evidence(source_id="T1", line_ref="L0005", speaker="A", quote="真的有這句",
+                 verified=True),
+        Evidence(source_id="T1", line_ref="L0016", speaker="B", quote="查不到的那句",
+                 verified=False),
+        Evidence(source_id="T1", line_ref="L0009", speaker="C", quote="也有這句",
+                 verified=True),
+    ]
+    panel.show_evidence(items)
+    app.processEvents()
+    texts = [lb.text() for lb in panel.findChildren(QLabel)]
+    joined = " ".join(texts)
+
+    check(any("以下不是佐證" in t for t in texts),
+          "**有一條明確的分隔標題說「以下不是佐證」**", str(texts[:4]))
+    check("AI 宣稱 L0016" in joined,
+          "查不到的那一則，行號標明是 AI 宣稱的", joined[:120])
+    check("L0016" not in [t for t in texts if t.startswith("L")],
+          "不會有一個看起來就是真行號的 L0016")
+
+    # 順序：對得上的排前面
+    order = [i for i, t in enumerate(texts) if t in ("L0005", "L0009")]
+    warn_at = next((i for i, t in enumerate(texts) if "以下不是佐證" in t), 10 ** 9)
+    check(all(i < warn_at for i in order),
+          "對得回原文的兩則都排在分隔線之前", "%s vs %s" % (order, warn_at))
+
+
+def test_source_bar(win, app):
+    """每張欄位卡片都有左側色條，顏色代表**來源**。
+
+    舊版只有需要注意的狀態才畫色條，其餘留白。使用者看到的是
+    「有些有顏色有些沒有」，而 Inferred 的琥珀跟來源 pill 是同一個色，
+    於是讀成「來源色」，然後問「那 Extracted 的綠色呢？」
+    """
+    print("\n[欄位左側色條 = 來源]")
+    from core.schema import SECTIONS, SRC_INFERRED, SRC_MISSING
+    from ui import theme as T
+    from ui.tab_urd import FieldCard
+
+    seen = {}
+    for spec in SECTIONS:
+        win.tab_urd.show_section(spec.key)
+        app.processEvents()
+        for c in win.tab_urd.findChildren(FieldCard):
+            css = c.styleSheet()
+            has_bar = "border-left:" in css.replace(" ", "")
+            src = c.fld.source
+            seen.setdefault(src, []).append(has_bar)
+            if src == "extracted" and not c.doc.is_document_only(c.fld.evidence):
+                if T.GREEN not in css:
+                    check(False, "extracted 的色條是綠的", "%s / %s"
+                          % (spec.key, c.spec.key))
+                    return
+            if src == SRC_INFERRED and T.AMBER_ACCENT not in css:
+                check(False, "inferred 的色條是琥珀", "%s / %s"
+                      % (spec.key, c.spec.key))
+                return
+    check(bool(seen), "掃到欄位卡片", str(list(seen)))
+    check(all(all(v) for v in seen.values()),
+          "**每一張卡片都有色條**（不再是有些有、有些沒有）", str(seen))
+    check("extracted" in seen and SRC_INFERRED in seen,
+          "這份測試資料同時有 extracted 與 inferred，才驗得到對比", str(list(seen)))
+
+
+def test_score_denominator(win):
+    """分數一定要帶滿分。"""
+    print("\n[分數帶滿分]")
+    from ui.tab_analysis import SUBSCORE_HELP, SUBSCORE_TITLE
+    tab = win.tab_analysis
+    vals = [b.val.text() for b in tab.bars.values()]
+    check(all("/ 100" in v for v in vals), "四個子項都寫成 N / 100", str(vals))
+    check(all(SUBSCORE_HELP.get(k) for k in SUBSCORE_TITLE),
+          "每一項都有說明文字（ⓘ 才不會是個點了沒用的圖示）",
+          str([k for k in SUBSCORE_TITLE if not SUBSCORE_HELP.get(k)]))
+    for k, b in tab.bars.items():
+        check(not b.info.isHidden() and bool(b.info.toolTip()),
+              "%s 有 ⓘ 且 tooltip 不是空的" % k, b.info.toolTip()[:30])
+
+
+def test_role_label(win, app):
+    """Requirement Detail 的 Actors 改叫 Role。"""
+    print("\n[Actors -> Role]")
+    from PyQt5.QtWidgets import QLabel
+    from export import render
+    from ui.tab_urd import RequirementDetailCard
+    win.tab_urd.show_section("req_detail")
+    app.processEvents()
+    cards = win.tab_urd.findChildren(RequirementDetailCard)
+    if not cards:
+        check(False, "有需求細節卡片")
+        return
+    texts = [lb.text() for lb in cards[0].findChildren(QLabel)]
+    check("ROLE" in texts, "畫面上寫 ROLE", str([t for t in texts if t.isupper()][:6]))
+    check("ACTORS" not in texts, "不再出現 ACTORS")
+    md = render.to_markdown(win.tab_urd.doc)
+    check("**Role**" in md and "**Actors**" not in md, "Markdown 也跟著改")
+    # 資料欄位名不能改，不然舊的 .urdproj 讀不回來
+    check(hasattr(cards[0].req, "actors"),
+          "**schema 的欄位名仍然是 actors**（改了舊專案檔就掛了）")
+
+
 def test_panel_labels(win):
     """側欄標題與切換按鈕必須是同一個詞。
 
@@ -326,6 +450,10 @@ def main() -> int:
     test_requirement_card(win, app)
     test_note_title()
     test_edit_box(win, app)
+    test_evidence_grouping(win, app)
+    test_source_bar(win, app)
+    test_score_denominator(win)
+    test_role_label(win, app)
     test_panel_labels(win)
     test_export_defaults(win)
     test_filename(project)

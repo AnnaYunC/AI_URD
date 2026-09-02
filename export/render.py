@@ -150,7 +150,7 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
         out.append("")
         out.append(r.scenario_description or "_未取得_")
         out.append("")
-        for title, items, ordered in (("Actors", r.actors, False),
+        for title, items, ordered in (("Role", r.actors, False),
                                       ("Preconditions", r.preconditions, False),
                                       ("Main Flow", r.main_flow, True),
                                       ("Exception Flow", r.exception_flow, False),
@@ -431,7 +431,7 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
              % (_h(r.id), _h(r.item), _prio_pill(r.priority), _pill(r.source))]
         b.append("<p>%s</p>" % (_h(r.scenario_description) or
                                 "<span class='miss'>未取得</span>"))
-        for title, items, ordered in (("Actors", r.actors, False),
+        for title, items, ordered in (("Role", r.actors, False),
                                       ("Preconditions", r.preconditions, False),
                                       ("Main Flow", r.main_flow, True),
                                       ("Exception Flow", r.exception_flow, False),
@@ -710,7 +710,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                 # 少掉整整一類內容，而且不會有任何錯誤訊息。
                 if r.flow_mermaid:
                     P.append(_qt_flow(r.flow_mermaid, flow_width))
-                for title, items, ordered in (("Actors", r.actors, False),
+                for title, items, ordered in (("Role", r.actors, False),
                                               ("Preconditions", r.preconditions, False),
                                               ("Main Flow", r.main_flow, True),
                                               ("Exception Flow", r.exception_flow, False),

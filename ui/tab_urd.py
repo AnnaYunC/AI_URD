@@ -541,16 +541,26 @@ class FieldCard(QFrame):
         """
         doc_only = (self.doc is not None
                     and self.doc.is_document_only(self.fld.evidence))
+        # **色條顯示的是「來源」，每一張卡片都有。**
+        #
+        # 舊版只有需要注意的狀態才畫色條，其餘留白 —— 立意是「有框 = 要看
+        # 一眼」，但使用者看到的是「有些有顏色有些沒有」，而 Inferred 的
+        # 琥珀與來源 pill 的琥珀又是同一個色，於是自然讀成「來源色」，
+        # 然後問「那 Extracted 的綠色呢？」（2026-09-02 回報）。
+        #
+        # 所以改成：**結構一致（每張都有條），顏色帶意義（來源）**。
+        # 「已確認」不再靠色條表示 —— 那是另一個軸（誰看過），
+        # 由 footer 的「已確認」與確認鍵的狀態負責，不跟來源搶同一個位置。
         if self.editing:
             accent = T.PRIMARY
-        elif self.fld.source == "inferred":
-            accent = T.AMBER_ACCENT
         elif doc_only:
             accent = T.INDIGO
-        elif self.fld.status == ST_CONFIRMED:
-            accent = T.GREEN
+        elif self.fld.source == "inferred":
+            accent = T.AMBER_ACCENT
+        elif self.fld.source == SRC_MISSING:
+            accent = T.BORDER
         else:
-            accent = T.BORDER_NONE
+            accent = T.GREEN
         # 卡片坐在白紙上，所以自己不再是一塊白色 —— 背景透明、段與段之間
         # 用一條細分隔線，狀態改用左側色條。三層盒子（紙裡的卡片裡的欄位）
         # 是上一版最被詬病的地方。
@@ -644,7 +654,13 @@ class RequirementTable(QFrame):
         self.tb = QTableWidget(len(doc.requirements), len(self.COLS))
         self.tb.setHorizontalHeaderLabels(self.COLS)
         self.tb.verticalHeader().setVisible(False)
-        self.tb.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        # **EXPECTED 那一欄要可以就地打。** 提示詞明文禁止 AI 推測完成日
+        # （§3.3），所以那一格永遠是空的，而它是使用者一定會填的東西 ——
+        # 為了填一個日期還要跳到 Requirement Detail 是多餘的。
+        # 其餘欄位維持唯讀：ID 是對外溝通的鍵不能改，
+        # 需求內容統一在 Requirement Detail 編輯（一個東西一個編輯的地方）。
+        self.tb.setEditTriggers(QAbstractItemView.DoubleClicked
+                                | QAbstractItemView.EditKeyPressed)
         self.tb.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tb.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tb.setAlternatingRowColors(True)
@@ -664,24 +680,31 @@ class RequirementTable(QFrame):
         self._fill()
         self._apply_row_heights()
         self.tb.itemSelectionChanged.connect(self._on_sel)
+        self.tb.itemChanged.connect(self._on_item_changed)
         self.tb.cellDoubleClicked.connect(
             lambda r, _c: self.row_activated.emit(self.doc.requirements[r].id))
         lay.addWidget(self.tb)
 
     def _fill(self):
+        # 填表期間 itemChanged 會被大量觸發，那不是使用者的編輯。
+        self._filling = True
         self.tb.setRowCount(len(self.doc.requirements))
         for r, req in enumerate(self.doc.requirements):
             rid = QTableWidgetItem(req.id)
             rid.setForeground(QColor(T.PRIMARY))
+            # 識別碼是這份文件對外溝通的鍵，改掉會讓所有引用它的地方對不上。
+            rid.setFlags(rid.flags() & ~Qt.ItemIsEditable)
             self.tb.setItem(r, 0, rid)
             self.tb.setCellWidget(r, 1, self._req_cell(req))
             self.tb.setCellWidget(r, 2, self._priority_cell(req))
-            exp = QTableWidgetItem(req.expected_completion_date or "\u2014")
+            exp = QTableWidgetItem(req.expected_completion_date or "")
             if not req.expected_completion_date:
                 exp.setForeground(QColor(T.TEXT_3))
+            exp.setToolTip(tr("雙擊可直接填寫預計完成日（AI 不會推測日期）"))
             self.tb.setItem(r, 3, exp)
             self.tb.setCellWidget(r, 4, self._wrap(Pill.source(req.source)))
             self.tb.setRowHeight(r, self._row_height(r))
+        self._filling = False
 
     # 清單是「總表」不是「文件」：標題一行、描述兩行，完整內容在
     # Requirement Detail（§3.3）。行數固定，列高才算得出來。
@@ -793,6 +816,25 @@ class RequirementTable(QFrame):
         l.addStretch(1)
         return holder
 
+    def _on_item_changed(self, item):
+        """就地編輯完成日之後寫回 model。
+
+        只認 EXPECTED 那一欄：其餘欄位不是唯讀就是 cell widget，
+        真的收到別欄的事件代表有人改了 edit trigger 卻沒改這裡。
+        """
+        if item.column() != 3 or self._filling:
+            return
+        r = item.row()
+        if not (0 <= r < len(self.doc.requirements)):
+            return
+        req = self.doc.requirements[r]
+        text = item.text().strip()
+        if text == (req.expected_completion_date or ""):
+            return
+        req.expected_completion_date = text
+        req.status = ST_EDITED
+        self.changed.emit()
+
     def _on_sel(self):
         rows = self.tb.selectionModel().selectedRows()
         if rows:
@@ -821,7 +863,9 @@ class RequirementDetailCard(QFrame):
     # 可編輯的欄位。順序就是畫面上的順序（誰做 -> 前提 -> 主流程 -> 例外
     # -> 驗收 -> 資料 -> 相依），`ordered` 只影響前面的編號樣式。
     LIST_FIELDS = (
-        ("Actors", "actors", False, False),
+        # 顯示名稱用 Role：使用者說 Actor 不直觀（2026-09-02）。
+        # **資料欄位名 `actors` 不動** —— 改了舊的 .urdproj 就讀不回來。
+        ("Role", "actors", False, False),
         ("Preconditions", "preconditions", False, False),
         ("Main Flow", "main_flow", True, False),
         ("Exception Flow", "exception_flow", False, False),
@@ -890,6 +934,13 @@ class RequirementDetailCard(QFrame):
 
     def _fill_body(self, lay: QVBoxLayout):
         req = self.req
+        # 需求的標題與一句話描述以前**沒有任何地方可以改** —— 清單是唯讀的，
+        # 細節卡片也只編情境與七個清單。使用者於是完全改不了需求的名字
+        # （2026-09-02 回報「requirement list 好像不能編輯?」）。
+        self._sub(lay, "Item", req.item, "item")
+        self._sub(lay, "Description (User Story)", req.description, "description")
+        self._sub(lay, "Expected Completion Date", req.expected_completion_date,
+                  "expected_completion_date")
         self._sub(lay, "Scenario Description", req.scenario_description,
                   "scenario_description")
         # **單欄，不是兩欄。** 卡片跟章節標題一樣走 760 的窄欄（不然標題會
@@ -1014,7 +1065,11 @@ class RequirementDetailCard(QFrame):
     def _sub(self, lay: QVBoxLayout, title: str, text: str, attr: str = ""):
         lay.addWidget(label(title.upper(), "Overline"))
         if self.editing and attr:
-            ed = edit_box(str(text or ""), rows=5)
+            # 單行的欄位不要給五行的框：那會讓「這一格要打一段話」的暗示
+            # 完全錯掉，也把卡片撐得很長。
+            short = attr in ("item", "description", "expected_completion_date")
+            ed = edit_box(str(text or ""), rows=1 if short else 5,
+                          min_rows=1 if short else None)
             ed.textChanged.connect(
                 lambda: (setattr(self.req, attr, ed.toPlainText()), self._mark_edited()))
             lay.addWidget(ed)
@@ -1123,7 +1178,27 @@ class EvidencePanel(QWidget):
             self.hint.setVisible(True)
             return
         self.hint.setVisible(False)
-        for ev in items:
+        # **對得回原文的排前面，查不到的全部排到最後並且另外分一組。**
+        #
+        # 使用者的問題是「查無此句既然不是證據，為什麼還混在證據裡、
+        # 而且還有行號？」—— 混在一起就是在暗示它們是同一種東西。
+        # 分開之後，上半段是可以拿去用的佐證，下半段是「AI 說過但我們查不到」
+        # 的紀錄。留著它是因為刪掉等於幫 AI 湮滅它說過的話（鐵則 5），
+        # 但它必須在一條線的下面。
+        good = [e for e in items if getattr(e, "verified", True)]
+        bad = [e for e in items if not getattr(e, "verified", True)]
+        for ev in good + bad:
+            if bad and ev is bad[0]:
+                self.vl.insertWidget(self.vl.count() - 1, hline())
+                warn_head = QLabel(tr(
+                    "以下不是佐證　·　AI 宣稱有這 %d 句話，但逐字稿裡找不到")
+                    % len(bad))
+                warn_head.setWordWrap(True)
+                warn_head.setStyleSheet(
+                    "font-size:%dpx; font-weight:700; color:%s;"
+                    "background:%s; border-radius:%dpx; padding:%dpx %dpx;"
+                    % (T.FS_XS, T.AMBER, T.AMBER_SOFT, T.R_INPUT, T.S2, T.S3))
+                self.vl.insertWidget(self.vl.count() - 1, warn_head)
             ok = getattr(ev, "verified", True)
             kind = _evidence_kind(getattr(self, "doc", None), ev)
             kfg, kbg, klabel = T.EVIDENCE_KIND_COLORS.get(
@@ -1142,7 +1217,11 @@ class EvidencePanel(QWidget):
             l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
             l.setSpacing(T.S2)
             head = QHBoxLayout(); head.setSpacing(T.S2)
-            ref = QLabel(ev.line_ref)
+            # 行號在「查無此句」那一組要標明是 **AI 宣稱的**。
+            # 直接印 `L0016` 等於在說「內容就在那一行」，而使用者點過去
+            # 發現不是，於是連帶不信任其他真的對得上的佐證。
+            ref = QLabel(ev.line_ref if ok
+                         else tr("AI 宣稱 %s") % (ev.line_ref or "某一行"))
             ref.setStyleSheet("font-family:%s; font-size:%dpx; color:%s; font-weight:700;"
                               % (T.FONT_MONO, T.FS_XS, T.AMBER if not ok else kfg))
             sp = QLabel(ev.speaker or (_source_title(getattr(self, "doc", None), ev)
