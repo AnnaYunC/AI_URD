@@ -93,8 +93,19 @@ python main.py --provider tgenie --selftest
 （本地決定性計算，成本可忽略）。
 
 驗證：新增 `test_table_geometry()` 與 `test_confirm_stats_are_navigable()`
-共 12 項全過，含負向控制（確認不在名單裡的欄位，數字不該動——那正是
+共 15 項全過，含負向控制（確認不在名單裡的欄位，數字不該動——那正是
 使用者以為壞掉的地方，現在 tooltip 會解釋）。selfcheck 480 → 487。
+
+**使用者接著追問「確定我點了 inferred 內容會動嗎？」——問得對。**
+第一版的那支測試是直接 `doc.fields[key].status = ST_CONFIRMED` 再手動
+呼叫 `_on_doc_changed()`，**等於跳過了整條真實路徑**（按鈕 -> 卡片的
+`_toggle_confirm()` -> `changed` -> URDTab -> MainWindow -> Export）。
+那種測試在「按鈕根本沒接線」的情況下照樣會印綠色——正是這支腳本當初
+被寫出來要防的那一類（§9 的開頭就是這個故事）。
+
+改成**真的 `btn_confirm.click()`**，而且欄位卡片與需求卡片兩條路徑都驗
+（`FieldCard` 與 `RequirementDetailCard` 是兩個不同的 class，不能假設
+其中一個接對了另一個也會）。實測兩條都是 0/8 -> 1/8 -> 再按退回 0/8。
 
 ### 2026-09-04（公司驗收）：Appendix 三欄在真實逐字稿上全是空的
 

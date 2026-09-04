@@ -269,19 +269,67 @@ def test_confirm_stats_are_navigable(win, app):
     check("Inferred" in tip and "各算一次" in tip,
           "**而且解釋了為什麼跟右上角的 Inferred 對不起來**")
 
-    # 即時更新：在 URD 分頁確認一項，Export 的數字要當場跟上
-    before = win.tab_export.lb_confirm.text()
-    key = next(k for k, f in doc.fields.items()
-               if not f.is_empty() and f.source == SRC_INFERRED
-               and f.status != ST_CONFIRMED)
-    doc.fields[key].status = ST_CONFIRMED
-    win._on_doc_changed()
-    app.processEvents()
-    after = win.tab_export.lb_confirm.text()
-    check(after != before, "**確認一項之後數字當場改變**，不必切分頁",
-          "%s -> %s" % (before, after))
+    # 即時更新：**真的按下那顆按鈕**，不是直接改 model。
+    #
+    # 使用者問「確定我點了 inferred 內容會動嗎？」——問得對：第一版的
+    # 這段測試是 `doc.fields[key].status = ST_CONFIRMED` 再手動呼叫
+    # `_on_doc_changed()`，等於**跳過了整條真實路徑**（按鈕 -> 卡片的
+    # `_toggle_confirm()` -> `changed` -> URDTab -> MainWindow -> Export）。
+    # 那種測試在按鈕沒接線時照樣會綠——正是這支腳本存在要防的那件事。
+    from core.schema import SECTIONS as _SECTIONS
+    from ui.tab_urd import FieldCard, RequirementDetailCard
+
+    key, sect = None, None
+    for spec in _SECTIONS:
+        for fs in spec.fields:
+            f = doc.fields.get(fs.key)
+            if f is not None and not f.is_empty() and f.source == SRC_INFERRED \
+                    and f.status != ST_CONFIRMED:
+                key, sect = fs.key, spec.key
+                break
+        if key:
+            break
+    check(key is not None, "測試資料裡有 inferred 欄位可以點", str(key))
+    if key:
+        win.tab_urd.show_section(sect)
+        app.processEvents()
+        win.tab_export.refresh_confirmation()
+        app.processEvents()
+        before = win.tab_export.lb_confirm.text()
+        card = next(c for c in win.tab_urd.findChildren(FieldCard)
+                    if c.spec.key == key)
+        card.btn_confirm.click()          # ← 真的按下去
+        app.processEvents()
+        check(doc.fields[key].status == ST_CONFIRMED, "按鈕真的把狀態改成已確認")
+        check(win.tab_export.lb_confirm.text() != before,
+              "**按下欄位的「標為已確認」，Export 的數字當場就動**（走完整條訊號鏈）",
+              "%s -> %s" % (before, win.tab_export.lb_confirm.text()))
+        card.btn_confirm.click()          # 退回，不要影響後面的測試
+        app.processEvents()
+
+    # 需求走的是另一張卡片（RequirementDetailCard），也要驗
+    rid = next((r.id for r in doc.requirements
+                if r.source == SRC_INFERRED and r.status != ST_CONFIRMED), None)
+    if rid:
+        win.tab_urd.show_section("req_detail")
+        app.processEvents()
+        win.tab_export.refresh_confirmation()
+        app.processEvents()
+        before = win.tab_export.lb_confirm.text()
+        rcard = next(c for c in win.tab_urd.findChildren(RequirementDetailCard)
+                     if c.req.id == rid)
+        rcard.btn_confirm.click()
+        app.processEvents()
+        check(win.tab_export.lb_confirm.text() != before,
+              "**需求卡片的確認鍵也一樣會讓數字動**（那是另一個 class，"
+              "不能假設它跟欄位卡片接得一樣）",
+              "%s -> %s" % (before, win.tab_export.lb_confirm.text()))
+        rcard.btn_confirm.click()
+        app.processEvents()
 
     # 負向控制：確認一個「不在名單裡」的欄位，數字不該動
+    win.tab_export.refresh_confirmation()
+    app.processEvents()
     mid = win.tab_export.lb_confirm.text()
     ext = next(k for k, f in doc.fields.items()
                if not f.is_empty() and f.source == "extracted"
