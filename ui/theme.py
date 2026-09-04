@@ -202,10 +202,20 @@ def apply_scale(factor: float) -> float:
     PAPER_MAX, PAPER_STEP = sp(_BASE_PAPER_MAX), sp(_BASE_PAPER_STEP)
     return UI_SCALE
 
-FONT_UI = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif'
+# **微軟正黑體排第一，不是 Noto Sans TC**（2026-09-04 使用者指定）。
+#
+# 兩者都是可讀的黑體，差別不在好壞而在一致性：PDF 與 DOCX 匯出用的就是
+# 微軟正黑體（`export/pdf_writer.py`、`export/docx_writer.py`），而使用者
+# 是拿匯出的檔案去面對主管的。介面跟產出用同一套字，看起來才是同一個
+# 工具做的東西。
+#
+# 順序有實際差別：Noto Sans TC 是 Google 字型，一般 Windows 沒有內建，
+# 但**有裝的機器上它會贏**——使用者就是這樣看出來介面跟 PDF 不一樣的。
+# 後面幾個留著是給沒有正黑體的環境（macOS 的 PingFang、Linux 的 Noto）。
+FONT_UI = '"Microsoft JhengHei", "Noto Sans TC", "PingFang TC", sans-serif'
 FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
 # 跟 FONT_UI 同一份候選清單，給 QFont.setFamilies() 用（見 app_font()）。
-FONT_UI_FAMILIES = ["Noto Sans TC", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC"]
+FONT_UI_FAMILIES = ["Microsoft JhengHei", "Noto Sans TC", "PingFang TC", "Noto Sans CJK TC"]
 
 
 def app_font(size: int = 0):

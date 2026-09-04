@@ -19,7 +19,11 @@ from . import render
 def _page_html(doc: URDDocument, body: str) -> str:
     return (
         '<html><head><meta charset="utf-8"></head>'
-        '<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\',sans-serif;'
+        # 字型順序跟 ui/theme.FONT_UI 與 render 的 HTML/預覽一致：
+        # 介面、預覽、PDF、DOCX 全部以微軟正黑體為主，使用者才不會覺得
+        # 「工具的字跟匯出的字不一樣」（2026-09-04）。
+        '<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\','
+        '\'PingFang TC\',sans-serif;'
         'color:#1F2328;">%s'
         '<p style="margin-top:24px; font-size:8pt; color:#9AA0A6;">%s</p>'
         '</body></html>' % (body, render.footer_text(doc)))

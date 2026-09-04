@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 486 / 487（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 489 / 490（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -55,6 +55,39 @@ python main.py --provider tgenie --selftest
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04：介面與四種匯出統一用微軟正黑體
+
+使用者發現介面看起來是 Noto Sans TC，指定改成微軟正黑體。清點之後發現
+**同一套「中文字型」其實散在五個地方，而且順序不一致**：
+
+| 在哪裡 | 原本的順序 |
+|---|---|
+| 介面（`ui/theme.FONT_UI`） | Noto Sans TC → 微軟正黑體 → … |
+| HTML 匯出 | Noto Sans TC → 微軟正黑體 → Segoe UI |
+| PDF 匯出 | 微軟正黑體 → Noto Sans TC（**反的**） |
+| DOCX 匯出 | 微軟正黑體（日文 Yu Gothic） |
+| Export 頁的即時預覽 | **只有 `Noto Sans TC`，沒有任何後備** |
+
+在**沒有**裝 Noto Sans TC 的機器上，前四個都會落到微軟正黑體，看起來
+一致——所以這個不一致一直沒被發現。使用者的機器**有裝**，於是介面用
+Noto、PDF 用正黑體，一眼就看得出來。即時預覽那個單一字型的寫法更糟：
+沒裝就直接掉到 Qt 的預設替代字型，而它偏偏是使用者拿來跟匯出檔對照的
+那個畫面。
+
+全部統一成 `微軟正黑體 → Noto Sans TC → PingFang TC → sans-serif`
+（後面幾個給 macOS / Linux）。選正黑體不是因為它比較好看，是因為
+**PDF 與 DOCX 本來就用它，而使用者是拿那兩個檔案去面對主管的**——
+介面跟產出用同一套字，看起來才像同一個工具做的東西。
+
+順帶記一個查證時的坑：在 zh-TW Windows 上
+`QFontDatabase().families()` 回傳的是**在地化名稱**「微軟正黑體」，
+所以拿 `"Microsoft JhengHei" in families` 去判斷會得到 False——
+但 Qt 自己認得英文別名，`QFontInfo(...).family()` 解析出來確實是
+微軟正黑體。**要驗有沒有生效，要看解析結果，不要看名稱清單。**
+
+`tools/uitest_scale.py` 的 `audit_app_font_families()` 跟著改成連**順序**
+一起驗（不只驗「清單裡有」）——順序正是這次的病因。
 
 ### 2026-09-04（參考資料三題評估）：只補了說明，另外兩題記錄後不做
 
@@ -927,7 +960,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（487 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（490 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -2117,7 +2150,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（487 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（490 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

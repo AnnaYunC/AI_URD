@@ -251,7 +251,7 @@ _CSS = """
 --t3:#9AA0A6;--pr:#1A73E8;--gn:#1E8E3E;--am:#B06000;--gy:#80868B;}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);line-height:1.65;
-font-family:"Noto Sans TC","Microsoft JhengHei","Segoe UI",sans-serif;font-size:14px}
+font-family:"Microsoft JhengHei","Noto Sans TC","PingFang TC",sans-serif;font-size:14px}
 .wrap{max-width:940px;margin:0 auto;padding:48px 32px 80px}
 h1{font-size:28px;font-weight:600;margin:0 0 8px}
 h2{font-size:20px;font-weight:600;margin:44px 0 4px;padding-bottom:10px;
@@ -775,7 +775,12 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
     """
     m = doc.meta
     ds = completeness.compute(doc)
-    P = ['<body style="font-family:\'Noto Sans TC\'; color:#1F2328;">']
+    # **要有完整的後備清單。** 這裡以前只寫了一種字型（`'Noto Sans TC'`），
+    # 沒裝的機器上 Qt 找不到就掉到它自己的預設替代字型——而這是 Export 頁
+    # 的即時預覽，正是使用者拿來跟匯出檔對照的那個畫面，字不一樣最容易
+    # 在這裡被看出來（2026-09-04 追「工具的字跟 Export 不一樣」時發現）。
+    P = ['<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\','
+         '\'PingFang TC\',sans-serif; color:#1F2328;">']
     P.append(_qh(1, m.title or "User Requirements Document"))
     meta_rows = [[k, v or "—"] for k, v in
                  (("URD ID", m.urd_id), ("Requestor", m.requestor_name),

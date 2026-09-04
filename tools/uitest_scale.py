@@ -178,7 +178,11 @@ def audit_app_font_families():
     """
     f = T.app_font()
     families = list(f.families())
-    ok = len(families) >= 2 and families[0] == "Noto Sans TC" and "Microsoft JhengHei" in families
+    # 2026-09-04：第一順位改成微軟正黑體。使用者的機器有裝 Noto Sans TC，
+    # 於是介面用 Noto、PDF/DOCX 用正黑體，一眼就看得出兩邊不一樣。
+    # 這裡連**順序**一起驗，不只驗「清單裡有」——順序正是那次的病因。
+    ok = (len(families) >= 2 and families[0] == "Microsoft JhengHei"
+          and "Noto Sans TC" in families)
     if ok:
         print("[OK] app_font() 帶完整候選字型清單：%s" % families)
     else:

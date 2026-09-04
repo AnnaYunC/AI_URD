@@ -546,6 +546,13 @@ CHECKS = [
     ("ui/widgets/common.py", "self.help_box.isHidden()", "展開狀態看 isHidden()，不看會被祖先影響的 isVisible()"),
     ("ui/widgets/common.py", "PointingHandCursor", "ⓘ 的游標是「可以點」，不是問號"),
 
+    # --- 介面與四種匯出用同一套中文字型（2026-09-04 使用者指定）---
+    # 順序有意義：使用者的機器裝了 Noto Sans TC，Noto 排前面時介面就會用
+    # Noto 而 PDF/DOCX 用正黑體，一眼看得出兩邊不一樣。
+    ("ui/theme.py", '"Microsoft JhengHei", "Noto Sans TC"', "介面以微軟正黑體為第一順位"),
+    ("export/render.py", '"Microsoft JhengHei","Noto Sans TC"', "HTML 匯出同一套順序"),
+    ("export/pdf_writer.py", "Microsoft JhengHei", "PDF 同一套順序"),
+
     # --- Appendix 三欄：提示詞有說明 + 全空時留訊號（2026-09-04）---
     ("ai/prompts/p4_review.md", "【Appendix 三欄", "三欄各自該放什麼，提示詞有講"),
     ("ai/prompts/p4_review.md", "不要硬掰", "擷取不到就留空，不要編假設與名詞定義"),
