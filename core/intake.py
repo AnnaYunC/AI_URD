@@ -10,10 +10,24 @@
 3. 符合鐵則 13「一份文件 = 一次執行 = 一組自足的紀錄」：Intake Form 自己
    也該是獨立的一次執行，不是 URD 的前置欄位。
 
-跟 URD 之間只有一條**單向**橋樑：`build_urd_seed()` 把這裡的內容轉成一份
-「人工輸入、未經訪談確認」的 URD 背景資料（複用 §11.5 附件已有的
-`Source(kind=document)` 機制），**不自動長成需求**——跟「SOP 不得產出
-pain_points」是同一條鐵則：Intake Form 也是人寫的，不是訪談逐字稿。
+跟 URD 之間有兩條**各自單向**的橋樑，方向不同、性質也不同：
+
+- `build_urd_seed()`：Intake Form -> URD 草稿。使用者手填的內容轉成
+  「人工輸入、未經訪談確認」的 URD 背景資料（複用 §11.5 附件已有的
+  `Source(kind=document)` 機制），**不自動長成需求**——跟「SOP 不得
+  產出 pain_points」是同一條鐵則：Intake Form 也是人寫的，不是訪談
+  逐字稿。
+- `intake_from_urd()`：URD 分析完成 -> Intake Form 摘要（2026-09-04
+  新增）。**純本地映射，不呼叫 AI**——P1–P3 已經把 Background、Business
+  KPI、Gap Summary 這類內容擷取出來、帶著 evidence 了，沒有理由讓 AI
+  針對同一份逐字稿再猜一次（鐵則 6）。但**不是每一格都填得出來**：
+  `scope`（組織/地理範圍）目前沒有任何 URD 欄位問到，刻意留空、不用
+  關鍵字瞎猜，要填得出來得先改 P1/P3 的提示詞，是另一件事。細節見函式
+  自己的 docstring。
+
+兩條橋樑不會互相牴觸：前者是「還沒有逐字稿，先用人工敘述起個頭」，
+後者是「逐字稿分析都做完了，順便投影一份精簡摘要給不需要完整 URD 的人」，
+服務的是兩種不同情境，只是剛好共用同一個資料形狀。
 
 入口是任務導向，不是身分導向：不問「你是不是 War Room Team」，
 只問「這次要開 URD 還是 Intake Form」（見 ui/w_upload.py 的切換）。
@@ -270,3 +284,66 @@ def build_urd_seed(form: IntakeForm) -> URDDocument:
     if wish_lines:
         doc.add_note("background", "\n".join(wish_lines), title="System Wish Date")
     return doc
+
+
+def intake_from_urd(doc: URDDocument) -> IntakeForm:
+    """URD 分析完成後，從結果投影出一份 Intake Form 摘要——`build_urd_seed()`
+    的反方向（2026-09-04 使用者提出）。
+
+    **純本地映射，不呼叫 AI。** P1–P3 已經把 Background、Business KPI、
+    Gap Summary 這類內容擷取出來、帶著 evidence 了，讓 AI 針對同一份
+    逐字稿再重新猜一次 Intake Form 的內容只是重複勞動，而且結果不會
+    更可靠，違反鐵則 6（能本地驗證的就不要問 AI）。
+
+    **不是每一格都填得出來，這是誠實的降級，不是沒做完**：
+
+    - `background`：直接搬 URD 的 `background` 欄位全文。
+    - `benefit_kpi`：URD 的 `business_kpi` 是表格，欄位剛好是
+      Metric / Baseline / Target，跟 Intake 要的「指標＋基準＋目標」
+      結構一致，逐列格式化、最多取 `KPI_POINT_COUNT` 列。
+    - `pain_points`：URD 的 `gap_summary` 是自由敘述的落差分析，
+      不是 Intake 那四個核取方塊分類（Unintegrated System 等）。
+      放進去之後 UI 會自動歸進「Others」欄（不在已知詞彙表裡的值
+      本來就是這樣顯示，見 `ui/w_intake.py._load_into_ui()`），
+      不假裝硬套一個分類。
+    - `scope`（All TSMC / Region / Taiwan / All HR / Org Requirement）：
+      **刻意留空。** URD 目前沒有任何欄位問「這次上線的組織／地理範圍
+      多大」——`in_scope` 問的是另一件事：功能範圍的邊界，不是組織
+      範圍，兩者共用「Scope」這個詞但不是同一個軸。用關鍵字去猜文字
+      裡有沒有提到「全公司」「海外」這種詞，猜錯比留白更糟（同 §11.5
+      附件功能「不要用關鍵字猜」的判準）。要填得出來，得先在 P1/P3
+      的提示詞加一個新的擷取目標——那會動到 AI pipeline 的提示詞架構，
+      是需要另外討論、不在這次的本地映射範圍內。
+    - `wish_hris_integration` / `wish_lifecycle_implementation` /
+      `wish_priority` / `approving_manager`：訪談通常不會問到系統
+      上線的具體月份或簽核主管，維持空白——跟 `expected_completion_date`
+      同一個既有慣例（AI 不得推測日期，見 §3.3a）。
+    """
+    meta = IntakeMeta(title=doc.meta.title, requestor_name=doc.meta.requestor_name,
+                      date=doc.meta.date or date.today().isoformat())
+    form = IntakeForm(meta=meta)
+
+    bg = doc.field("background").value
+    if isinstance(bg, str) and bg.strip():
+        form.background = [bg.strip()]
+
+    rows = doc.field("business_kpi").value
+    if not isinstance(rows, list):
+        rows = []
+    kpi_lines = []
+    for row in rows[:KPI_POINT_COUNT]:
+        cells = [str(c).strip() for c in row] if isinstance(row, (list, tuple)) else []
+        if not cells or not cells[0]:
+            continue
+        metric, baseline, target = (cells + ["", ""])[:3]
+        tail = "，".join(x for x in
+                        (("現況 %s" % baseline) if baseline else "",
+                         ("目標 %s" % target) if target else "") if x)
+        kpi_lines.append("%s（%s）" % (metric, tail) if tail else metric)
+    form.benefit_kpi = kpi_lines
+
+    gap = doc.field("gap_summary").value
+    if isinstance(gap, str) and gap.strip():
+        form.pain_points = [gap.strip()]
+
+    return form

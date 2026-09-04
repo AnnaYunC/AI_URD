@@ -587,6 +587,11 @@ CHECKS = [
     ("tools/uitest_editing.py", "def test_requirement_scroll_alignment", "有工具在守需求跳轉的捲動對齊"),
     ("tools/uitest_scale.py", "def audit_window_default_size", "有工具在守視窗尺寸不隨縮放變化"),
     ("tools/uitest_scale.py", "def audit_app_font_families", "有工具在守 app 字型候選清單完整"),
+
+    # --- URD -> Intake Form 摘要，反方向的本地映射（2026-09-04）---
+    ("core/intake.py", "def intake_from_urd", "build_urd_seed() 的反方向：URD 分析投影出 Intake Form"),
+    ("ui/w_export.py", "intake_from_urd", "Export 頁可選擇一併輸出 Intake Form 摘要"),
+    ("tools/uitest_editing.py", "def test_intake_from_urd", "有工具在守這個本地映射，含負向控制（scope 不亂猜）"),
 ]
 
 

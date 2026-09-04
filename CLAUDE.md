@@ -45,7 +45,7 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 目前 465 / 466（唯一的 NG
+python tools/selfcheck.py                                # 目前 468 / 469（唯一的 NG
                                                            # 是「文件同步」契約，外層
                                                            # CLAUDE.md 已不追蹤，見 AI_CONTEXT §0.2）
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
@@ -108,9 +108,12 @@ python tools/uitest_cleanup.py                           # 動到對話清理的
 **Intake Form**（`core/intake.py` / `ui/w_intake.py`，2026-09-04 落地）是同一條
 鐵則下的另一個入口：War Room Team 送 IT 前的初步需求單，跟 URD 一樣「一次
 填寫 = 一份自足紀錄」，用獨立副檔名 `.intakeform`、不共用 `URDDocument`。
-跟 URD 之間只有 `build_urd_seed()` 一條**單向**橋樑，複用附件已有的
-`Source(kind=document)` 機制轉成「未經訪談確認」的背景資料，**不自動長成
-需求**。詳情見 `AI_CONTEXT_URD_Studio.md` §0.1 2026-09-04 條目。
+跟 URD 之間有兩條**各自單向**的橋樑：`build_urd_seed()`（Intake→URD，
+複用附件已有的 `Source(kind=document)` 機制轉成「未經訪談確認」的背景
+資料，**不自動長成需求**）與 `intake_from_urd()`（URD→Intake，2026-09-04
+新增，URD 分析完成後純本地映射出一份摘要，不呼叫 AI，`scope` 等沒有對應
+欄位的部分刻意留空不猜）。詳情見 `AI_CONTEXT_URD_Studio.md` §0.1
+2026-09-04 條目。
 
 ---
 

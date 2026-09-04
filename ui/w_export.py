@@ -14,9 +14,10 @@ from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel
                              QWidget)
 
 from core.completeness import confirmation_needed_stats
+from core.intake import intake_from_urd
 from core.project import Project, readable_stem, workspace_dir
 from core.schema import URDDocument
-from export import docx_writer, pdf_writer, render
+from export import docx_writer, intake_render, pdf_writer, render
 from . import theme as T
 from .widgets.common import card, hline, label, spacer
 
@@ -29,6 +30,10 @@ FORMATS = [
     # 訪談大綱是**獨立的產出**，不是 URD 的附錄。沒有訪談逐字稿時它才是主產物：
     # 那種情況下工具產不出 URD，能交付的就是「已從文件摸清什麼 ＋ 還要問什麼」。
     ("outline", tr("訪談大綱"), tr("必須向使用者確認的缺口清單，可直接帶去訪談"), True),
+    # 2026-09-04：從本次分析**本地投影**出的 Intake Form 摘要（不呼叫 AI，
+    # 見 core.intake.intake_from_urd）。不是每個人都需要送 IT 前的初步
+    # 需求單，所以跟另外三個一樣預設不勾——見下面 chk.setChecked 那一行。
+    ("intake", tr("Intake Form 摘要"), tr("從本次分析投影出的初步需求單，並非每個人都需要"), True),
 ]
 
 # **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
@@ -285,6 +290,10 @@ class ExportPage(QWidget):
             if self.checks["outline"].isChecked():
                 p = os.path.join(d, base + "_outline.md")
                 _write(p, render.to_outline_markdown(doc))
+                written.append(p)
+            if self.checks["intake"].isChecked():
+                p = os.path.join(d, base + "_intake.md")
+                _write(p, intake_render.to_markdown(intake_from_urd(doc)))
                 written.append(p)
             if self.checks["json"].isChecked():
                 p = os.path.join(d, base + ".json")
