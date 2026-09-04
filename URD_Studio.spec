@@ -18,6 +18,71 @@ from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
 
+# ---------------------------------------------------------------------------
+# Qt 瘦身
+#
+# 全專案只用到四個 Qt 模組（原始碼實測：QtWidgets 43 處、QtCore 31、
+# QtGui 26、QtPrintSupport 1；QtTest 只出現在 tools/ 的驗收腳本，不出貨）。
+# 但 PyInstaller 的 PyQt5 hook 會把整組 Qt 執行檔收進來 —— .venv 裡光
+# PyQt5 就 148MB，其中 Qt5/ 佔 123MB。
+#
+# **兩層過濾缺一不可**：`excludes` 擋的是 Python 綁定（.pyd），
+# 下面的 `_drop_binary()` 擋的是 Qt 自己的 DLL。只做前者的話，
+# DLL 仍然會因為間接相依被收進去，而那才是佔空間的部分。
+# ---------------------------------------------------------------------------
+
+# 圖形後備方案：軟體 OpenGL（opengl32sw.dll，單一檔案 20MB）與 ANGLE
+# （d3dcompiler_47 + libGLESv2 + libEGL，約 11MB）。純 QtWidgets 走的是
+# raster 繪圖引擎，理論上兩者都用不到（它們是給 QtQuick/QML 場景圖的）。
+#
+# **但預設保留。** 拿掉之後的失敗長相是「程式啟動了、卻沒有視窗」——
+# 部分 VDI／遠端桌面沒有可用的顯示驅動時，Qt 正是靠這條路才畫得出畫面，
+# 而那種環境只有在公司才驗得到，在使用者端又極難診斷。
+# 公司環境實際開過一次、確認畫面正常之後，把這裡改成 False 就能再省 31MB。
+KEEP_GRAPHICS_FALLBACK = True
+
+# 沒有用到的 PyQt5 子模組（擋 .pyd）。QtSvg 一併排除：專案沒有任何 SVG
+# 資源，圖示是 None，流程圖匯出走的是 QPixmap 的內建 PNG 編碼器。
+_UNUSED_QT_BINDINGS = [
+    "PyQt5.QtQml", "PyQt5.QtQuick", "PyQt5.QtQuickWidgets", "PyQt5.QtQuick3D",
+    "PyQt5.QtNetwork", "PyQt5.QtWebSockets", "PyQt5.QtWebChannel",
+    "PyQt5.QtMultimedia", "PyQt5.QtMultimediaWidgets", "PyQt5.QtSql",
+    "PyQt5.QtTest", "PyQt5.QtDesigner", "PyQt5.QtXmlPatterns", "PyQt5.QtXml",
+    "PyQt5.QtBluetooth", "PyQt5.QtNfc", "PyQt5.QtPositioning", "PyQt5.QtLocation",
+    "PyQt5.QtSerialPort", "PyQt5.QtSensors", "PyQt5.QtHelp", "PyQt5.QtDBus",
+    "PyQt5.QtOpenGL", "PyQt5.QtSvg", "PyQt5.QtTextToSpeech", "PyQt5.QtRemoteObjects",
+    "PyQt5.QtWinExtras", "PyQt5.Qt3DCore", "PyQt5.Qt3DRender", "PyQt5.QtChart",
+    "PyQt5.QtDataVisualization",
+]
+
+# 對應的 Qt DLL（擋二進位檔）。檔名一律小寫比對。
+# OpenSSL（libcrypto / libssl / libeay32 / ssleay32）是 Qt5Network 的相依，
+# 而程式從未 import QtNetwork —— 所有網路行為都在 Playwright 的 node driver 裡。
+_DROP_DLLS = {
+    "qt5designer.dll", "qt5quick.dll", "qt5quickwidgets.dll", "qt5quicktemplates2.dll",
+    "qt5quickcontrols2.dll", "qt5quickparticles.dll", "qt5quickshapes.dll",
+    "qt5quicktest.dll", "qt5qml.dll", "qt5qmlmodels.dll", "qt5qmlworkerscript.dll",
+    "qt5xmlpatterns.dll", "qt5xml.dll", "qt5network.dll", "qt5websockets.dll",
+    "qt5webchannel.dll", "qt5multimedia.dll", "qt5multimediawidgets.dll",
+    "qt5multimediaquick.dll", "qt5sql.dll", "qt5test.dll", "qt5bluetooth.dll",
+    "qt5nfc.dll", "qt5positioning.dll", "qt5positioningquick.dll", "qt5location.dll",
+    "qt5serialport.dll", "qt5sensors.dll", "qt5help.dll", "qt5dbus.dll",
+    "qt5opengl.dll", "qt5svg.dll", "qt5texttospeech.dll", "qt5remoteobjects.dll",
+    "qt5winextras.dll", "qt5charts.dll", "qt5datavisualization.dll",
+    "qt53dcore.dll", "qt53drender.dll", "qt53dinput.dll", "qt53dlogic.dll",
+    "qt53danimation.dll", "qt53dextras.dll", "qt53dquick.dll",
+    "libcrypto-1_1-x64.dll", "libssl-1_1-x64.dll", "libeay32.dll", "ssleay32.dll",
+}
+if not KEEP_GRAPHICS_FALLBACK:
+    _DROP_DLLS |= {"opengl32sw.dll", "d3dcompiler_47.dll",
+                   "libglesv2.dll", "libegl.dll"}
+
+# Qt 內建的翻譯檔（標準對話框按鈕文字等）。程式自己的介面翻譯走
+# config/i18n/*.json，這裡只需要留使用者可能用到的語系；其餘約三十種語言
+# 全部拿掉。**留 ja / de 是為了 JASM / ESMC** —— 那兩邊的同仁還沒接手，
+# 但把他們的系統對話框變成英文不是我們該替他們做的決定。
+_KEEP_QT_LOCALES = ("zh_tw", "zh_cn", "en", "ja", "de")
+
 # --- 隨程式散佈的唯讀資源。core.project.resource_dir() 會去這裡找 ---
 datas = [
     ("ai/prompts", "ai/prompts"),        # 提示詞模板，使用者可自行改版
@@ -63,12 +128,40 @@ a = Analysis(
     # 明確排除沒用到的重量級套件，避免 PyInstaller 因為間接相依而整包拉進來
     excludes=["tkinter", "matplotlib", "numpy", "pandas", "scipy",
               "PyQt5.QtWebEngineWidgets", "PyQt5.QtWebEngineCore",
-              "PIL", "pytest", "IPython"],
+              "PIL", "pytest", "IPython"] + _UNUSED_QT_BINDINGS,
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
     noarchive=False,
 )
+
+
+# --- 第二層過濾：把 Qt 的 DLL 與多餘語系檔真的從輸出裡拿掉 ---------------
+# Analysis 跑完才做，因為要過濾的是它「分析出來的結果」。
+def _drop_binary(entry) -> bool:
+    name = str(entry[0]).replace("\\", "/").split("/")[-1].lower()
+    if name not in _DROP_DLLS:
+        return False
+    # **只丟 Qt 自己的檔案。** 判斷條件再加一道來源路徑檢查：
+    # `libcrypto` / `libeay32` 這種名字別的套件也可能有（例如 Playwright 的
+    # driver），僅憑檔名就刪，會在某天悄悄拆掉別人的相依。
+    src = str(entry[1]).replace("\\", "/").lower() if len(entry) > 1 and entry[1] else ""
+    return name.startswith("qt5") or "pyqt5" in src or "/qt5/" in src
+
+
+def _drop_translation(entry) -> bool:
+    dest = str(entry[0]).replace("\\", "/").lower()
+    if "qt5/translations/" not in dest:
+        return False                      # 不是 Qt 翻譯檔，一律保留
+    return not any(("_%s.qm" % loc) in dest for loc in _KEEP_QT_LOCALES)
+
+
+_before = (len(a.binaries), len(a.datas))
+a.binaries = [b for b in a.binaries if not _drop_binary(b)]
+a.datas = [d for d in a.datas if not _drop_translation(d)]
+print("[URD Studio] Qt 瘦身：binaries %d -> %d，datas %d -> %d（圖形後備方案：%s）"
+      % (_before[0], len(a.binaries), _before[1], len(a.datas),
+         "保留" if KEEP_GRAPHICS_FALLBACK else "已移除"))
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

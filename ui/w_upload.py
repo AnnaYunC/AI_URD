@@ -81,6 +81,7 @@ class UploadPage(QWidget):
     # Meta, TranscriptDoc|None, list[TranscriptDoc]
     # 逐字稿可以是 None：只有參考資料時產出降級為草稿（§11.6）。
     start_requested = pyqtSignal(object, object, object)
+    switch_to_intake = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -105,7 +106,17 @@ class UploadPage(QWidget):
 
         head = QWidget(); hl = QVBoxLayout(head)
         hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(T.S1)
-        hl.addWidget(label("URD Studio", "H1"))
+        title_row = QHBoxLayout(); title_row.setSpacing(T.S2)
+        title_row.addWidget(label("URD Studio", "H1"), 1)
+        # 任務導向的入口切換，不是身分閘門：問的是「這次要開什麼」，
+        # 不是「你是不是 War Room Team」（見 core/intake.py 開頭）。
+        btn_switch = QPushButton(tr("改開 Intake Form →"))
+        btn_switch.setObjectName("Ghost")
+        btn_switch.setToolTip(
+            tr("送 IT 之前想先開一張初步需求單？不需要逐字稿，填完即可匯出。"))
+        btn_switch.clicked.connect(self.switch_to_intake.emit)
+        title_row.addWidget(btn_switch, 0, Qt.AlignTop)
+        hl.addLayout(title_row)
         hl.addWidget(label(tr("上傳需求訪談逐字稿，由 AI 產出可審核、可追溯的 URD 草稿"), "Muted"))
         head.setMaximumWidth(T.sp(720))
         cl.addWidget(head)

@@ -302,8 +302,12 @@ QPushButton#Secondary {
 }
 QPushButton#Secondary:hover { background: %(primary_soft)s; }
 
-QPushButton#Ghost { background: transparent; border: none; color: %(text2)s; padding: 6px 10px; }
-QPushButton#Ghost:hover { background: %(grey_soft)s; color: %(text)s; }
+/* 靜止時也要有邊界：完全無框無底的按鈕在截圖裡跟純文字沒有分別，
+   使用者只能靠滑鼠移過去才會發現它可以點。用 divider 這種極淡的顏色，
+   讓它看起來像「有一顆按鈕在那裡」而不是搶戲——這一層的按鈕
+   （移除、複製 Markdown…）本來就是次要動作，不需要強邊框。 */
+QPushButton#Ghost { background: transparent; border: 1px solid %(divider)s; color: %(text2)s; padding: 6px 10px; }
+QPushButton#Ghost:hover { background: %(grey_soft)s; border-color: %(border)s; color: %(text)s; }
 
 QPushButton#Pill {
     border-radius: %(r_pill)dpx; padding: 4px 12px; font-size: %(fs_sm)dpx; color: %(text2)s;

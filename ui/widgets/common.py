@@ -374,15 +374,20 @@ class Pill(QLabel):
     def set_colors(self, fg: str, bg: str, bold: bool = True):
         # 字級用 QFont 設定而非 QSS：QSS 的 font-size 不一定會反映到 sizeHint，
         # 放進 QTableWidget 的 cellWidget 時會被裁掉頭尾（踩過的雷）。
+        #
+        # **FS_XS（11px）升到 FS_SM（13px）。** 這些徽章承載的是「這句話
+        # 能不能信」（Extracted / Inferred）、「這條需求多急」（優先級）
+        # 這類重要語意，卻是全頁最小的字——旁邊 16px 的內文一比，
+        # 徽章反而是最容易被忽略、最難讀的東西。
         f = self.font()
-        f.setPixelSize(T.FS_XS)
+        f.setPixelSize(T.FS_SM)
         f.setBold(bold)
         self.setFont(f)
         # font-size 必須同時寫進 QSS：全域 QWidget 的 font-size 會蓋掉 setFont()。
         self.setStyleSheet(
             "background:%s; color:%s; border-radius:%dpx; padding:2px 10px;"
             "font-size:%dpx; font-weight:%d;"
-            % (bg, fg, T.R_PILL, T.FS_XS, 700 if bold else 500))
+            % (bg, fg, T.R_PILL, T.FS_SM, 700 if bold else 500))
         # QLabel 的 sizeHint 不會計入 QSS 的 padding，放進 table cellWidget 會被裁頭尾，
         # 因此明確算一次寬高。
         fm = QFontMetrics(f)

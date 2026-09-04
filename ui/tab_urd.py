@@ -317,6 +317,11 @@ class FieldCard(QFrame):
         self.spec = spec
         self.fld = fld
         self.doc = doc
+        # 「點卡片看佐證」是這個工具的核心手勢，但滑鼠移過去完全沒有任何
+        # 提示——沒有游標變化、沒有 hover 底色，使用者只能靠試探發現。
+        # 游標交給 Qt 的內建行為（PointingHandCursor），底色交給
+        # `_apply_border()` 裡的 `:hover` 規則。
+        self.setCursor(Qt.PointingHandCursor)
         self.editing = False
         # 載入時就是「已編輯」的話，代表上一次開檔前人改過它。
         self._touched = fld.status == ST_EDITED
@@ -503,7 +508,12 @@ class FieldCard(QFrame):
         確認是使用者對自己的審閱下的判斷，不是不可逆的提交；做成單向的
         只會讓人不敢按。
         """
-        self.foot = QHBoxLayout(); self.foot.setSpacing(T.S2)
+        # **不是 T.S2。** 「編輯」跟「標為已確認」以前只隔 8px，兩顆又是同一種
+        # 灰框 Pill、長得幾乎一樣，語意卻天差地遠——一個是切換編輯模式，
+        # 一個是對主管證明「這欄我看過了」。連續審閱多條需求手速一快，
+        # 很容易把「我要繼續編輯」點成「我確認這欄沒問題」。拉開距離降低
+        # 誤觸機率；真正的視覺區隔在 `_refresh_foot()` 裡另外處理。
+        self.foot = QHBoxLayout(); self.foot.setSpacing(T.S4)
         self.btn_edit = QPushButton()
         self.btn_edit.setObjectName("Pill")
         self.btn_edit.clicked.connect(self._toggle_edit)
@@ -544,6 +554,19 @@ class FieldCard(QFrame):
         self.btn_confirm.setToolTip(
             tr("這一欄我看過了，內容沒問題。按錯了可以再按一次退回。"))
         self.btn_confirm.setEnabled(confirmed or not self.fld.is_empty())
+        # 兩顆按鈕以前**未確認狀態下長得一模一樣**（都是灰框 Pill）——
+        # 已確認之後反而靠 `:checked` 的全域樣式變成最顯眼的藍色，方向恰好
+        # 相反：真正該被看見的是「這裡還沒被確認」，不是「這裡確認過了」。
+        # 只在 inferred（AI 推導、逐字稿沒有明講）時給琥珀色提醒——沿用
+        # 這個工具既有的色彩語意（左側色條、來源徽章都用同一個琥珀色代表
+        # 「請多看一眼」），不是另外發明一種新的「需要確認」顏色。
+        if not confirmed and self.fld.source == "inferred":
+            self.btn_confirm.setStyleSheet(
+                "QPushButton { border:1px solid %s; background:%s; color:%s; font-weight:600; }"
+                "QPushButton:hover { background:%s; }"
+                % (T.AMBER_ACCENT, T.AMBER_SOFT, T.AMBER, T.AMBER_SOFT))
+        else:
+            self.btn_confirm.setStyleSheet("")   # 交回全域 QSS（含既有的 :checked 藍色）
 
         self.lb_status.setText(tr("已確認") if confirmed
                                else (tr("已編輯") if st == ST_EDITED else ""))
@@ -589,8 +612,13 @@ class FieldCard(QFrame):
             "QFrame#Card { background: transparent; border: none;"
             " border-left: %dpx solid %s; border-bottom: 1px solid %s;"
             " border-radius: 0px; }"
+            # hover 底色是唯一的可發現性線索，跟游標一起用——單獨用游標的話
+            # 觸控板使用者要移到卡片上才看得到,而底色在螢幕截圖上也看得出來。
+            # 用既有的 grey_soft（跟 QPushButton / QListWidget 的 hover 同一色），
+            # 不要另開一個新色相，否則「這個顏色代表什麼」又要多記一種。
+            "QFrame#Card:hover { background: %s; }"
             "QFrame#Card > QLabel { background: transparent; border: none; }"
-            % (T.sp(3), accent, T.DIVIDER))
+            % (T.sp(3), accent, T.DIVIDER, T.GREY_SOFT))
 
     # -- actions -------------------------------------------------------
     def _set_value(self, v):
@@ -898,6 +926,7 @@ def _drop_layout(lay):
 class RequirementDetailCard(QFrame):
     focused = pyqtSignal(object)
     changed = pyqtSignal()
+    jump_requested = pyqtSignal(str)      # 目標 Requirement.id
 
     # 可編輯的欄位。順序就是畫面上的順序（誰做 -> 前提 -> 主流程 -> 例外
     # -> 驗收 -> 資料 -> 相依），`ordered` 只影響前面的編號樣式。
@@ -913,19 +942,27 @@ class RequirementDetailCard(QFrame):
         ("Dependencies", "dependencies", False, True),
     )
 
-    def __init__(self, req: Requirement, parent=None):
+    def __init__(self, req: Requirement, req_ids: list = None, index: int = 0, parent=None):
         super().__init__(parent)
         self.req = req
+        # 這條需求在整份文件裡的位置——用來畫「上一筆／下一筆」。
+        # 沒給的話（例如舊的呼叫端或測試）就當成只有自己這一條，不畫分頁器。
+        self.req_ids = list(req_ids) if req_ids else [req.id]
+        self.index = index
         self.editing = False
         self._touched = req.status == ST_EDITED
         self.setObjectName("Card")
         # 同 FieldCard：坐在白紙上，所以不畫自己的白底與外框，
         # 只用一條細分隔線把一條需求與下一條分開。
+        # hover 游標與底色同 FieldCard——「點卡片看佐證」是同一個手勢，
+        # 兩種卡片不該一種有提示、一種沒有。
+        self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet(
             "QFrame#Card { background: transparent; border: none;"
             " border-bottom: 1px solid %s; border-radius: 0px; }"
+            "QFrame#Card:hover { background: %s; }"
             "QFrame#Card QLabel { background: transparent; border: none; }"
-            % T.DIVIDER)
+            % (T.DIVIDER, T.GREY_SOFT))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
         lay.setSpacing(T.S3)
@@ -946,6 +983,11 @@ class RequirementDetailCard(QFrame):
         head.addWidget(Pill.priority(req.priority))
         head.addWidget(Pill.source(req.source))
         lay.addLayout(head)
+        # 上一筆／下一筆：審一份有 20 條需求的文件時，唯一的移動方式以前是
+        # 「捲回清單、再雙擊下一列」。這裡直接借用使用者已經在 Section 分頁器
+        # 學過的同一個手勢（見 URDTab._pager()），不必重新學一套導覽方式。
+        if len(self.req_ids) > 1:
+            lay.addWidget(self._build_pager())
         lay.addWidget(hline())
 
         # 內容放進一個可重建的容器：切換編輯模式時整段重畫，
@@ -957,6 +999,39 @@ class RequirementDetailCard(QFrame):
         self._lay = lay
         self._build_body()
         self._build_foot()
+
+    # -- pager -----------------------------------------------------------
+    def _build_pager(self) -> QWidget:
+        """跟 `URDTab._pager()` 同一個視覺語言，只是移動的單位換成需求。
+
+        **兩顆按鈕永遠都接訊號**，即使目前就在第一筆／最後一筆——
+        `setEnabled(False)` 已經擋掉了實際點擊，這裡只是不留一顆
+        「看起來能按、其實沒接線」的按鈕（鐵則：寧可少做一個功能，
+        不要多做一個沒接線的功能）。目標索引夾在合法範圍內，
+        真的被點到時（理論上不會，因為已停用）也不會索引越界。
+        """
+        n = len(self.req_ids)
+        w = QWidget(); w.setStyleSheet("background:transparent;")
+        row = QHBoxLayout(w)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(T.S2)
+        row.addStretch(1)
+        pos = QLabel(tr("需求 %d / %d") % (self.index + 1, n))
+        pos.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
+        prev_btn = QPushButton(tr("◀ 上一筆"))
+        prev_btn.setObjectName("Pill")
+        prev_btn.setEnabled(self.index > 0)
+        nxt_btn = QPushButton(tr("下一筆 ▶"))
+        nxt_btn.setObjectName("Pill")
+        nxt_btn.setEnabled(self.index < n - 1)
+        prev_btn.clicked.connect(
+            lambda: self.jump_requested.emit(self.req_ids[max(0, self.index - 1)]))
+        nxt_btn.clicked.connect(
+            lambda: self.jump_requested.emit(self.req_ids[min(n - 1, self.index + 1)]))
+        row.addWidget(pos)
+        row.addWidget(prev_btn)
+        row.addWidget(nxt_btn)
+        return w
 
     # -- body ----------------------------------------------------------
     def _build_body(self):
@@ -1034,7 +1109,9 @@ class RequirementDetailCard(QFrame):
         接任何 slot** —— 點下去毫無反應也不報錯。那正是這個專案自己的鐵則
         「寧可少做一個功能，不要多做一個沒接線的功能」講的情形。
         """
-        foot = QHBoxLayout(); foot.setSpacing(T.S2)
+        # 距離與視覺區隔的理由跟 FieldCard 一模一樣：兩顆同款灰框 Pill
+        # 只隔 8px，語意卻天差地遠（見 FieldCard._build_foot 的說明）。
+        foot = QHBoxLayout(); foot.setSpacing(T.S4)
         self.btn_edit = QPushButton()
         self.btn_edit.setObjectName("Pill")
         self.btn_edit.clicked.connect(self._toggle_edit)
@@ -1061,6 +1138,15 @@ class RequirementDetailCard(QFrame):
         self.btn_confirm.setText(tr("取消確認") if confirmed else tr("標為已確認"))
         self.btn_confirm.setToolTip(
             tr("這條需求我看過了，內容沒問題。按錯了可以再按一次退回。"))
+        # 同 FieldCard：只在 inferred 且未確認時給琥珀色提醒，沿用既有的
+        # 「琥珀 = 請多看一眼」語意，不是額外發明一種顏色。
+        if not confirmed and self.req.source == "inferred":
+            self.btn_confirm.setStyleSheet(
+                "QPushButton { border:1px solid %s; background:%s; color:%s; font-weight:600; }"
+                "QPushButton:hover { background:%s; }"
+                % (T.AMBER_ACCENT, T.AMBER_SOFT, T.AMBER, T.AMBER_SOFT))
+        else:
+            self.btn_confirm.setStyleSheet("")
         self.lb_status.setText(tr("已確認") if confirmed
                                else (tr("已編輯") if self.req.status == ST_EDITED else ""))
         self.lb_status.setStyleSheet(
@@ -1413,6 +1499,7 @@ class URDTab(QWidget):
         self.doc: Optional[URDDocument] = None
         self.current = SECTIONS[0].key
         self.narrow = None            # 目前章節的窄欄，由 _narrow() 建立
+        self._req_cards = {}          # req.id -> RequirementDetailCard，供跳轉/捲動用
         lay = QVBoxLayout(self)
         # margin 收一階（16 -> 12）：省下來的是垂直，而垂直是捲動閱讀的那一軸。
         lay.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
@@ -1559,6 +1646,22 @@ class URDTab(QWidget):
         if self.evidence.isVisible():
             self.evidence.show_evidence(self._last_ev)
 
+    def _goto_requirement(self, rid: str):
+        """需求清單雙擊、或 RequirementDetailCard 的上一筆/下一筆——
+        都要換到 Requirement Detail 章節，並直接捲到那一條需求，
+        不是丟給使用者自己找。"""
+        self.outline.select("req_detail")
+        # `show_section()` 是同步跑完的，但**捲動要等下一輪事件迴圈**：
+        # 卡片剛加進 layout，Qt 還沒跑完 geometry 計算，這時候呼叫
+        # `ensureWidgetVisible()` 量到的位置是舊的。跟 FlowScene.defer()、
+        # PriorityEditor._defer() 同一個理由，不是同一個 bug（鐵則 14 那類）。
+        QTimer.singleShot(0, lambda: self._scroll_to_requirement(rid))
+
+    def _scroll_to_requirement(self, rid: str):
+        c = self._req_cards.get(rid)
+        if c is not None:
+            self.scroll.ensureWidgetVisible(c, 0, T.S3)
+
     # ------------------------------------------------------------------
     def set_document(self, doc: URDDocument, transcript=None):
         """`transcript` 只給佐證面板用：「查無此句」那一組要把 AI 標註的
@@ -1646,19 +1749,26 @@ class URDTab(QWidget):
             # 否則需求描述欄會被四個固定欄擠掉。
             t = RequirementTable(self.doc)
             t.focused.connect(self._focus_evidence)
-            t.row_activated.connect(lambda _rid: self.outline.select("req_detail"))
+            # **以前這裡把 rid 直接丟掉**（`lambda _rid: ...`），雙擊哪一條都只是
+            # 切到 Requirement Detail 章節的最上面——文件一旦有十幾條需求，
+            # 雙擊 REQ-15 卻要自己往下捲過 14 張卡片才找得到它。
+            t.row_activated.connect(self._goto_requirement)
             narrow.addWidget(t)
         elif spec.kind == "requirement_detail":
             if not self.doc.requirements:
                 narrow.addWidget(label(tr("尚未產生任何需求。"), "Faint"))
-            for req in self.doc.requirements:
-                c = RequirementDetailCard(req)
+            req_ids = [r.id for r in self.doc.requirements]
+            self._req_cards = {}
+            for i, req in enumerate(self.doc.requirements):
+                c = RequirementDetailCard(req, req_ids=req_ids, index=i)
                 c.focused.connect(self._focus_evidence)
                 # **這條線以前沒接。** 需求細節被改過之後，完整度統計與
                 # 「尚未儲存」的標記都不會更新 —— 使用者以為存過了。
                 c.changed.connect(self._on_changed)
+                c.jump_requested.connect(self._scroll_to_requirement)
                 narrow.addWidget(c)
                 narrow.addWidget(self._notes("req:%s" % req.id))
+                self._req_cards[req.id] = c
         else:
             for fs in spec.fields:
                 fc = FieldCard(fs, self.doc.field(fs.key), doc=self.doc)

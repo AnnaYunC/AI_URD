@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -285,7 +286,63 @@ def diagnose_paths() -> str:
     return "\n".join(lines)
 
 
+# 執行紀錄的保留筆數。每一次分析會落盤七到十次呼叫的 prompt 與 response，
+# 開發機上實測 289 次執行累積 39MB，而**真實逐字稿比 mock 大得多**。
+# 沒有上限的話它會一直長在使用者的硬碟上（預設就放在 exe 旁邊），
+# 而且裡面是會議的實質內容 —— 那既是磁碟問題也是資料保存問題。
+#
+# 30 次是「查得到最近一個月的問題」與「不要無限成長」之間的取捨：
+# 真的要追更早的紀錄時，那份 .urdproj 本身才是權威資料，runs 只是診斷用。
+RUNS_KEEP_DEFAULT = 30
+
+# 只認「YYYYMMDD_HHMMSS」這種我們自己建立的目錄名。
+# **刪除不可逆，比對條件寧可嚴格**（與 --cleanup 同一個原則）：
+# 使用者可能自己在那個資料夾裡放了東西，那不該被我們清掉。
+_RUN_DIR_RE = re.compile(r"^\d{8}_\d{6}$")
+
+
+def settings_runs_keep() -> int:
+    """目前設定的保留筆數。讀不到設定就用預設值——延遲 import 是因為
+    settings 反過來依賴本模組的 `user_config_dir()`。"""
+    try:
+        from . import settings
+        return int(settings.get("runs_keep", RUNS_KEEP_DEFAULT))
+    except Exception:                                         # noqa: BLE001
+        return RUNS_KEEP_DEFAULT
+
+
+def prune_runs(keep: Optional[int] = None) -> int:
+    """只保留最近 `keep` 次執行紀錄，回傳刪掉幾個。
+
+    刻意在**建立新紀錄的時候**清，而不是在啟動時：那正是資料夾要長大的
+    時刻，也是使用者最不會察覺延遲的時刻（後面接著就是十幾分鐘的 AI 呼叫）。
+
+    任何一步失敗都靜默跳過。清不掉舊紀錄頂多是磁碟多佔一點，
+    **絕不能讓它中斷使用者手上的分析** —— 與 `_auto_cleanup()` 同一條原則。
+    """
+    if keep is None:
+        keep = settings_runs_keep()
+    if keep <= 0:                       # 0 或負數 = 不清理（給不想被刪的人一個出口）
+        return 0
+    base = runs_dir()
+    try:
+        names = [n for n in os.listdir(base)
+                 if _RUN_DIR_RE.match(n) and os.path.isdir(os.path.join(base, n))]
+    except OSError:
+        return 0
+    names.sort()                        # 檔名是時間戳，字典序 == 時間序
+    removed = 0
+    for n in names[:max(0, len(names) - keep)]:
+        try:
+            shutil.rmtree(os.path.join(base, n))
+            removed += 1
+        except OSError:
+            continue                    # 檔案被佔用之類的，下次再清
+    return removed
+
+
 def new_run_dir() -> str:
+    prune_runs()
     d = os.path.join(runs_dir(), datetime.now().strftime("%Y%m%d_%H%M%S"))
     os.makedirs(d, exist_ok=True)
     return d
@@ -296,14 +353,17 @@ def new_run_dir() -> str:
 _BAD_FILENAME = set('\\/:*?"<>|')
 
 
-def _safe_filename(text: str, limit: int = 60) -> str:
+def safe_filename(text: str, limit: int = 60) -> str:
+    """把任意文字收斂成合法檔名片段。**公開函式** —— Intake Form
+    （`core/intake.py`）跟 `Project.default_filename()` 共用同一套規則，
+    避免兩份文件類型的檔名安全化邏輯各自維護、遲早不一致。"""
     out = "".join(" " if (ch in _BAD_FILENAME or ord(ch) < 32) else ch
                   for ch in str(text or ""))
     out = "_".join(out.split())               # 連續空白收成一個底線
     return out.strip("._")[:limit]
 
 
-def _unique_path(path: str) -> str:
+def unique_path(path: str) -> str:
     """檔名已存在就加 `_2`、`_3`。
 
     **不可以直接覆蓋。** 兩場不同的訪談在同一天、標題又相近時，
@@ -354,11 +414,11 @@ class Project:
         date = "".join(ch for ch in str(m.date or "") if ch.isdigit())[:8]
         if len(date) != 8:
             date = datetime.now().strftime("%Y%m%d")
-        name = _safe_filename(m.title) or _safe_filename(m.urd_id) or "Untitled"
+        name = safe_filename(m.title) or safe_filename(m.urd_id) or "Untitled"
         return "URD_%s_%s%s" % (date, name, PROJECT_EXT)
 
     def save(self, path: Optional[str] = None) -> str:
-        path = path or self.path or _unique_path(
+        path = path or self.path or unique_path(
             os.path.join(workspace_dir(), self.default_filename()))
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:

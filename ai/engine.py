@@ -380,6 +380,12 @@ class PipelineWorker(QObject):
             # 可寫資料一律走 user_dir()（鐵則 8），但使用者只會去程式旁邊找。
             self.log.emit("info", "執行紀錄（不在程式目錄，按下方「開啟執行紀錄」）：%s"
                           % self.run_dir)
+            # 保留上限要講出來。靜默刪掉舊紀錄的話，之後有人回頭找上個月那一次
+            # 會以為是程式弄丟了；講一句就知道那是設計，而且知道去哪裡改。
+            _keep = proj.settings_runs_keep()
+            if _keep > 0:
+                self.log.emit("info", "只保留最近 %d 次執行紀錄（settings.json 的 runs_keep）"
+                              % _keep)
             self.run_dir_ready.emit(self.run_dir)
             self.provider.start()
             doc = URDDocument.blank(self.meta)

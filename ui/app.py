@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 from core.i18n import tr
@@ -15,6 +16,8 @@ from PyQt5.QtWidgets import (QAction, QFileDialog, QFrame, QHBoxLayout, QLabel,
 from ai.engine import PipelineWorker
 from ai.provider import build as build_provider
 from core import i18n, settings
+from core import intake as intake_mod
+from core.intake import INTAKE_EXT, build_urd_seed
 from core.project import Project, workspace_dir
 from core.schema import Meta
 from core.transcript import TranscriptDoc
@@ -23,12 +26,13 @@ from .tab_analysis import AnalysisTab
 from .tab_transcript import TranscriptTab
 from .tab_urd import URDTab
 from .w_export import ExportPage
+from .w_intake import IntakeFormPage
 from .w_processing import ProcessingPage
 from .w_terms import TermsDialog
 from .w_upload import UploadPage
 from .widgets.common import ElidedLabel, hline, label
 
-PAGE_UPLOAD, PAGE_PROCESSING, PAGE_WORKBENCH = 0, 1, 2
+PAGE_UPLOAD, PAGE_PROCESSING, PAGE_WORKBENCH, PAGE_INTAKE = 0, 1, 2, 3
 
 
 class TopBar(QFrame):
@@ -136,6 +140,9 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.provider_kind = provider_kind
         self.project: Optional[Project] = None
+        # "urd" | "intake" | ""：Save / New / Open 要知道目前手上是哪一種
+        # 文件才能分派到對的存檔邏輯——兩者的資料結構完全不同（core/intake.py）。
+        self.active_kind = ""
         self.thread: Optional[QThread] = None
         self.worker: Optional[PipelineWorker] = None
         self.setWindowTitle("URD Studio")
@@ -177,11 +184,16 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.upload = UploadPage()
         self.upload.start_requested.connect(self.start_pipeline)
+        self.upload.switch_to_intake.connect(lambda: self._enter_intake())
         self.processing = ProcessingPage()
         self.processing.cancel_requested.connect(self._cancel)
         self.processing.open_requested.connect(lambda: self._goto(PAGE_WORKBENCH))
         self.workbench = self._build_workbench()
-        for w in (self.upload, self.processing, self.workbench):
+        self.intake = IntakeFormPage()
+        self.intake.switch_to_urd.connect(lambda: self._goto(PAGE_UPLOAD))
+        self.intake.changed.connect(self._on_intake_changed)
+        self.intake.build_urd_requested.connect(self._start_urd_from_intake)
+        for w in (self.upload, self.processing, self.workbench, self.intake):
             self.stack.addWidget(w)
         rl.addWidget(self.stack, 1)
         self.setCentralWidget(root)
@@ -247,7 +259,17 @@ class MainWindow(QMainWindow):
         self.thread.start()
 
     def _on_terms_proposed(self, candidates):
-        """worker 在等這個回覆，無論使用者按什麼都必須呼叫 set_terms 喚醒它。"""
+        """worker 在等這個回覆，無論使用者按什麼都必須呼叫 set_terms 喚醒它。
+
+        這一關卡在 8 步驟裡的第 2 步——使用者按下 Start Analysis 後心裡想的
+        是「離開座位等 10-20 分鐘」，但 pipeline 幾乎立刻就會停在這裡等人。
+        如果視窗當下不是最上層焦點，代表使用者很可能已經離開；
+        `QApplication.alert()` 讓工作列圖示閃爍，是不需要任何新相依、
+        跨平台都有效的最低成本提醒（Slack / VSCode 等待使用者回應時是同一招）。
+        """
+        if not self.isActiveWindow():
+            from PyQt5.QtWidgets import QApplication
+            QApplication.alert(self, 0)
         dlg = TermsDialog(candidates, self)
         try:
             dlg.exec_()
@@ -331,6 +353,7 @@ class MainWindow(QMainWindow):
                         doc.meta.location, doc.meta.date) if x))
         self.top.btn_save.setVisible(True)
         self.top.btn_new.setVisible(True)
+        self.active_kind = "urd"
         self._on_tab_changed(0)
         return failed
 
@@ -345,6 +368,10 @@ class MainWindow(QMainWindow):
         self._fit_tab_corner()
 
     def _on_tab_changed(self, _index: int):
+        # 確認度統計是本地決定性計算，不快取；使用者可能在 URD 分頁編輯完
+        # 才切過來，這裡是唯一保證「看到的數字是最新的」的地方。
+        if self.tabs.currentWidget() is self.tab_export:
+            self.tab_export.refresh_confirmation()
         # 兩顆側欄開關只在 URD 分頁有意義；別的分頁沒有 Outline / Evidence，
         # 留著會讓人以為按了沒反應。
         strip = getattr(self.tab_urd, "summary", None)
@@ -438,16 +465,29 @@ class MainWindow(QMainWindow):
         rebuild_window(self, factor)
 
     def _open(self):
-        """開啟既有的 .urdproj。
+        """開啟既有的 .urdproj 或 .intakeform。
 
         一次分析要跑十幾分鐘且會耗用 t-Genie 額度，結果必須能重複開啟檢視與續編，
-        不能只存在於當次的程式生命週期裡。
+        不能只存在於當次的程式生命週期裡。Intake Form 沒有 AI 呼叫成本，
+        但同一個道理：War Room Team 沒填完，隔天要能接著填。
         """
-        if not self._confirm_discard(tr("目前的變更尚未儲存，確定要開啟另一個專案？")):
+        if not self._confirm_discard(tr("目前的變更尚未儲存，確定要開啟另一個檔案？")):
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, tr("開啟 URD 專案"), workspace_dir(), "URD Project (*.urdproj)")
+            self, tr("開啟"), workspace_dir(),
+            "URD Project (*.urdproj);;Intake Form (*.intakeform)")
         if not path:
+            return
+        if os.path.splitext(path)[1].lower() == INTAKE_EXT:
+            try:
+                form = intake_mod.load(path)
+            except Exception as e:                              # noqa: BLE001
+                QMessageBox.warning(self, tr("無法開啟"),
+                                    "%s\n\n%s: %s" % (path, type(e).__name__, e))
+                return
+            self.processing.reset()
+            self.processing.append_log("info", tr("已開啟 Intake Form：%s") % path)
+            self._enter_intake(form, path)
             return
         try:
             project = Project.load(path)
@@ -462,13 +502,21 @@ class MainWindow(QMainWindow):
         self._goto(PAGE_WORKBENCH)
 
     def _confirm_discard(self, message: str) -> bool:
-        if not (self.project and self.project.dirty):
+        dirty = bool(self.project and self.project.dirty) or \
+            bool(self.active_kind == "intake" and self.intake.dirty)
+        if not dirty:
             return True
         r = QMessageBox.question(self, tr("尚未儲存"), message,
                                  QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         return r == QMessageBox.Yes
 
     def _save(self):
+        if self.active_kind == "intake":
+            path = self.intake.save()
+            self.top.btn_save.setText("Save")
+            self.top.title.setText(self.intake.form.meta.title or tr("Intake Form"))
+            self.processing.append_log("info", tr("已儲存：%s") % path)
+            return
         if not self.project:
             return
         path = self.project.save()
@@ -479,10 +527,49 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard(tr("目前的變更尚未儲存，確定要開始新的分析？")):
             return
         self.project = None
+        self.active_kind = ""
+        self.intake.new_form()
         self.top.btn_save.setVisible(False)
         self.top.btn_new.setVisible(False)
         self.top.title.setText("")
         self._goto(PAGE_UPLOAD)
+
+    # -- Intake Form -------------------------------------------------------
+    def _enter_intake(self, form=None, path: str = ""):
+        """切到 Intake Form 頁。
+
+        `form` 為 None 時**不重置**——這是從 Upload 頁的切換鈕過來的路徑，
+        使用者可能已經填了一半又切去看 URD 那邊，切換頁面不該把資料清掉。
+        真正要「開始一份新的 Intake Form」的路徑是 `_new()`，
+        那裡會明確呼叫 `self.intake.new_form()`。
+        """
+        if form is not None:
+            self.intake.load_form(form, path)
+        self.active_kind = "intake"
+        self.top.title.setText(self.intake.form.meta.title or tr("Intake Form"))
+        self.top.btn_save.setVisible(True)
+        self.top.btn_new.setVisible(True)
+        self._goto(PAGE_INTAKE)
+
+    def _on_intake_changed(self):
+        if self.active_kind == "intake":
+            self.top.btn_save.setText("Save *")
+
+    def _start_urd_from_intake(self, form):
+        """Intake Form 到 URD 的單向橋樑（見 core/intake.build_urd_seed）。
+
+        不經過 AI pipeline：Intake Form 的內容已經是結構化資料，
+        直接組成一份「未經訪談確認」的 URD 草稿最快，也最誠實——
+        跑一次 AI 呼叫只會讓使用者多等，卻不會讓這些欄位變得更可信。
+        """
+        doc = build_urd_seed(form)
+        self.project = Project(doc=doc, transcript=TranscriptDoc())
+        self.processing.reset()
+        self.processing.append_log(
+            "info",
+            tr("已從 Intake Form %s 建立 URD 草稿（未經訪談確認）。") % form.meta.intake_id)
+        self._load_project()
+        self._goto(PAGE_WORKBENCH)
 
     # -- navigation ------------------------------------------------------
     def _goto(self, page: int):

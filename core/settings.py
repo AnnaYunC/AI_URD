@@ -39,6 +39,10 @@ DEFAULTS: Dict[str, Any] = {
     # 寫不進去（Program Files、共用磁碟）時 `project.runs_dir()` 會自動
     # 退回 user_dir()，不會讓程式在使用者端拋 PermissionError。
     "runs_in_program_dir": True,
+    # 保留幾次執行紀錄。每次分析會落盤七到十次呼叫的 prompt/response，
+    # 沒有上限的話會一直長在使用者硬碟上（見 project.RUNS_KEEP_DEFAULT）。
+    # 設成 0 代表不清理 —— 要保留完整歷程的人有一個明確的出口。
+    "runs_keep": 30,
 }
 
 

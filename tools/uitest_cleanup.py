@@ -286,12 +286,60 @@ def test_auto_cleanup():
           "隨程式散佈的設定檔預設是開的", str(shipped.get("auto_delete_conversations")))
 
 
+def test_prune_runs():
+    """執行紀錄的保留上限。**這是專案裡第二個會刪檔案的功能**，
+    所以跟對話清理放在同一支驗收裡：判準一樣是「寧可少刪，絕不誤刪」。
+
+    實測背景：開發機幾天內累積 289 次執行 = 39MB，而真實逐字稿比 mock 大
+    得多。沒有上限的話它會一直長在使用者硬碟上（預設就放在 exe 旁邊），
+    而且內容是會議的實質文字。
+    """
+    import shutil
+    import tempfile
+    from core import project as proj
+
+    print("\n[執行紀錄的保留上限]")
+    tmp = tempfile.mkdtemp()
+    orig_runs_dir = proj.runs_dir
+    try:
+        runs = ["2026090%d_12%02d00" % (d, i) for d in range(1, 4) for i in range(4)]
+        for n in runs:
+            os.makedirs(os.path.join(tmp, n), exist_ok=True)
+        # 使用者自己放在同一個資料夾裡的東西，一個都不能碰
+        os.makedirs(os.path.join(tmp, "我自己的筆記"), exist_ok=True)
+        os.makedirs(os.path.join(tmp, "20260901"), exist_ok=True)   # 格式不完整
+        open(os.path.join(tmp, "notes.txt"), "w").close()
+
+        proj.runs_dir = lambda: tmp
+        removed = proj.prune_runs(keep=5)
+        left = sorted(n for n in os.listdir(tmp) if proj._RUN_DIR_RE.match(n))
+        check(removed == len(runs) - 5, "只刪超出上限的部分", "刪了 %d 個" % removed)
+        check(left == sorted(runs)[-5:], "**留下來的是最新的那幾次**", str(left))
+        check(os.path.isdir(os.path.join(tmp, "我自己的筆記")),
+              "使用者自己的資料夾沒被碰")
+        check(os.path.isfile(os.path.join(tmp, "notes.txt")), "使用者自己的檔案沒被碰")
+        check(os.path.isdir(os.path.join(tmp, "20260901")),
+              "**名字對不上格式的目錄不刪**（刪除不可逆，比對條件寧可嚴格）")
+
+        before = len(os.listdir(tmp))
+        check(proj.prune_runs(keep=0) == 0 and len(os.listdir(tmp)) == before,
+              "runs_keep=0 時完全不動手（想保留完整歷程的人有出口）")
+
+        proj.runs_dir = lambda: os.path.join(tmp, "不存在的資料夾")
+        check(proj.prune_runs(keep=3) == 0,
+              "目錄不存在時安靜回 0，不拋例外（清不掉舊紀錄不該中斷分析）")
+    finally:
+        proj.runs_dir = orig_runs_dir
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     test_pick()
     test_old_offset_would_miss()
     test_confirm_is_in_place()
     test_log_sink()
     test_auto_cleanup()
+    test_prune_runs()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

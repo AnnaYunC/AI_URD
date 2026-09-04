@@ -585,8 +585,8 @@ def test_filename(project):
     check(project.doc.meta.title.split()[0] in name,
           "**檔名裡看得到專案名稱**（舊版只有一串識別碼）", name)
 
-    from core.project import _safe_filename
-    bad = _safe_filename('a/b:c*d?e"f<g>h|i')
+    from core.project import safe_filename
+    bad = safe_filename('a/b:c*d?e"f<g>h|i')
     check(not any(ch in bad for ch in '\\/:*?"<>|'),
           "Windows 不允許的字元都被拿掉", bad)
 

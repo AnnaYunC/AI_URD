@@ -170,6 +170,52 @@ def local_coverage(doc: URDDocument) -> int:
     return int(round(100.0 * sum(ratios) / len(ratios)))
 
 
+@dataclass
+class ConfirmStat:
+    """匯出前該不該複核，複核了多少——**不是**「每一格都要按確認」。
+
+    已經逐字對到訪談原文的 extracted 欄位本身就有可驗證的引文撐著，
+    要求使用者連那種欄位都逐一按確認鍵，只會讓「確認」這個動作失去意義
+    （§0.2「可用性 > 功能完整性」：一個逼死使用者的守門機制，
+    價值是負的）。真正該花時間看的只有兩種東西：AI **推導**出來的內容
+    （逐字稿沒有明講）、以及**只有參考文件佐證**、沒有訪談背書的內容
+    （§11.5：文件講的是現況，不是有人要求要改成什麼）。這兩種才是
+    「AI 可能講錯或講得不夠準」的地方，把守門收斂到這個子集，
+    分母才不會大到讓使用者乾脆放棄。
+    """
+    at_risk: int = 0
+    reviewed: int = 0
+
+    @property
+    def rate(self) -> int:
+        return int(round(100.0 * self.reviewed / self.at_risk)) if self.at_risk else 100
+
+
+def confirmation_needed_stats(doc: URDDocument) -> ConfirmStat:
+    st = ConfirmStat()
+
+    def _bump(source: str, status: str, doc_only: bool):
+        if not (doc_only or source == SRC_INFERRED):
+            return
+        st.at_risk += 1
+        if status in (ST_CONFIRMED, ST_EDITED):
+            st.reviewed += 1
+
+    for spec in SECTIONS:
+        for fs in spec.fields:
+            f = doc.fields.get(fs.key)
+            if f is None or f.is_empty():
+                continue
+            _bump(f.source, f.status, doc.is_document_only(f.evidence))
+
+    for r in doc.requirements:
+        if not r.item.strip():
+            continue
+        _bump(r.source, r.status, doc.is_document_only(r.evidence))
+
+    return st
+
+
 def summary_line(ds: DocStat) -> str:
     n_total = sum(1 for s in ds.sections if s.total > 0)
     line = "%d/%d Sections Filled     %d Extracted · %d Inferred · %d Missing" % (

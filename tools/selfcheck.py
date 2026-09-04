@@ -208,7 +208,7 @@ CHECKS = [
     ("ui/tab_urd.py", "c.changed.connect(self._on_changed)", "需求細節的改動會傳出去"),
     ("core/schema.py", "def is_empty", "只有標題的補充不算空"),
     ("core/project.py", "def default_filename", "專案檔名帶日期與專案名稱"),
-    ("core/project.py", "def _unique_path", "自動命名撞名時不覆蓋舊檔"),
+    ("core/project.py", "def unique_path", "自動命名撞名時不覆蓋舊檔"),
     ("ui/w_export.py", "def _open_data_folder", "Export 頁開得了存放資料的資料夾"),
     ("ui/w_processing.py", "def _open_runs", "Processing 頁開得了執行紀錄"),
     ("ai/engine.py", "def _gap_digest", "P4 拿得到缺口清單，不只是數量"),
@@ -515,6 +515,59 @@ CHECKS = [
     ("AI_CONTEXT_URD_Studio.md", "附件是 evidence 來源，不是 prompt context", "附件的正確接法"),
     ("AI_CONTEXT_URD_Studio.md", "URD 草稿 ＋ 訪談大綱", "無訪談時產出必須降級"),
     ("AI_CONTEXT_URD_Studio.md", "即時錄音（會中）", "即時錄音已決定不做"),
+
+    # --- Intake Form（War Room Team 送 IT 之前的初步需求單）---
+    # 跟附件（§11.5）同一個原則：獨立文件類型，不塞進 URDDocument，
+    # 只靠既有的 Source(kind=document) 機制標「未經訪談確認」，見 core/intake.py。
+    ("core/intake.py", "class IntakeForm", "Intake Form 是獨立的資料結構"),
+    ("core/intake.py", "def build_urd_seed", "Intake Form -> URD 的單向橋樑"),
+    ("core/intake.py", "SRC_KIND_DOCUMENT", "橋樑複用附件的未經訪談確認機制"),
+    ("core/intake.py", "不自動長成需求", "Intake Form 不得產出 Requirement"),
+    ("core/project.py", "def safe_filename", "檔名安全化公開給 Intake Form 共用"),
+    ("config/intake_scope.json", "All TSMC (Global)", "Scope 詞彙表外置"),
+    ("config/intake_pain_point.json", "Unintegrated System", "Pain-Point 詞彙表外置"),
+    ("ui/w_intake.py", "class IntakeFormPage", "Intake Form 頁面"),
+    ("ui/w_intake.py", "switch_to_urd", "任務導向切換，不是身分閘門"),
+    ("ui/w_upload.py", "switch_to_intake", "Upload 頁對稱的切換入口"),
+    ("ui/app.py", "PAGE_INTAKE", "主視窗接上 Intake Form 頁"),
+    ("ui/app.py", "def _start_urd_from_intake", "橋樑接到 UI"),
+    ("export/intake_render.py", "def to_markdown", "Intake Form 匯出"),
+
+    # --- Intake Form 第二輪：Others 自填 / KPI 三點字數限制 / Wish Date 四欄 ---
+    ("core/intake.py", "BACKGROUND_BULLET_LIMIT", "Background 字數建議值集中管理"),
+    ("core/intake.py", "KPI_POINT_LIMIT", "KPI 字數建議值集中管理"),
+    ("core/intake.py", "KPI_POINT_COUNT", "KPI 固定三格，不是清單"),
+    ("core/intake.py", "wish_priority", "Wish Date 拆成四個具體問題"),
+    ("core/intake.py", "approving_manager", "Wish Date 問得到核准主管"),
+    ("ui/w_intake.py", "OTHERS", "Scope / Pain-Point 都有 Others 自填"),
+    ("ui/w_intake.py", "def _build_choice_section", "Others 打勾才出現自填欄"),
+    ("ui/w_intake.py", "def _update_background_hint", "Background 有即時字數提示"),
+    ("ui/w_intake.py", "def _update_counter", "KPI 每點都有即時字數提示"),
+
+    # --- UI/UX review 修復（2026-09-03）---
+    ("core/completeness.py", "class ConfirmStat", "確認度守門只看真正需要複核的內容"),
+    ("core/completeness.py", "def confirmation_needed_stats", "確認度統計函式"),
+    ("ui/w_export.py", "def refresh_confirmation", "Export 頁顯示確認度"),
+    ("ui/w_export.py", "confirmation_needed_stats", "Export 匯出前重新算一次確認度"),
+    ("ui/app.py", "QApplication.alert", "Terms 關卡不是焦點視窗時會閃工作列"),
+    ("ui/tab_urd.py", "def _goto_requirement", "雙擊需求會捲到那一條，不是捲到最上面"),
+    ("ui/tab_urd.py", "def _build_pager", "RequirementDetailCard 有上一筆/下一筆"),
+    ("ui/tab_urd.py", "jump_requested", "需求分頁器接得到跳轉"),
+    ("ui/tab_urd.py", "QFrame#Card:hover", "點欄位卡片看佐證有 hover 提示"),
+    ("ui/widgets/common.py", "FS_XS（11px）升到 FS_SM（13px）", "Pill 徽章字級升級"),
+
+    # --- 出貨體積與磁碟佔用（2026-09-03）---
+    ("URD_Studio.spec", "_UNUSED_QT_BINDINGS", "沒用到的 Qt 綁定被排除"),
+    ("URD_Studio.spec", "_DROP_DLLS", "沒用到的 Qt DLL 被過濾掉"),
+    ("URD_Studio.spec", "KEEP_GRAPHICS_FALLBACK", "圖形後備方案有獨立開關"),
+    ("URD_Studio.spec", "def _drop_binary", "DLL 過濾器存在"),
+    ("URD_Studio.spec", "_KEEP_QT_LOCALES", "Qt 語系檔只留需要的"),
+    ("core/project.py", "def prune_runs", "執行紀錄有保留上限"),
+    ("core/project.py", "_RUN_DIR_RE", "只刪自己建立的執行紀錄目錄"),
+    ("core/project.py", "def settings_runs_keep", "保留筆數只有一個讀取入口"),
+    ("core/settings.py", "runs_keep", "保留筆數可由設定調整"),
+    ("ai/engine.py", "settings_runs_keep", "執行時會講出保留上限，不靜默刪除"),
+    ("tools/uitest_cleanup.py", "def test_prune_runs", "保留上限有回歸測試"),
 ]
 
 
@@ -687,6 +740,45 @@ def _ui_files():
                 yield rel.replace(chr(92), "/")
 
 
+def _contract_no_markdown_in_tooltips():
+    """tooltip / hint 用的字典字面值裡不可以有 `**`。
+
+    `_contract_no_markdown_in_ui` 只掃 `tr(...)` 呼叫，但 2026-09-03 實測踩到
+    的是 `ui/tab_analysis.py` 的 `SUBSCORE_HELP`：一份直接餵給
+    `MiniBar.set_help()` -> `setToolTip()` 的純文字字典，從頭到尾沒有經過
+    `tr()`，於是逃過那條檢查。畫出來是「六大 Section...有多少比例拿到了
+    **訪談**佐證」——星號原樣印在畫面上（實測用 QHelpEvent 直接觸發過）。
+
+    用 AST 抓變數名以 `HELP` / `HINT` 結尾的字典字面值，比對字串常數是否
+    含 `**`。這類字典正是「集中維護 tooltip 內容」的慣用命名，不用字串
+    搜尋是因為 docstring 裡本來就該用星號解釋「為什麼不能這樣寫」。
+    """
+    import ast
+    out = []
+    star = "*" * 2
+    for rel in sorted(_ui_files()):
+        src = _read(rel)
+        try:
+            tree = ast.parse(src)
+        except SyntaxError as e:
+            out.append("%s 解析失敗：%s" % (rel, e))
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if not any(n.upper().endswith(("HELP", "HINT")) for n in names):
+                continue
+            if not isinstance(node.value, ast.Dict):
+                continue
+            for v in node.value.values:
+                if isinstance(v, ast.Constant) and isinstance(v.value, str) \
+                        and star in v.value:
+                    out.append("%s:%d 的 %s 含 Markdown 星號（tooltip 是純文字，"
+                               "不會渲染它）" % (rel, v.lineno, "/".join(names)))
+    return out
+
+
 def _contract_no_model_switch():
     """模型選擇必須保持「不存在」。
 
@@ -803,6 +895,7 @@ CONTRACTS = [
     ("分頁順序與索引", _contract_tab_order),
     ("模型選擇必須維持移除", _contract_no_model_switch),
     ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
+    ("tooltip 字典不得含 Markdown", _contract_no_markdown_in_tooltips),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),

@@ -1,0 +1,10 @@
+{
+  "_comment": "Intake Form 的 Scope 勾選清單。改這個檔就能換成貴部門的用語，不必動程式。使用者仍然可以在畫面上輸入清單以外的值（自訂）。",
+  "options": [
+    "All TSMC (Global)",
+    "Region",
+    "Taiwan",
+    "All HR",
+    "Org Requirement"
+  ]
+}

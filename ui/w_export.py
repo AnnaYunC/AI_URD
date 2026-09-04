@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel
                              QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
                              QWidget)
 
+from core.completeness import confirmation_needed_stats
 from core.project import Project, workspace_dir
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
@@ -66,7 +67,7 @@ class ExportPage(QWidget):
             row = QWidget(); row.setStyleSheet("background:transparent;")
             rl = QHBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(T.S3)
             chk = QCheckBox()
-            chk.setChecked(enabled and key in ("html", "md"))
+            chk.setChecked(enabled and key == "docx")
             chk.setEnabled(enabled)
             chk.stateChanged.connect(self._refresh_btn)
             self.checks[key] = chk
@@ -81,6 +82,12 @@ class ExportPage(QWidget):
             col.addWidget(n); col.addWidget(d)
             rl.addLayout(col, 1)
             fl.addWidget(row)
+        # 只針對「真正需要複核」的內容給守門，不是逼使用者對整份文件逐格
+        # 點頭——已經逐字對到訪談原文的欄位不必再確認一次（見
+        # core.completeness.confirmation_needed_stats）。
+        self.lb_confirm = label("", "Faint")
+        self.lb_confirm.setWordWrap(True)
+        fl.addWidget(self.lb_confirm)
         ll.addWidget(fc)
 
         oc, ol = card()
@@ -170,6 +177,23 @@ class ExportPage(QWidget):
                    "真正可以帶去用的是已勾選的「訪談大綱」。"))
         else:
             self.status.setText("")
+        self.refresh_confirmation()
+
+    def refresh_confirmation(self):
+        """更新「需要複核的內容確認了多少」——每次進這頁或文件有異動都要重算，
+        它是本地決定性計算，不快取，成本可忽略。"""
+        if not self.project:
+            self.lb_confirm.setText("")
+            return
+        st = confirmation_needed_stats(self.project.doc)
+        if st.at_risk == 0:
+            self.lb_confirm.setText(tr("沒有 AI 推導或僅文件佐證的內容需要複核。"))
+            self.lb_confirm.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
+            return
+        self.lb_confirm.setText(
+            tr("%d/%d 項 AI 推導或僅文件佐證的內容已確認") % (st.reviewed, st.at_risk))
+        self.lb_confirm.setStyleSheet(
+            "color:%s; font-size:%dpx;" % (T.TEXT_3 if st.reviewed else T.AMBER, T.FS_XS))
 
     def _kw(self) -> dict:
         return {"with_evidence": self.opts["evidence"].isChecked(),
@@ -225,6 +249,18 @@ class ExportPage(QWidget):
     def _export(self):
         if not self.project:
             return
+        # 只在最危險的邊界攔一次：一項都還沒被人看過。部分複核過的情況
+        # 不擋——分數已經顯示在畫面上，要不要先回頭看是使用者的判斷，
+        # 不是每次匯出都跳一次對話框（那樣會變成使用者直接點掉的例行公事）。
+        st = confirmation_needed_stats(self.project.doc)
+        if st.at_risk > 0 and st.reviewed == 0:
+            r = QMessageBox.question(
+                self, tr("尚未複核"),
+                tr("這份文件有 %d 項 AI 推導或僅文件佐證的內容，"
+                   "目前一項都還沒有人確認過。確定要匯出嗎？") % st.at_risk,
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                return
         d = QFileDialog.getExistingDirectory(self, tr("選擇輸出資料夾"), workspace_dir())
         if not d:
             return
