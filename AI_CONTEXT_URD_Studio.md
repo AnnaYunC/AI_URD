@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 494 / 495（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 495 / 496（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -55,6 +55,34 @@ python main.py --provider tgenie --selftest
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04：版本戳記補進視窗標題（同一個坑第二次）
+
+使用者第三次回報「複核數字按了不動」，而且明確說他按的是 To-Be Flow
+Diagram —— 那**確實在待複核名單裡**。我在開發機上把兩條最可疑的路徑都
+測了（`mermaid` 欄位、以及存成 `.urdproj` 再開回來），**兩條都正常**。
+
+追下去發現真正的問題不是那個功能，是**我們沒有辦法確認彼此在講同一版
+程式**：
+
+* `core/version.py` 的 `BUILD` 從早上到現在一直是 `2026-09-03.3`，而
+  今天已經 commit 了十幾次。那個檔案自己的說明就寫著「每次要請使用者
+  拉新版之前就往上加一號」——**我整天都在違反它**。
+* 更關鍵：build 戳記只出現在 pipeline 的 ACTIVITY 與 `--selftest` /
+  `--report` / `--reset-config` 這些 CLI 輸出裡。而「**開啟一份既有的
+  `.urdproj`**」這條路徑一次都不會經過它們——使用者在那個情境下
+  **完全看不到自己跑的是哪一版**。
+
+這正是 `core/version.py` 開頭記錄的那個坑（2026-09-02 為此白跑兩趟），
+只是那次補的是**診斷輸出**，這次露出來的是 **UI 本身**。
+
+修法：`BUILD` 更新為 `2026-09-04.1`，並把戳記放進**視窗標題**
+（`URD Studio · build 2026-09-04.1`）。放標題列的理由：零版面成本、
+每一條路徑都看得到（不必跑 pipeline、不必開終端機）、而且使用者截圖
+回報時會**自動附帶**——不用再請他去查。
+
+> **請使用者拉新版之前，記得把 `BUILD` 往上加。** 這件事沒有自動化，
+> 而漏掉的代價是兩邊對著不同的程式碼討論同一個症狀。
 
 ### 2026-09-04（公司驗收）：儲存格浮字打架、Appendix 缺說明、複核數字看起來不會動
 
@@ -999,7 +1027,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（495 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（496 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -2189,7 +2217,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（495 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（496 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

@@ -146,7 +146,18 @@ class MainWindow(QMainWindow):
         self.active_kind = ""
         self.thread: Optional[QThread] = None
         self.worker: Optional[PipelineWorker] = None
-        self.setWindowTitle("URD Studio")
+        # **版本要在視窗標題上看得到。**
+        #
+        # 2026-09-04：使用者回報「複核數字按了不動」，我在開發機上怎麼測都
+        # 是好的——兩邊其實在討論不同版本的程式，而**沒有任何辦法察覺**：
+        # build 戳記只印在 pipeline 的 ACTIVITY 與 `--selftest` / `--report`
+        # 這些 CLI 輸出裡，而「開啟一份舊的 .urdproj」這條路徑一次都不會
+        # 經過它們。這正是 core/version.py 開頭寫的那個坑（2026-09-02 為此
+        # 白跑兩趟），只是那次補的是診斷輸出，這次補的是 UI 本身。
+        #
+        # 放標題列：零版面成本、每一條路徑都看得到、截圖回報時自動附帶。
+        from core.version import BUILD
+        self.setWindowTitle("URD Studio  ·  build %s" % BUILD)
         # **刻意不經過 `T.sp()`。** 「UI 縮放」調的是控制項與字級大小，不是
         # OS 視窗本身要佔多少螢幕——那是兩件事，內容變大時本來就該靠捲動
         # 吸收（Upload / Export 頁的 QScrollArea、這裡的 URD 中欄都是為了

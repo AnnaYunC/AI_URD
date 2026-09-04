@@ -555,6 +555,7 @@ CHECKS = [
     ("core/schema.py", "公司內部術語與代號", "Glossary 有簡短說明"),
     ("ui/w_export.py", "def _show_pending", "待複核清單是按得到的，不是只放 tooltip"),
     ("ui/w_export.py", "只算這", "「只算這 N 項」寫在看得到的文字裡"),
+    ("ui/app.py", "build %s", "版本戳記在視窗標題上看得到（開舊檔那條路徑也看得到）"),
 
     ("ui/theme.py", '"Microsoft JhengHei", "Noto Sans TC"', "介面以微軟正黑體為第一順位"),
     ("export/render.py", '"Microsoft JhengHei","Noto Sans TC"', "HTML 匯出同一套順序"),
