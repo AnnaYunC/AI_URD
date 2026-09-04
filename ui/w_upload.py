@@ -228,16 +228,38 @@ class UploadPage(QWidget):
         # 刻意放在 TRANSCRIPT 之後而不是之前：訪談逐字稿是主要輸入，
         # 附件是補充。版面順序就是在講這件事。
         ref_head = QHBoxLayout(); ref_head.setSpacing(T.S2)
-        ref_head.addWidget(label("REFERENCE (OPTIONAL)", "Overline"))
+        # **支援格式寫進這個標題本身，不另外加 widget。** 2026-09-04 使用者
+        # 問「能不能吃 PPT/Excel」——一直都可以，只是那份清單掛在按鈕的
+        # tooltip 上，不 hover 就不知道（同一天才因為 AI Analysis 的 ⓘ
+        # 學過一次：hover 才看得到，對使用者而言等於沒有）。
+        #
+        # 但它**不能多佔任何垂直空間**：Upload 頁已經緊到多一行就會把下面
+        # QDateEdit 裡的文字壓到一行都放不下（`tools/uitest_scale.py` 實測，
+        # 加在說明那段會四個級距全 NG，另外拉一個 Faint 標籤放同一列則因為
+        # 字級比 Overline 大、把整列撐高，縮放 1.5 時一樣 NG）。
+        # 併進同一個 QLabel 就完全不增加高度。垂直是稀缺的那一軸（§6.7）。
+        ref_head.addWidget(label("REFERENCE (OPTIONAL) · WORD / EXCEL / PPT / PDF / TXT",
+                                 "Overline"))
         ref_head.addStretch(1)
         self.btn_add_ref = QPushButton(tr("加入參考資料"))
         self.btn_add_ref.setObjectName("Pill")
         self.btn_add_ref.setToolTip(
-            tr("舊 SOP、表單、流程說明。支援 %s") % "、".join(att.ACCEPT))
+            tr("舊 SOP、表單、流程說明。支援 %s。\n"
+               "掃描成圖片的 PDF 讀不到文字，請改附可複製文字的版本。")
+            % "、".join(att.ACCEPT))
         self.btn_add_ref.clicked.connect(self._pick_refs)
         ref_head.addWidget(self.btn_add_ref)
         bl.addLayout(ref_head)
 
+        # **支援格式要看得到，不要只寫在 tooltip 裡。** 2026-09-04 使用者
+        # 問「能不能吃 PPT/Excel」——其實一直都可以，只是那份清單掛在按鈕的
+        # tooltip 上，不 hover 就不知道。同一天才因為 AI Analysis 的 ⓘ
+        # 學過一次：hover 才看得到，對使用者而言等於沒有。
+        #
+        # 這一段維持原本的長度。多一行就會壓垮下面的 QDateEdit（見上面的
+        # 說明），完整副檔名清單與掃描件 PDF 的邊角情況都在按鈕的 tooltip；
+        # 真的踩到掃描件時 `core/attachment.py` 本來就會明確報錯並告訴
+        # 使用者該怎麼辦（§4.4），那才是它該出現的時機。
         self.ref_hint = label(
             tr("參考資料只會被當成佐證來源，不會單獨產生需求。"
                "只有文件佐證的欄位會標示「未經訪談確認」。"), "Faint")
