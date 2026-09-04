@@ -588,10 +588,12 @@ CHECKS = [
     ("tools/uitest_scale.py", "def audit_window_default_size", "有工具在守視窗尺寸不隨縮放變化"),
     ("tools/uitest_scale.py", "def audit_app_font_families", "有工具在守 app 字型候選清單完整"),
 
-    # --- URD -> Intake Form 摘要，反方向的本地映射（2026-09-04）---
-    ("core/intake.py", "def intake_from_urd", "build_urd_seed() 的反方向：URD 分析投影出 Intake Form"),
-    ("ui/w_export.py", "intake_from_urd", "Export 頁可選擇一併輸出 Intake Form 摘要"),
-    ("tools/uitest_editing.py", "def test_intake_from_urd", "有工具在守這個本地映射，含負向控制（scope 不亂猜）"),
+    # --- URD -> Intake Form 摘要：已決定不做，2026-09-04 移除 ---
+    # scope 欄位沒有對應的 URD 資料，要填得出來得動 AI pipeline 的提示詞
+    # 架構；與其上一個「填不滿」的附加產出，使用者決定先不做。這條標記
+    # 守的是「墓碑註解還在」，不是功能還在——完整記錄見
+    # AI_CONTEXT_URD_Studio.md §0.1 2026-09-04。
+    ("core/intake.py", "已決定不做，2026-09-04 移除", "URD->Intake 摘要的移除有留下記錄，不是悄悄消失"),
 ]
 
 

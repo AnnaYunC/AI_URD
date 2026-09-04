@@ -667,54 +667,6 @@ def test_filename(project):
           "**負向控制**：不會是內部識別碼那種帶連字號的格式", stem)
 
 
-def test_intake_from_urd(project):
-    """URD 分析完成後投影出 Intake Form 摘要——`build_urd_seed()` 的反方向
-    （2026-09-04 使用者提出）。純本地映射，這支測試不該碰到任何 AI 呼叫。
-
-    重點不是「每一格都填滿」，是「填得出來的填、填不出來的老實留空」：
-    background/benefit_kpi/pain_points 有結構對得上的 URD 欄位可以映射，
-    scope 沒有（`in_scope` 問的是功能邊界，不是組織/地理範圍），
-    負向控制驗證它真的留空、不是被隨便塞了什麼進去。
-    """
-    print("\n[URD -> Intake Form 摘要（本地映射）]")
-    from core.intake import intake_from_urd, KPI_POINT_COUNT
-    from export.intake_render import to_markdown
-
-    doc = project.doc
-    form = intake_from_urd(doc)
-
-    check(form.meta.title == doc.meta.title, "標題跟著 URD 走", form.meta.title)
-    bg_field = doc.field("background").value
-    check(form.background == [bg_field.strip()],
-          "background 直接搬 URD 的 background 欄位全文")
-
-    kpi_rows = doc.field("business_kpi").value
-    check(len(form.benefit_kpi) == min(len(kpi_rows), KPI_POINT_COUNT),
-          "benefit_kpi 逐列格式化，最多 KPI_POINT_COUNT 列",
-          "%d vs %d" % (len(form.benefit_kpi), len(kpi_rows)))
-    if kpi_rows:
-        check(str(kpi_rows[0][0]) in form.benefit_kpi[0],
-              "**第一列的 Metric 名稱看得到**", form.benefit_kpi[0])
-
-    gap = doc.field("gap_summary").value
-    check(form.pain_points == ([gap.strip()] if gap.strip() else []),
-          "pain_points 搬 gap_summary 全文（會落進 UI 的 Others 欄，不硬套分類）")
-
-    # 負向控制：scope 沒有對應的 URD 欄位，不能用關鍵字瞎猜——
-    # 就算 background/gap_summary 裡出現了「全公司」「海外廠區」這類字眼，
-    # 也不該被解讀成 scope 選項。猜錯比留白更糟（同 §11.5 判準）。
-    check(form.scope == [], "**負向控制**：scope 沒有映射來源，維持空陣列，不猜",
-          str(form.scope))
-    check(form.wish_hris_integration == "" and form.wish_priority == ""
-          and form.approving_manager == "",
-          "**負向控制**：System Wish Date 四欄維持空白（跟 expected_completion_date 同慣例）")
-
-    # 走一次匯出，確認整條路徑（映射 -> render）真的接得起來，不只是資料結構對。
-    md = to_markdown(form)
-    check(form.meta.title in md and (not form.benefit_kpi or form.benefit_kpi[0] in md),
-          "投影結果真的匯得出 Markdown，不是只有資料結構對", md[:60])
-
-
 def main() -> int:
     app = QApplication(sys.argv[:1])
     project = _project()
@@ -738,7 +690,6 @@ def main() -> int:
     test_panel_labels(win)
     test_export_defaults(win)
     test_filename(project)
-    test_intake_from_urd(project)
     win.close()
 
     print()

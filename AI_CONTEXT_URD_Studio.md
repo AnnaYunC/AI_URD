@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 468 / 469（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 466 / 467（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -53,12 +53,38 @@ python main.py --provider tgenie --selftest
 | 逐字稿 ＋ 參考資料 | **URD**，文件佐證的欄位標「未經訪談確認」 | 那些欄位不計入 filled |
 | **只有參考資料** | **URD 草稿 ＋ 訪談大綱** | **0/6 Sections Filled ＋ N 待訪談確認** |
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
-| 訪談逐字稿 + 想要一份 Intake Form 摘要 | **URD**（照常）＋ Export 頁勾選後**額外**投影一份 Intake Form 摘要（本地映射，不呼叫 AI） | 摘要不計分、不影響 URD 本身的完整度 |
-
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
 
-### 2026-09-04（使用者提案）：URD 分析完成後反向投影出 Intake Form
+### 2026-09-04（決定不做）：URD → Intake Form 摘要，程式碼已移除
+
+下面這則是同一天稍早的提案與實作記錄（`intake_from_urd()`，commit
+`75b55a8`）。評估完成後發現：`background`／`benefit_kpi`／`pain_points`
+三格能可靠、完整地本地映射，但 `scope`（All TSMC (Global) / Region /
+Taiwan / All HR / Org Requirement，問的是這次上線的組織／地理範圍）
+**沒有任何 URD 欄位可以對應**——`in_scope` 問的是功能邊界，是另一個
+「Scope」。要填得出來必須改 P1/P3 的提示詞架構，加一個新的擷取目標。
+
+使用者的決定：**與其上線一個「填不滿」的附加產出，不如先不做**，等
+真的要決定值不值得為此改動核心分析提示詞時再一次做完整，不要先做
+一半。已移除的部分：
+
+- `core/intake.py` 的 `intake_from_urd()`（留了一段墓碑註解，含完整
+  理由與「不要加回來的條件」）
+- `ui/w_export.py` 的「Intake Form 摘要」匯出選項
+- 對應的回歸測試 `tools/uitest_editing.py.test_intake_from_urd()`
+- 對應的 selfcheck 標記（改成守「墓碑註解還在」，不是守「功能還在」）
+
+`build_urd_seed()`（Intake→URD，2026-08-30 就有的那個方向）完全不受
+影響，繼續運作。selfcheck 總項目數 469 → 467（拿掉 3 條、加回 1 條）。
+
+> **不要把這個功能加回來，除非同時解決了 `scope` 欄位怎麼填的問題。**
+> 只做「填得動的先填」等於是拿殘缺的自動化交換使用者對這個附加產出的
+> 信任——跟模型選擇（§5.4）被整組移除是同一個判準。真要重新開放這個
+> 討論，先確認「怎麼讓 P1/P3 可靠地問出組織/地理範圍」，不要只把程式
+> 加回來。
+
+### 2026-09-04（使用者提案，已於上方決定不做）：URD 分析完成後反向投影出 Intake Form
 
 使用者的原話：「起初加上這個功能，我是想說一樣透過 user 上傳逐字稿，
 讓 AI 自動填完 Intake Form……我認為這個沒有很難的原因，是因為我們本來
@@ -708,7 +734,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（469 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（467 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1898,7 +1924,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（469 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（467 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -2109,7 +2135,7 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | **內文可讀性** | 真行距（rich text）＋ 閱讀字級 `FS_READ` ＋ 行寬上限置中 ＋ 框線只留給要注意的狀態 ＋ 佐證面板可收合（§6.1、§6.4、§6.5）。使用者回報「三窗格讓中間不易閱讀」的處理結果 |
 | **版面帳與白色頁面** | 垂直 chrome 200 → 122px（統計條併進分頁列）＋ 閱讀欄是一張白紙、紙寬與行寬分家（灰底 32% → 15%）＋ 七節同寬 ＋ 分頁器移到標題列右端（§6.5b、§6.7、§6.9） |
 | **三個互動 bug** | 點文字沒反應（可選取的 QLabel 吃掉事件）、換章節版面跳、Priority 下拉點不到。各自都有負向控制驗過（§8） |
-| **Intake Form** | `core/intake.py` + `ui/w_intake.py` + `export/intake_render.py`，War Room Team 送 IT 前的初步需求單。跟 URD 之間有兩條各自單向的橋樑：`build_urd_seed()`（Intake→URD 草稿）與 `intake_from_urd()`（URD 分析完成後本地映射出摘要，2026-09-04 新增）。**填單頁面本身還沒有專屬驗收**，見 §0.1 2026-09-04 |
+| **Intake Form** | `core/intake.py` + `ui/w_intake.py` + `export/intake_render.py`，War Room Team 送 IT 前的初步需求單，`build_urd_seed()` 單向橋樑轉 URD 草稿。**填單頁面本身還沒有專屬驗收**，見 §0.1 2026-09-04。反方向（URD→Intake 摘要）評估過、程式碼已移除，見 §0.1 2026-09-04「決定不做」條目 |
 | **執行紀錄保留上限** | `core/project.prune_runs()`，`settings.runs_keep` 預設 30（§0.1 2026-09-04） |
 | **匯出前複核守門** | `core/completeness.confirmation_needed_stats()`，只在「一項都還沒確認」時攔（§0.1 2026-09-04） |
 | **語言選單誠實化** | `core/i18n.available()` 只列真的有翻譯的語言，空骨架檔（0% 翻譯）不再誤導使用者（§0.1 2026-09-04） |
@@ -2230,16 +2256,6 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
    但 P2 是收斂步驟，本地無法預先知道 AI 會不會這樣做，所以這裡退而
    求其次先做提示詞禁令 + 事後標記，跟 `pain_points`／`to_be_wants`
    那條可以完全本地擋不同）。
-13. **要讓 `intake_from_urd()` 也能填出 `scope`，得先動提示詞**
-   （2026-09-04，`core/intake.py` 的 `intake_from_urd()` 開發過程中確認）
-   Intake Form 的 `scope`（All TSMC (Global) / Region / Taiwan / All HR /
-   Org Requirement）問的是「這次上線的組織/地理範圍」，URD 目前**沒有
-   任何欄位**問到這件事——`in_scope` 問的是功能邊界，是另一個「Scope」。
-   現況是刻意留空、不用關鍵字瞎猜。要填得出來，得在 P1（或 P3b/P3c）的
-   提示詞加一個新的擷取目標，把「這個系統要開放給哪個範圍的人/廠區用」
-   當成一類事實明確問出來——**這會動到 AI pipeline 的提示詞架構**，
-   要先確認值不值得為了 Intake Form 這個附加產出去改動核心分析提示詞，
-   再決定要不要做。
 
 ## 11. 產品定位與輸入邊界（2.x vs 3.0）
 
