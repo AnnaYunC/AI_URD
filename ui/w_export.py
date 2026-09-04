@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel
                              QWidget)
 
 from core.completeness import confirmation_needed_stats
-from core.project import Project, workspace_dir
+from core.project import Project, readable_stem, workspace_dir
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
@@ -265,7 +265,12 @@ class ExportPage(QWidget):
         if not d:
             return
         doc: URDDocument = self.project.doc
-        base = doc.meta.urd_id
+        # 易讀檔名，跟 `.urdproj` 同一套規則（`URD_20260902_專案名稱`）——
+        # 以前這裡直接用 `doc.meta.urd_id`，匯出的檔案叫
+        # `URD-101454A5.html` 這種內部識別碼，跟 2026-09-02 早就修過的
+        # `.urdproj` 檔名問題一模一樣，只是當時漏了匯出這條路徑
+        # （2026-09-04 使用者回報）。
+        base = readable_stem(doc.meta)
         written = []
         try:
             if self.checks["html"].isChecked():
@@ -308,7 +313,8 @@ class ExportPage(QWidget):
             return
         p, _ = QFileDialog.getSaveFileName(
             self, tr("匯出訪談大綱"),
-            os.path.join(workspace_dir(), "%s_outline.md" % self.project.doc.meta.urd_id),
+            os.path.join(workspace_dir(),
+                        "%s_outline.md" % readable_stem(self.project.doc.meta)),
             "Markdown (*.md)")
         if p:
             _write(p, render.to_outline_markdown(self.project.doc))

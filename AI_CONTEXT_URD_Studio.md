@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 454 / 455（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 465 / 466（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -56,6 +56,87 @@ python main.py --provider tgenie --selftest
 
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04（公司驗收）：六個小問題
+
+使用者實際操作後回報六項，逐一追出根因並修掉：
+
+| 回報 | 一句話根因 |
+|---|---|
+| 「N 則引用查無此句」跟 Extracted/Inferred 讀起來不一致 | 標籤混了英文短詞與中文長句 + 數字 |
+| 匯出檔名想要易讀 | 匯出那條路徑漏套用 2026-09-02 已經修過的 `.urdproj` 命名規則 |
+| 上一筆/下一筆跳轉沒對齊 REQ-03 標題 | `ensureWidgetVisible()` 只做最小捲動，不是捲到頂端 |
+| UI 縮放會直接放大視窗本身 | `resize()`/`setMinimumSize()` 誤套 `T.sp()`，縮放推高 minimumSize 下限 |
+| 程式的中文字跟 Export 的字看起來不一樣 | `app.setFont()` 的候選字型清單其實只取了第一個就 `break` |
+| AI Analysis 的 ⓘ 沒有跳出說明 | 熱區只有 12x19px，不是 tooltip 機制壞了 |
+
+**標籤改成「Unverified」**（`ui/tab_urd.py` FieldCard）：跟 `Extracted` /
+`Inferred` / `Missing` 同一種不帶數字的英文短詞風格。**刻意不用
+「Inferred」或任何「推論」字樣**——那是 `Field.source` 的專有值，混用
+會讓兩套詞彙互相污染，§4.2a 早有定案（那次也是使用者連續問了三次才
+定案的用語，這次不重蹈覆轍）。則數保留在 tooltip，佐證面板本身（列
+`cited()`/`unverified()`）的設計完全不動。
+
+**匯出檔名改用 `core.project.readable_stem()`**：`ui/w_export.py` 原本
+直接拿 `doc.meta.urd_id` 當檔名主體（`URD-101454A5.html` 這種內部識別
+碼），跟 2026-09-02 就修過的 `.urdproj` 檔名問題一模一樣，只是當時只
+改了存檔路徑，匯出路徑漏掉了。抽出 `readable_stem(meta)` 給兩條路徑
+共用（`URD_20260902_專案名稱`），以後只需要改一個地方。
+
+**需求跳轉改成精確捲動到卡片頂端**（`URDTab._scroll_to_requirement()`）：
+`ensureWidgetVisible()` 是「最小捲動到看得見就好」，卡片可能停在
+viewport 中段。改成直接算卡片在 `editor_holder`（可捲動內容）裡的絕對
+Y 座標，`verticalScrollBar().setValue()` 直接定位，讓標題貼齊上緣
+（留 `T.S3` 邊距），跟換整個 Section 時「捲軸重置為 0」的對齊觀感一致。
+
+**視窗預設尺寸不再隨 UI 縮放變化**（`ui/app.py` `MainWindow.__init__`）：
+`self.resize(T.sp(1440), T.sp(900))` / `self.setMinimumSize(T.sp(1100),
+T.sp(700))` 改成不經過 `sp()` 的固定值。UI 縮放調的是控制項與字級大小，
+不是 OS 視窗要佔多少螢幕——那是兩件事，以前套 `sp()` 的後果是縮放每
+調高一階，`setMinimumSize()` 的下限就跟著變大，`rebuild_window()` 想用
+`setGeometry(舊視窗尺寸)` 還原使用者原本的視窗大小，卻被 Qt 強制夾到
+新的（更大的）下限，畫面上看起來就是「調縮放，視窗自己被放大」。
+
+**這個修法引爆了一個被視窗自動變大蓋住十天的舊 bug**：Processing 頁的
+8 個步驟列表（`ui/w_processing.py` 的 `rail`）沒有捲動保護，縮放 1.5
+時視窗不再自動變大，`tools/uitest_scale.py` 立刻抓到「高 25 < 一行
+30」——8 個步驟擠在固定高度的視窗裡被壓扁。跟 Upload / Export 頁同一個
+解法：包一層 `QScrollArea`，內容用完整高度渲染，放不下就捲動，不是被
+壓扁。**這正是這一類「視窗自動變大」修法最危險的地方**：它會不聲不響
+地讓其他頁面「看起來沒問題」，直到有一天真的把它拿掉。
+
+**app 字型改用 `QFont.setFamilies()`**（新增 `ui/theme.app_font()`，
+`main.py` 與 `ui/app.py` 的 `rebuild_window()` 共用）：原本的寫法是
+
+```python
+for name in ("Noto Sans TC", "Microsoft JhengHei", "PingFang TC", ...):
+    f.setFamily(name)
+    break
+```
+
+`break` 在第一輪就跳出，等於 `f.setFamily("Noto Sans TC")`——多數
+Windows 機器沒裝這套字型（Google Font，不隨系統或 Office 附帶），Qt
+找不到就退回它自己的預設替代字型，**不是清單裡的下一個候選**。QSS 的
+`font-family` 屬性本來就會正確依序 fallback，於是同一個 app 裡吃 QSS
+的元件（例如 Export 預覽用的 `to_qt_preview`）跟吃這個 `QFont` 物件的
+元件字型不一樣，使用者拿去跟匯出的 HTML（在瀏覽器裡渲染，字型
+fallback 從來沒壞過）一比，自然覺得「工具的字跟 Export 的字不一樣」。
+`setFamilies()`（Qt 5.13+）才是做「依序找第一個裝了的字型」該用的 API。
+
+**AI Analysis 的 ⓘ 圖示放大熱區**（`ui/widgets/common.py` `MiniBar`）：
+實測它的自然 sizeHint 只有 12x19px——不是 tooltip 機制壞了（hover 到
+旁邊的標題文字或整條分數橫條一樣看得到說明，`set_help()` 三個 widget
+都掛了 tooltip），是熱區小到滑鼠很容易略過。改成固定 20x20（隨縮放）、
+置中對齊、加大字級，並換成 `Qt.WhatsThisCursor` 讓使用者移過去就知道
+「這裡有東西」。
+
+驗證：`compileall`、`selfcheck` 465/466（唯一 NG 是既有的「文件同步」
+已知例外）、`uitest_editing`（含新增的 `test_requirement_scroll_alignment`
+與擴充的 `test_filename`，都含負向控制）、`uitest_scale`（新增
+`audit_window_default_size()` 與 `audit_app_font_families()`，兩者都
+做過負向控制：把視窗尺寸改回套 `sp()`、把字型改回單一 `setFamily()`，
+確認真的會叫）、其餘 uitest 全套、`shoot.py` 14 張，全部在本機重新跑過
+一次，全部通過。
 
 ### 2026-09-04（打包前稽核）：語言選單誠實化、需求卡片補標記、匯出頁尾聲明
 
@@ -585,7 +666,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（455 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（466 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1775,7 +1856,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（455 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（466 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1992,6 +2073,7 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | **語言選單誠實化** | `core/i18n.available()` 只列真的有翻譯的語言，空骨架檔（0% 翻譯）不再誤導使用者（§0.1 2026-09-04） |
 | **需求卡片的未經訪談確認標記** | `RequirementDetailCard` 補上跟 `FieldCard` 一樣的 `is_document_only()` 判定（§0.1 2026-09-04）。**`RequirementTable` 清單視圖還沒補**，見 §10 |
 | **匯出頁尾的語言誠實聲明** | `export/render.footer_text()`，`output_lang` 非 zh-TW 時提醒版面標籤仍是繁中（§0.1 2026-09-04）。**export/ 完整在地化仍是待辦**，見 §10 第 5 項 |
+| **公司驗收六項** | Unverified 標籤、匯出檔名易讀化（`readable_stem`）、需求跳轉捲動對齊、視窗尺寸不隨 UI 縮放變化、app 字型 `setFamilies()`、AI Analysis ⓘ 熱區放大（§0.1 2026-09-04）。Processing 頁順帶補了缺的捲動保護 |
  
 ### 待辦
  

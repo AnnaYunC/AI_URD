@@ -17,7 +17,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import QApplication
 
 from ui import theme
@@ -258,12 +257,7 @@ def main() -> int:
     theme.apply_scale(settings.get("ui_scale", 1.0))
     i18n.set_language(settings.get("ui_lang", "zh-TW"))
 
-    f = QFont()
-    for name in ("Noto Sans TC", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC"):
-        f.setFamily(name)
-        break
-    f.setPixelSize(theme.FS_MD)
-    app.setFont(f)
+    app.setFont(theme.app_font())
     app.setStyleSheet(theme.qss())
 
     from ui.app import build_window

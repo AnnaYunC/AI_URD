@@ -348,8 +348,14 @@ def test_evidence_grouping(win, app):
     f.evidence = items
     card = FieldCard(fs, f, doc=doc)
     app.processEvents()
-    pills = [lb.text() for lb in card.findChildren(QLabel) if "查無此句" in lb.text()]
-    check(bool(pills), "**欄位卡片上看得到「N 則引用查無此句」**", str(pills))
+    # 2026-09-04：標籤本身改成跟 Extracted/Inferred/Missing 同一種風格的
+    # 短詞「Unverified」，不再把則數寫進標籤文字裡（跟旁邊的英文短詞放
+    # 在一起才不會讀起來不一致）——則數改放 tooltip，這裡驗兩者都在。
+    pills = [lb for lb in card.findChildren(QLabel) if lb.text() == "Unverified"]
+    check(bool(pills), "**欄位卡片上看得到「Unverified」標籤**", str(pills))
+    check(pills and "1" in pills[0].toolTip(),
+          "則數放進 tooltip，不再寫進標籤文字本身（這份測試資料剛好 1 則）",
+          pills[0].toolTip()[:40] if pills else "")
     check("2" in card.lb_ev.text(),
           "佐證則數只算真的佐證（3 則裡只有 2 則算數）", card.lb_ev.text())
     f.evidence = keep
@@ -464,6 +470,63 @@ def test_req_list_edit(win, app):
           "改完的日期寫回 model",
           tb.doc.requirements[0].expected_completion_date)
     check(bool(fired), "而且發出 changed（完整度統計與存檔標記才會更新）")
+
+
+def test_requirement_scroll_alignment(win, app):
+    """跳到某條需求，卡片標題要對齊 viewport 上緣，不是捲到「看得到就好」。
+
+    2026-09-04 使用者回報：按 Requirement Detail 的「上一筆／下一筆」，
+    跳轉之後畫面沒有對齊 REQ-03 的標題，停在片段中間。根因是
+    `ensureWidgetVisible()` 只做最小捲動；改成直接算卡片在可捲動內容裡
+    的絕對 Y 座標，讓標題貼齊上緣（留 `T.S3` 邊距）。
+    """
+    print("\n[需求卡片跳轉：對齊 viewport 上緣]")
+    from PyQt5.QtCore import QPoint
+    from ui import theme as T
+
+    tab = win.tab_urd
+    reqs = tab.doc.requirements
+    if len(reqs) < 2:
+        check(False, "測試資料至少要有兩條需求才驗得出跳轉", str(len(reqs)))
+        return
+    # 這支 fixture 建立的 win 從來沒有真的切到 Workbench 分頁（其他測試
+    # 只驗 styleSheet 字串，不需要真的排版）。量卡片的實際像素位置需要
+    # URD 分頁真的是目前顯示中的那一頁，不然量到的都是 Qt 沒排版過的
+    # 預設尺寸（640x480）。同時縮小視窗高度，確保 6 條需求真的會超出
+    # viewport、非捲不可——不然 mock 資料可能整份都放得下，捲軸的
+    # maximum 是 0，任何 setValue() 都會被 Qt 夾成 0，驗不出對不對齊。
+    from ui.app import PAGE_WORKBENCH
+    win._goto(PAGE_WORKBENCH)
+    win.tabs.setCurrentWidget(tab)
+    win.resize(1440, 500)
+    app.processEvents()
+    tab.show_section("req_detail")
+    app.processEvents()
+
+    target = reqs[-1].id     # 最後一條，通常需要真的捲動才看得到
+    tab._scroll_to_requirement(target)
+    app.processEvents()
+
+    card = tab._req_cards.get(target)
+    check(card is not None, "找得到目標需求的卡片", target)
+    if card is None:
+        return
+    expect = max(0, card.mapTo(tab.editor_holder, QPoint(0, 0)).y() - T.S3)
+    got = tab.scroll.verticalScrollBar().value()
+    # 卡片位置在呼叫當下量、捲動之後再量一次會因為自己剛捲動過而不同，
+    # 所以這裡只驗證「捲動後的位置」與「呼叫當下算出的目標」一致──
+    # 兩次呼叫都是同一個函式、同一個當下，兩者理論上要相等。
+    check(got == expect, "**捲軸位置對齊卡片頂端（含邊距）**，不是隨便捲到看得到",
+          "value=%d expect=%d" % (got, expect))
+
+    # 負向控制：跳去清單第一條，捲軸位置應該明顯不同（不是每次都捲到
+    # 同一個地方，證明真的是照目標卡片算的，不是巧合對上）
+    tab._scroll_to_requirement(reqs[0].id)
+    app.processEvents()
+    got_first = tab.scroll.verticalScrollBar().value()
+    check(got_first != got or got == 0,
+          "**負向控制**：跳到不同需求，捲動位置不會是同一個值",
+          "第一條=%d 最後一條=%d" % (got_first, got))
 
 
 def test_source_bar(win, app):
@@ -590,6 +653,19 @@ def test_filename(project):
     check(not any(ch in bad for ch in '\\/:*?"<>|'),
           "Windows 不允許的字元都被拿掉", bad)
 
+    # 2026-09-04 使用者回報：匯出的檔名（.html/.md/.docx/.pdf…）跟
+    # `.urdproj` 走的是兩套規則——存檔那條路徑 2026-09-02 就修過（改成
+    # `URD_日期_專案名稱`），匯出那條路徑當時漏掉了，還在用
+    # `doc.meta.urd_id` 這種內部識別碼。兩者現在共用同一個
+    # `core.project.readable_stem()`，這裡驗它們產出同一種檔名骨架。
+    from core.project import readable_stem
+    stem = readable_stem(project.doc.meta)
+    check(stem == name[:-len(".urdproj")],
+          "**匯出檔名跟 .urdproj 是同一套規則**（readable_stem 共用）",
+          "%s vs %s" % (stem, name))
+    check(not stem.startswith("URD-"),
+          "**負向控制**：不會是內部識別碼那種帶連字號的格式", stem)
+
 
 def main() -> int:
     app = QApplication(sys.argv[:1])
@@ -607,6 +683,7 @@ def main() -> int:
     test_evidence_grouping(win, app)
     test_hint_reset(win, app)
     test_req_list_edit(win, app)
+    test_requirement_scroll_alignment(win, app)
     test_source_bar(win, app)
     test_score_denominator(win)
     test_role_label(win, app)

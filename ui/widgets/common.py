@@ -540,6 +540,16 @@ class MiniBar(QWidget):
         # 使用者看得到分數卻不知道那一項在評什麼（2026-09-02 回報）。
         self.info = label("ⓘ", "Faint")
         self.info.setVisible(False)
+        # 實測過（2026-09-04）：這顆圖示的自然 sizeHint 只有 12x19px —— 這
+        # 是一個滑鼠很容易略過的目標，使用者移過去移不準會覺得「沒有跳出
+        # 說明文字」，但其實 tooltip 機制本身沒壞（hover 到 self.lb 或
+        # self.bar 一樣看得到，見 set_help()）。真正的問題是熱區太小。
+        # 用固定尺寸給它一個舒適的點擊/hover 範圍，字級也跟著放大一點，
+        # 並換成 WhatsThisCursor 讓使用者一移過去就知道「這裡有東西」。
+        self.info.setAlignment(Qt.AlignCenter)
+        self.info.setFixedSize(T.sp(20), T.sp(20))
+        self.info.setStyleSheet("font-size:%dpx;" % T.FS_MD)
+        self.info.setCursor(Qt.WhatsThisCursor)
         self.val = label("0", "Label")
         self.val.setAlignment(Qt.AlignRight)
         row.addWidget(self.lb)

@@ -363,6 +363,27 @@ def safe_filename(text: str, limit: int = 60) -> str:
     return out.strip("._")[:limit]
 
 
+def readable_stem(meta) -> str:
+    """`URD_20260902_Offer核准流程數位化`（不含副檔名）。
+
+    `Project.default_filename()` 用它組 `.urdproj` 檔名，`ui/w_export.py`
+    也該用同一個函式組匯出檔名（.html / .md / .docx / .pdf…）——2026-09-04
+    之前匯出檔名直接用 `doc.meta.urd_id`（`URD-101454A5.html` 這種內部
+    識別碼），跟 `.urdproj` 早在 2026-09-02 就修過的問題一模一樣，只是
+    當時只改了存檔那一條路徑，匯出那一條漏掉了。**兩處共用同一個函式，
+    以後這類命名規則只需要改一個地方。**
+
+    日期優先用文件自己的 `meta.date`（那是這場訪談的日期，不是存/匯出的
+    那一刻），格式不足 8 位數字就退回今天的日期。
+    """
+    date = "".join(ch for ch in str(getattr(meta, "date", "") or "") if ch.isdigit())[:8]
+    if len(date) != 8:
+        date = datetime.now().strftime("%Y%m%d")
+    name = (safe_filename(getattr(meta, "title", "") or "")
+           or safe_filename(getattr(meta, "urd_id", "") or "") or "Untitled")
+    return "URD_%s_%s" % (date, name)
+
+
 def unique_path(path: str) -> str:
     """檔名已存在就加 `_2`、`_3`。
 
@@ -407,15 +428,8 @@ class Project:
         舊版用的是 `URD-101454A5.urdproj` —— 那串是內部識別碼，**使用者在
         檔案總管裡完全認不出哪一份是哪一份**，而他一週會存好幾份。
         檔名是給人看的，識別碼在檔案內容裡（`meta.urd_id`）一直都在。
-
-        日期優先用文件自己的 `meta.date`（那是這場訪談的日期，不是存檔日期）。
         """
-        m = self.doc.meta
-        date = "".join(ch for ch in str(m.date or "") if ch.isdigit())[:8]
-        if len(date) != 8:
-            date = datetime.now().strftime("%Y%m%d")
-        name = safe_filename(m.title) or safe_filename(m.urd_id) or "Untitled"
-        return "URD_%s_%s%s" % (date, name, PROJECT_EXT)
+        return readable_stem(self.doc.meta) + PROJECT_EXT
 
     def save(self, path: Optional[str] = None) -> str:
         path = path or self.path or unique_path(

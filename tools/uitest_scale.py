@@ -133,6 +133,59 @@ def audit_tabrow(win):
     return out
 
 
+def audit_window_default_size():
+    """視窗預設尺寸不該跟著 UI 縮放變化——那是兩件不同的事。
+
+    2026-09-04 使用者回報「畫面放大縮小功能會直接放大視窗本身，這樣是
+    對的嗎」。根因：`MainWindow.__init__` 以前用 `T.sp()` 縮放
+    `resize()` / `setMinimumSize()`，縮放每調高一階，`setMinimumSize()`
+    的下限就跟著變大；`rebuild_window()` 想用 `setGeometry(舊視窗尺寸)`
+    把使用者原本的視窗尺寸還原，但 Qt 不允許視窗小於目前的
+    minimumSize，尺寸會被強制夾到新的下限——畫面上就是「調縮放，視窗
+    自己被放大」。這支腳本自己的設計哲學（見檔案開頭的說明）早就是
+    「視窗用固定尺寸」，這裡直接驗證 `MainWindow` 建構完、還沒有人手動
+    resize 過的初始尺寸，在不同縮放係數下完全一樣。
+    """
+    sizes = {}
+    for scale in (1.0, 1.5):
+        T.apply_scale(scale)
+        w = MainWindow("mock")
+        w.setAttribute(Qt.WA_DontShowOnScreen, True)
+        sizes[scale] = (w.size().width(), w.size().height(),
+                        w.minimumSize().width(), w.minimumSize().height())
+        w.close()
+    T.apply_scale(1.0)
+    ok = sizes[1.0] == sizes[1.5]
+    if ok:
+        print("[OK] 視窗預設尺寸不隨 UI 縮放變化：%s" % str(sizes[1.0]))
+    else:
+        print("[NG] 視窗尺寸跟著縮放變了：scale=1.0 -> %s，scale=1.5 -> %s"
+              % (sizes[1.0], sizes[1.5]))
+    return ok
+
+
+def audit_app_font_families():
+    """app 層級的預設字型要用 `setFamilies()` 帶完整候選清單。
+
+    以前是 `for name in (...): f.setFamily(name); break`——`break` 在
+    第一輪就跳出，等於只 `setFamily("Noto Sans TC")`。多數 Windows 機器
+    沒裝這套字型（Google Font，不隨系統或 Office 附帶），Qt 找不到就
+    退回它自己的預設替代字型，不是清單裡的下一個候選；同一個 app 裡吃
+    QSS `font-family`（本來就正確 fallback）的元件因此跟吃這個 QFont
+    物件的元件長得不一樣，使用者拿去跟匯出的 HTML（瀏覽器渲染，字型
+    fallback 從來沒壞過）比，就會覺得「工具的字跟 Export 的字不一樣」
+    （2026-09-04 回報）。
+    """
+    f = T.app_font()
+    families = list(f.families())
+    ok = len(families) >= 2 and families[0] == "Noto Sans TC" and "Microsoft JhengHei" in families
+    if ok:
+        print("[OK] app_font() 帶完整候選字型清單：%s" % families)
+    else:
+        print("[NG] app_font() 候選清單不完整（只會用到第一個裝了的字型）：%s" % families)
+    return ok
+
+
 def run_pipeline(win):
     """同步跑完 Mock pipeline，回傳 Project 或 None。"""
     worker = PipelineWorker(
@@ -229,6 +282,10 @@ def main() -> int:
     print("platform=%s  字型 %d 種  視窗 %dx%d"
           % (app.platformName(), len(families), width, height))
 
+    print()
+    extra_ok = audit_window_default_size()
+    extra_ok = audit_app_font_families() and extra_ok
+
     total = 0
     for scale in T.SCALE_STEPS:
         bad = sweep(app, scale, width, height)
@@ -250,8 +307,12 @@ def main() -> int:
     if total:
         print("\n共 %d 處。Qt 在空間不足時會把 widget 壓到 minimum 以下而不報錯，"
               "使用者看到的就是輸入框只剩一條線。" % total)
+    if not extra_ok:
+        print("\n視窗尺寸或字型候選清單有問題，見上面的 [NG]。")
+    if total or not extra_ok:
         return 1
-    print("\n所有縮放級距下，每個控制項都放得下一行字。")
+    print("\n所有縮放級距下，每個控制項都放得下一行字，"
+          "視窗尺寸與字型候選清單也都正常。")
     return 0
 
 

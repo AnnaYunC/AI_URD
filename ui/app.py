@@ -116,9 +116,10 @@ def rebuild_window(old: "MainWindow", factor: float, ui_lang: str = ""):
     app = QApplication.instance()
     if app is not None:
         app.setStyleSheet(T.qss())
-        f = app.font()
-        f.setPixelSize(T.FS_MD)
-        app.setFont(f)
+        # 走 T.app_font()，不要拿 app.font() 改 pixelSize 再塞回去——
+        # 舊寫法在字型家族本身有問題時（見 app_font() 的說明）會把那個
+        # 錯誤原封不動地帶進每一次重建，縮放切幾次都修不好。
+        app.setFont(T.app_font())
 
     project = old.project
     page = old.stack.currentIndex()
@@ -146,8 +147,17 @@ class MainWindow(QMainWindow):
         self.thread: Optional[QThread] = None
         self.worker: Optional[PipelineWorker] = None
         self.setWindowTitle("URD Studio")
-        self.resize(T.sp(1440), T.sp(900))
-        self.setMinimumSize(T.sp(1100), T.sp(700))
+        # **刻意不經過 `T.sp()`。** 「UI 縮放」調的是控制項與字級大小，不是
+        # OS 視窗本身要佔多少螢幕——那是兩件事，內容變大時本來就該靠捲動
+        # 吸收（Upload / Export 頁的 QScrollArea、這裡的 URD 中欄都是為了
+        # 這件事而做的）。以前這兩行也套了 `sp()`，於是縮放每調高一階，
+        # `setMinimumSize()` 的下限就跟著變大；`rebuild_window()` 想用
+        # `setGeometry(舊視窗尺寸)` 把視窗尺寸還原，但 Qt 不允許視窗小於
+        # 目前的 minimumSize，尺寸會被強制夾到新的下限——畫面上看起來就是
+        # 「調縮放，視窗自己被放大」（2026-09-04 使用者回報：這樣是對的嗎）。
+        # 不是對的，維持固定的基準像素值即可。
+        self.resize(1440, 900)
+        self.setMinimumSize(1100, 700)
         self._build()
         # Ctrl + / Ctrl - 是所有桌面應用的通用約定，使用者不必先找到設定選單
         QShortcut(QKeySequence.ZoomIn, self, activated=lambda: self._step_scale(+1))

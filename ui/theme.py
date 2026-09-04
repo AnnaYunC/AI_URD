@@ -204,6 +204,36 @@ def apply_scale(factor: float) -> float:
 
 FONT_UI = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif'
 FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
+# 跟 FONT_UI 同一份候選清單，給 QFont.setFamilies() 用（見 app_font()）。
+FONT_UI_FAMILIES = ["Noto Sans TC", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC"]
+
+
+def app_font(size: int = 0):
+    """app 層級的預設字型，`QFont.setFamilies()` 帶完整候選清單。
+
+    **這裡以前是一個看起來在做候選、其實只取第一個的死迴圈**：
+
+        for name in ("Noto Sans TC", "Microsoft JhengHei", ...):
+            f.setFamily(name)
+            break
+
+    `break` 在第一輪就跳出，等於 `f.setFamily("Noto Sans TC")`。多數
+    Windows 機器沒裝 Noto Sans TC（那是 Google Font，不隨系統或 Office
+    附帶），Qt 找不到指定字型就退回它自己的預設替代字型——不是清單裡的
+    下一個候選，是完全繞過清單。而 QSS 的 `font-family` 屬性本來就會
+    正確依序 fallback，於是同一個 app 裡吃 QSS 的元件顯示 Microsoft
+    JhengHei、吃這個 QFont 物件的顯示別的字，兩者長得不一樣；使用者拿去
+    跟匯出的 HTML（在瀏覽器裡渲染，瀏覽器的字型 fallback 從來沒壞過）比，
+    自然覺得「工具的字跟 Export 的字不一樣」（2026-09-04 回報）。
+
+    `QFont.setFamilies()`（Qt 5.13+，這裡用的是 5.15）才是做「依序找第一個
+    裝了的字型」這件事該用的 API。
+    """
+    from PyQt5.QtGui import QFont
+    f = QFont()
+    f.setFamilies(FONT_UI_FAMILIES)
+    f.setPixelSize(size or FS_MD)
+    return f
 
 
 def palette():

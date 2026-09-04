@@ -9,7 +9,7 @@ from __future__ import annotations
 from core.i18n import tr
 from PyQt5.QtCore import Qt, QTime, QTimer, pyqtSignal
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
-                             QProgressBar, QPushButton, QStackedWidget,
+                             QProgressBar, QPushButton, QScrollArea, QStackedWidget,
                              QVBoxLayout, QWidget)
 
 from ai.engine import STEPS
@@ -66,9 +66,16 @@ class ProcessingPage(QWidget):
         lay.setSpacing(0)
 
         # ---- 左：步驟 ----
-        rail = QWidget(); rail.setObjectName("Rail")
-        rail.setFixedWidth(T.sp(310))
-        rl = QVBoxLayout(rail)
+        # 八個步驟直向排列，內容的自然高度會隨字級一起放大。以前靠**視窗本身
+        # 跟著縮放一起變大**來留出空間；2026-09-04 那個副作用本身被判定
+        # 是個 bug 並修掉了（視窗尺寸不再跟著 UI 縮放走，見 ui/app.py），
+        # 於是這裡原本被視窗自動變大蓋住的問題就露出來了：縮放到「最大」
+        # 時，8 個 StepRow 擠在固定高度的視窗裡，Qt 把每一列壓到一行都放
+        # 不下（`tools/uitest_scale.py` 抓到）。跟 Upload / Export 頁同一個
+        # 解法——包一層 QScrollArea，讓內容用完整高度渲染、放不下就捲動，
+        # 不是被壓扁。
+        rail_content = QWidget()
+        rl = QVBoxLayout(rail_content)
         rl.setContentsMargins(T.S5, T.S5, T.S4, T.S5)
         rl.setSpacing(T.S2)
         rl.addWidget(label("PIPELINE", "Overline"))
@@ -78,6 +85,14 @@ class ProcessingPage(QWidget):
             self.rows.append(row)
             rl.addWidget(row)
         rl.addStretch(1)
+
+        rail = QScrollArea()
+        rail.setObjectName("Rail")
+        rail.setWidgetResizable(True)
+        rail.setFrameShape(QFrame.NoFrame)
+        rail.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        rail.setFixedWidth(T.sp(310))
+        rail.setWidget(rail_content)
         lay.addWidget(rail)
 
         # ---- 右：狀態 ----

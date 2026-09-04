@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from core.i18n import tr
-from PyQt5.QtCore import QTimer, QSize, Qt, pyqtSignal
+from PyQt5.QtCore import QPoint, QTimer, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QKeySequence
 from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -360,7 +360,13 @@ class FieldCard(QFrame):
         # 所以標記在欄位上（使用者要看的是「這一欄能不能用」）。
         n_bad = len(evcheck.unverified(self.fld.evidence))
         if n_bad:
-            warn = Pill(tr("%d 則引用查無此句") % n_bad, T.AMBER, T.AMBER_SOFT)
+            # 標籤本身不寫則數：旁邊的 Extracted / Inferred / Missing 都是
+            # 不帶數字的英文短詞，這個 pill 混進「N 則引用查無此句」讀起來
+            # 不一致（2026-09-04 使用者回報）。改成同一種風格的短詞，且
+            # 刻意不寫「Inferred」——那是 Field.source 的專有值，用在這裡
+            # 會讓兩套詞彙互相污染（§4.2a 早有定案）。則數留在 tooltip，
+            # 佐證面板本身的設計不動（那邊還是列出實際則數）。
+            warn = Pill("Unverified", T.AMBER, T.AMBER_SOFT)
             warn.setToolTip(tr(
                 "AI 引用了 %d 句話來支持這一欄，但那些話在逐字稿裡找不到。\n"
                 "它們已經不列為佐證。點這一欄，右側面板可以展開看細節。\n\n"
@@ -1672,9 +1678,21 @@ class URDTab(QWidget):
         QTimer.singleShot(0, lambda: self._scroll_to_requirement(rid))
 
     def _scroll_to_requirement(self, rid: str):
+        """跳到某條需求時，卡片標題要對齊 viewport 上緣，不是隨便捲到看得到就好。
+
+        `ensureWidgetVisible()` 只做**最小捲動**：卡片如果已經有一部分露出
+        viewport，它可能完全不動，或只捲一點點讓卡片停在畫面中段——換章節
+        時（`show_section()` 結尾 `verticalScrollBar().setValue(0)`）看起來
+        永遠對齊頂端，跳轉卻對不齊，使用者會覺得「跳去了，但沒對齊 REQ-03
+        標題」（2026-09-04 回報）。改成直接算出卡片在可捲動內容裡的絕對
+        Y 座標，讓它的頂端貼齊 viewport 上緣（留一點與其他捲動情境一致的
+        邊距 `T.S3`）。
+        """
         c = self._req_cards.get(rid)
-        if c is not None:
-            self.scroll.ensureWidgetVisible(c, 0, T.S3)
+        if c is None:
+            return
+        top = c.mapTo(self.editor_holder, QPoint(0, 0)).y()
+        self.scroll.verticalScrollBar().setValue(max(0, top - T.S3))
 
     # ------------------------------------------------------------------
     def set_document(self, doc: URDDocument, transcript=None):

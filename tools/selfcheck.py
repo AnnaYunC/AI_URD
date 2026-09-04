@@ -574,6 +574,19 @@ CHECKS = [
     ("ui/tab_urd.py", "self.doc.is_document_only(req.evidence)", "需求卡片也標未經訪談確認，不是只有欄位卡片"),
     ("export/render.py", "def footer_text", "匯出頁尾的語言誠實聲明，四種格式共用同一個函式"),
     ("tools/uitest_attachment.py", "def test_requirement_doc_only_pill", "有工具在守需求卡片的未經訪談確認標記"),
+
+    # --- 公司驗收回報的六項（2026-09-04）---
+    ("ui/tab_urd.py", 'Pill("Unverified"', "查無此句標籤改成跟 Extracted/Inferred 同風格的短詞，則數留在 tooltip"),
+    ("core/project.py", "def readable_stem", "匯出檔名跟 .urdproj 共用同一套易讀命名規則"),
+    ("ui/w_export.py", "readable_stem", "匯出檔名不再用內部識別碼"),
+    ("ui/tab_urd.py", "mapTo(self.editor_holder", "跳到需求時捲軸對齊卡片頂端，不是最小捲動"),
+    ("ui/app.py", "self.resize(1440, 900)", "視窗預設尺寸不隨 UI 縮放變化"),
+    ("ui/theme.py", "def app_font", "app 字型用 setFamilies() 帶完整候選清單，不是只取第一個"),
+    ("ui/widgets/common.py", "WhatsThisCursor", "AI Analysis 說明圖示的熱區與游標提示"),
+    ("ui/w_processing.py", "rail.setWidget(rail_content)", "Processing 步驟列表包捲動區，視窗不再靠自動變大避免壓扁"),
+    ("tools/uitest_editing.py", "def test_requirement_scroll_alignment", "有工具在守需求跳轉的捲動對齊"),
+    ("tools/uitest_scale.py", "def audit_window_default_size", "有工具在守視窗尺寸不隨縮放變化"),
+    ("tools/uitest_scale.py", "def audit_app_font_families", "有工具在守 app 字型候選清單完整"),
 ]
 
 
