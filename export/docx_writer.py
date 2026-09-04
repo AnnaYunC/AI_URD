@@ -16,6 +16,7 @@ from core import completeness
 from core import mermaid
 from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
+from export.render import footer_text
 
 BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
 
@@ -314,8 +315,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
     _para(d, "", space_before=16)
     foot = _para(d, "", space_after=0)
     _bottom_border(foot)
-    _para(d, "由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，請於採用前確認。"
-          % m.date, size=8, color=C_FAINT)
+    _para(d, footer_text(doc_model), size=8, color=C_FAINT)
 
     d.save(path)
     return path

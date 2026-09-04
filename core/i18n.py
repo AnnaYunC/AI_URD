@@ -34,13 +34,34 @@ _table: Dict[str, str] = {}
 _missing: set = set()          # 執行期遇到但查無翻譯的 key，供 i18n_scan 比對
 
 
+def _has_real_translations(path: str) -> bool:
+    """檔案不只是存在，而且至少有一條非空翻譯。
+
+    純骨架檔（key 都在、value 全是 ""）以前會讓 `available()` 誤判成
+    「這個語言可以選」——選了卻整頁中文，比根本不提供這個選項更糟
+    （§11.1：變弱但畫面照舊，是詐欺）。2026-09-04 實測 `config/i18n/
+    {ja,de}.json` 正是這種狀態：檔案存在、244 個 key 全是空字串。
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    return any(isinstance(v, str) and v.strip()
+               for k, v in data.items() if not k.startswith("_"))
+
+
 def available() -> list:
-    """回傳可選的介面語言。翻譯檔不存在的語言不會出現在選單裡。"""
+    """回傳可選的介面語言。翻譯檔不存在、或存在但一條翻譯都沒有的語言
+    不會出現在選單裡——後者是空骨架檔（例如剛建立、還沒有人開始填的
+    ja/de），列出來會誤導使用者以為選了會變那個語言。"""
     out = [l for l in LANGUAGES if l.code == SOURCE]
     for l in LANGUAGES:
         if l.code == SOURCE:
             continue
-        if os.path.exists(_file_for(l.code)) or os.path.exists(_user_file_for(l.code)):
+        if _has_real_translations(_file_for(l.code)) or _has_real_translations(_user_file_for(l.code)):
             out.append(l)
     return out
 

@@ -12,12 +12,31 @@ from __future__ import annotations
 from typing import List
 
 from core import completeness
+from core import lang
 from core import mermaid
 from export import flow_image
 from core.schema import (resolve_source, SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
 
 BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
+
+
+def footer_text(doc: URDDocument) -> str:
+    """匯出文件的頁尾說明，四種格式共用同一句話。
+
+    2026-09-04 發現：`export/` 整個目錄沒有任何 i18n（不 import
+    `core.i18n`、零 `tr()` 呼叫），版面上的標籤（已確認、佐證、頁尾…）
+    一律是繁體中文，只有 AI 產出的欄位內容會依 `output_lang` 變成目標
+    語言——完整把 export/ 在地化是大工程（見 AI_CONTEXT_URD_Studio.md
+    §10 第 5 項），不在這次打包前補；但至少不能讓非中文使用者誤以為
+    整份文件都是目標語言，那是「變弱但畫面照舊」（§11.1）。所以先加
+    這一句最小成本的誠實聲明：`output_lang` 不是 zh-TW 時才出現。
+    """
+    text = "由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，請於採用前確認。" % doc.meta.date
+    code = getattr(doc.meta, "output_lang", "") or lang.DEFAULT
+    if code != lang.DEFAULT:
+        text += "　·　版面標籤固定為繁體中文，內容依所選輸出語言（%s）產生。" % lang.label_of(code)
+    return text
 
 # QTextDocument 版面裡流程圖的預設最大寬度（畫面預覽用）。
 # PDF 另外給更窄的值 —— A4 扣掉左右邊界只剩約 500pt，見 `_qt_flow`。
@@ -336,8 +355,7 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
                 if with_evidence:
                     P.append(_html_evidence(doc, f.evidence))
         P.append(_html_notes(doc, spec.key))
-    P.append('<div class="foot">由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，'
-             '請於採用前確認。</div>' % _h(m.date))
+    P.append('<div class="foot">%s</div>' % _h(footer_text(doc)))
     return ("<!DOCTYPE html><html lang=\"zh-Hant\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<title>%s</title><style>%s</style></head><body><div class=\"wrap\">%s"

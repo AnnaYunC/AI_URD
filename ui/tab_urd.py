@@ -942,9 +942,13 @@ class RequirementDetailCard(QFrame):
         ("Dependencies", "dependencies", False, True),
     )
 
-    def __init__(self, req: Requirement, req_ids: list = None, index: int = 0, parent=None):
+    def __init__(self, req: Requirement, req_ids: list = None, index: int = 0,
+                 parent=None, doc=None):
         super().__init__(parent)
         self.req = req
+        # 供「未經訪談確認」判定用（見 _build_head）。沒給的話（例如舊的
+        # 呼叫端或測試）就不畫這個警示，不強制要求呼叫端一定要傳。
+        self.doc = doc
         # 這條需求在整份文件裡的位置——用來畫「上一筆／下一筆」。
         # 沒給的話（例如舊的呼叫端或測試）就當成只有自己這一條，不畫分頁器。
         self.req_ids = list(req_ids) if req_ids else [req.id]
@@ -982,6 +986,16 @@ class RequirementDetailCard(QFrame):
         head.addWidget(rid); head.addWidget(title, 1)
         head.addWidget(Pill.priority(req.priority))
         head.addWidget(Pill.source(req.source))
+        # 同 FieldCard（§11.5）：這條需求的佐證若全部來自參考文件、沒有任何
+        # 訪談佐證，必須在畫面上講出來——文件記載的是現況，不代表有人
+        # 提出過這個需求。以前只有 `confirmation_needed_stats()` 在背地裡
+        # 把這種需求算進「該複核」的統計，工作台畫面上完全看不出來是
+        # 哪一條（2026-09-04 補上，FieldCard 早就有、這裡漏接）。
+        if self.doc is not None and self.doc.is_document_only(req.evidence):
+            warn = Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT)
+            warn.setToolTip(tr("這條需求的佐證全部來自參考文件，沒有任何訪談佐證。"
+                               "文件記載的是現況，不等於有人提出的需求，請務必向使用者確認。"))
+            head.addWidget(warn)
         lay.addLayout(head)
         # 上一筆／下一筆：審一份有 20 條需求的文件時，唯一的移動方式以前是
         # 「捲回清單、再雙擊下一列」。這裡直接借用使用者已經在 Section 分頁器
@@ -1760,7 +1774,7 @@ class URDTab(QWidget):
             req_ids = [r.id for r in self.doc.requirements]
             self._req_cards = {}
             for i, req in enumerate(self.doc.requirements):
-                c = RequirementDetailCard(req, req_ids=req_ids, index=i)
+                c = RequirementDetailCard(req, req_ids=req_ids, index=i, doc=self.doc)
                 c.focused.connect(self._focus_evidence)
                 # **這條線以前沒接。** 需求細節被改過之後，完整度統計與
                 # 「尚未儲存」的標記都不會更新 —— 使用者以為存過了。

@@ -383,6 +383,51 @@ def test_export_evidence():
         check(t.lines[3].text[:10] in out, "%s 真的佐證照樣印" % name)
 
 
+def test_requirement_doc_only_pill():
+    """需求卡片也要標「未經訪談確認」，不能只有欄位卡片有。
+
+    2026-09-04 發現：`is_document_only()` 早就存在、`confirmation_needed_stats()`
+    也已經拿它來算「該複核」的統計，但 `RequirementDetailCard` 從來沒有像
+    `FieldCard` 一樣把它畫出來——工作台畫面上完全看不出是哪一條需求只靠
+    參考文件佐證。這支測試連同負向控制一起驗：佐證裡只要混了一筆訪談
+    佐證，就不該出現這個警示。
+    """
+    print("\n[需求卡片：未經訪談確認]")
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+    from core.schema import Evidence, Requirement, Source, SRC_KIND_DOCUMENT, \
+        SRC_KIND_INTERVIEW, URDDocument, Meta
+    from ui.tab_urd import RequirementDetailCard
+    from ui.widgets.common import Pill
+
+    doc = URDDocument.blank(Meta())
+    doc.sources = [Source(id="T1", kind=SRC_KIND_INTERVIEW, title="逐字稿"),
+                  Source(id="D1", kind=SRC_KIND_DOCUMENT, title="sop.md")]
+
+    doc_only = Requirement(id="REQ-01", item="文件推出來的需求",
+                           evidence=[Evidence(source_id="D1", line_ref="D1-0001",
+                                               quote="用人主管應於三個工作天內完成核准")])
+    from_interview = Requirement(id="REQ-02", item="訪談確認過的需求",
+                                 evidence=[Evidence(source_id="T1", line_ref="L0001",
+                                                     quote="我們希望一頁填完")])
+
+    def has_warn(req):
+        c = RequirementDetailCard(req, doc=doc)
+        return any(isinstance(p, Pill) and p.text() == "未經訪談確認"
+                   for p in c.findChildren(Pill))
+
+    check(has_warn(doc_only),
+          "佐證全部來自文件時，需求卡片有「未經訪談確認」")
+    check(not has_warn(from_interview),
+          "**負向控制**：混了訪談佐證就不該出現這個警示",
+          "混進去代表已經有人講過，不是文件單方面記載")
+
+    no_doc_card = RequirementDetailCard(doc_only)   # 不傳 doc（舊呼叫端/測試的情境）
+    check(not any(isinstance(p, Pill) and p.text() == "未經訪談確認"
+                 for p in no_doc_card.findChildren(Pill)),
+          "沒傳 doc 時不畫這個警示（沒有 doc 就沒辦法判斷來源，寧可不畫不要誤判）")
+
+
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="urd_att_")
     try:
@@ -392,6 +437,7 @@ def main() -> int:
         test_downgrade()
         test_pipeline_and_export(tmp)
         test_export_evidence()
+        test_requirement_doc_only_pill()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     print()

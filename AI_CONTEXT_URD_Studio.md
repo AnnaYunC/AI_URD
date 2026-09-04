@@ -26,7 +26,8 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 451 / 451
+python tools/selfcheck.py            # 應該是 454 / 455（唯一的 NG 是「文件同步」契約，
+                                      # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -55,6 +56,64 @@ python main.py --provider tgenie --selftest
 
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04（打包前稽核）：語言選單誠實化、需求卡片補標記、匯出頁尾聲明
+
+使用者準備打包前提了兩個要釐清的問題：「四國語言是不是都支援了」、
+「參考資料實際餵給了哪些 AI 分析」。追完程式碼與提示詞之後，除了確認
+既有文件記錄的缺口，多挖到三個沒人記錄過的洞，都已修：
+
+**語言選單只列真的有翻譯的語言（`core/i18n.available()`）**
+`config/i18n/{ja,de}.json` 確認是純骨架——244 個 key 全是空字串（不是
+文件寫的「94 條」，程式長大之後那個數字早就過期了）。但 `available()`
+以前只檢查「檔案存在」，於是 UI 語言選單照樣把「日本語」「Deutsch」
+列出來——選了卻整頁中文，比根本不提供這個選項更糟，正是 §11.1 講的
+「變弱但畫面照舊，是詐欺」。改成檢查「至少有一條真的翻譯」，ja/de
+在有人開始填之前不會出現在選單裡；`en` 有 94/244（38.5%）是真翻譯，
+繼續列出，未翻譯的字串照樣個別回退顯示中文。
+
+**需求卡片補上「未經訪談確認」標記（`ui/tab_urd.py`）**
+`is_document_only()` 早就存在，`confirmation_needed_stats()`
+（2026-09-04 稍早那批改動）也已經拿它算「該複核」的統計，但只有
+`FieldCard` 把它畫成琥珀／靛色 pill，`RequirementDetailCard` 從來沒接——
+工作台畫面上完全看不出是哪一條需求只靠參考文件佐證、沒有任何人講過。
+典型的「算了但沒接線」（§8 最常見的失敗模式）。照抄 `FieldCard` 的邏輯
+補上，`RequirementDetailCard` 現在多一個 `doc` 參數（不傳的話不畫，
+不硬猜）。**`RequirementTable`（需求清單那張表）還沒有補**——表格欄位
+已經很擠（§6.5b），沒有現成的位置塞第二顆 pill，列為待辦不是這次做。
+
+**匯出文件加一句語言誠實聲明（`export/render.footer_text()`）**
+這次才發現：`export/` 整個目錄（`render.py` / `docx_writer.py` /
+`pdf_writer.py` / `intake_render.py`）**沒有一個檔案 import `core.i18n`，
+零 `tr()` 呼叫**。匯出的 Markdown / HTML / DOCX / PDF 裡「已確認」
+「查無此句」「佐證」這類版面標籤永遠是繁體中文，只有 AI 產出的欄位
+內容會依 `output_lang` 變成目標語言——即使使用者已經在 UI 選了英文。
+完整在地化 export/ 是大工程（見下方 §10 第 5 項的更新），不卡這次打包；
+先加最小成本的誠實聲明：`output_lang` 不是 `zh-TW` 時，四種格式
+（Markdown 除外，它本來就沒有頁尾機制）共用的頁尾會多一句「版面標籤
+固定為繁體中文，內容依所選輸出語言（Deutsch）產生」這樣的說明，三個
+渲染器（HTML / DOCX / PDF）改叫同一個函式，不再各自維護一份幾乎一樣
+的頁尾字串。
+
+**參考資料實際餵給哪些 AI 分析（純釐清，沒有改程式）**：追了
+`ai/engine.py` 的資料流，附件經 P1b 擷取出的 facts 會 append 進跟
+逐字稿 facts 同一個陣列，接著餵給 P2 Consolidate（含 **Requirement
+List 本身**，不是只有背景敘述）、P3a Detail、P3b Narrative、P3c
+Roles/NFR、P4 Review。唯一鎖死的是 `pain_points`／`to_be_wants`
+（提示詞禁令 + `_strip_doc_wants()` 本地強制清空，雙重防護）。
+`p2_consolidate.md` 本身**沒有**明文禁止「只憑文件事實、無任何
+pain_point 佐證就生出一條需求」——目前擋住這件事的是生成之後的
+`is_document_only()` 標記（事後過濾），不是生成當下的禁止。要補這條
+禁令列進 §10 待辦，不在這次打包前做。
+
+驗證：`compileall`、`selfcheck`（454/455，唯一的 NG 是預期中的
+「文件同步」契約——`AI_CONTEXT_URD_Studio.md` 現在領先外層 CLAUDE.md，
+見前一則交接記錄的說明）、`uitest_attachment`（新增
+`test_requirement_doc_only_pill`，含負向控制：混了訪談佐證就不該出現
+警示、沒傳 `doc` 也不該出現）、`uitest_editing` / `uitest_analysis` /
+`uitest_flow` / `uitest_notes` / `uitest_scale`（1440×900 四級距）/
+`uitest_readability`（1920×1080 四級距）/ `uitest_priority`（四級距）
+/ `shoot.py`（14 張、pipeline 到底不卡關），全部在本機重新跑過，全部通過。
 
 ### 2026-09-04 落地：Intake Form，以及一批累積的可用性改動
 
@@ -298,8 +357,15 @@ QPushButton 都必須至少有一個接收者（`receivers(clicked) > 0`）。
 
 > 這一節（連同 §1 的鐵則）另有一份濃縮版在 `urd_studio/CLAUDE.md`，
 > 隨 repo 散佈，讓直接在 repo 裡開工的代理立刻拿到取捨順序與用語紀律。
-> **權威來源是這份檔案**；改完跑 `python tools/sync_context.py` 同步
-> `AI_CONTEXT_URD_Studio.md`（會自動剝除 LOCAL-ONLY 區塊）。
+>
+> **這份檔案設計上原本是由 repo 外層的 `../CLAUDE.md` 用
+> `tools/sync_context.py` 同步下來的**（那份才是原本定義的權威來源，
+> 改完跑那支腳本同步）。但外層檔案不在 `urd_studio` 這個 git repo 裡，
+> 永遠不會被 commit——**2026-09-04 起實務上改成直接編輯這份檔案與
+> `urd_studio/CLAUDE.md`**，不再經過外層檔案與同步腳本。這也是為什麼
+> `selfcheck.py` 的「文件同步」契約會**持續顯示 NG**：它比對的是外層
+> 檔案有沒有跟這份同步，而外層檔案從那之後就不會再更新了。這是已知、
+> 刻意的例外，不代表驗收沒過。
 
 ### 開發模式：先確認「驗過沒有」，再說「修好了」
 
@@ -519,7 +585,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（451 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（455 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1709,7 +1775,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（451 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（455 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1923,6 +1989,9 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | **Intake Form** | `core/intake.py` + `ui/w_intake.py` + `export/intake_render.py`，War Room Team 送 IT 前的初步需求單，單向橋樑轉 URD 草稿。**頁面本身還沒有專屬驗收**，見 §0.1 2026-09-04 |
 | **執行紀錄保留上限** | `core/project.prune_runs()`，`settings.runs_keep` 預設 30（§0.1 2026-09-04） |
 | **匯出前複核守門** | `core/completeness.confirmation_needed_stats()`，只在「一項都還沒確認」時攔（§0.1 2026-09-04） |
+| **語言選單誠實化** | `core/i18n.available()` 只列真的有翻譯的語言，空骨架檔（0% 翻譯）不再誤導使用者（§0.1 2026-09-04） |
+| **需求卡片的未經訪談確認標記** | `RequirementDetailCard` 補上跟 `FieldCard` 一樣的 `is_document_only()` 判定（§0.1 2026-09-04）。**`RequirementTable` 清單視圖還沒補**，見 §10 |
+| **匯出頁尾的語言誠實聲明** | `export/render.footer_text()`，`output_lang` 非 zh-TW 時提醒版面標籤仍是繁中（§0.1 2026-09-04）。**export/ 完整在地化仍是待辦**，見 §10 第 5 項 |
  
 ### 待辦
  
@@ -1981,9 +2050,25 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
    要拿一份真的 Teams 匯出 `.vtt` 跑一次，確認發言者數量與行號都對。
    Teams 有做講者分離，原本最大的風險（diarization，見 §11.4）因此消失。
 
-5. **日德文翻譯**
-   `config/i18n/{ja,de}.json` 是空骨架（94 條）。**現在就可以寄給 JASM / ESMC 同仁填**，
-   不必等打包。空著不會壞，會回退顯示繁中。
+5. **日德文翻譯，以及 `export/` 完全沒有在地化**
+   `config/i18n/{ja,de}.json` 是空骨架——2026-09-04 重新用 `tools/i18n_scan.py`
+   清點過，程式碼現在共有 **244** 條可翻譯字串（不是舊文件寫的 94 條，
+   那是 2026-08-30 當時的數字，功能長大後沒人跟著補）。`en.json` 也只有
+   94/244（38.5%）。`i18n.available()` 已改成只列「至少有一條真翻譯」的
+   語言，所以 ja/de 目前**不會出現**在 UI 語言選單裡，不會誤導使用者
+   （§0.1 2026-09-04）。**現在就可以寄給 JASM / ESMC 同仁填**，
+   不必等打包；`tools/i18n_scan.py --fix` 可以先把缺的 244 個 key 補成
+   空字串方便逐條填。填完记得重新確認 `available()` 會不會自動把它列出來
+   （只要有一條非空值就會）。
+
+   **新發現、範圍比原本以為的大**：`export/`（`render.py` /
+   `docx_writer.py` / `pdf_writer.py` / `intake_render.py`）**完全沒有
+   import `core.i18n`，零 `tr()` 呼叫**。匯出文件的版面標籤（已確認、
+   查無此句、佐證…）永遠是繁體中文，不管 UI 語言或 `output_lang` 選什麼。
+   2026-09-04 先加了一句最小成本的誠實聲明（`export/render.footer_text()`，
+   `output_lang` 不是 zh-TW 時才出現），**但完整把 export/ 的版面標籤
+   在地化還沒有做**——這是一件獨立的工程，量體遠大於 UI（UI 的 244 條
+   多數已經有 `tr()` 掛勾，export/ 是從零開始）。
 6. **Terms 確認關卡的逾時保護**
    worker 無限期阻塞等待使用者。離座太久會導致 SSO 過期。
 7. **詞表管理介面**
@@ -2009,6 +2094,19 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
    - 一份**接近真實長度**的逐字稿。
    - 一次「從 Upload 一路跑到匯出」的實際使用紀錄：卡在哪裡、
      哪一步看不懂。從那份清單排下一輪，比繼續猜版面有價值得多。
+12. **`p2_consolidate.md` 補一條「不可只憑文件事實生需求」的禁令**
+   （2026-09-04 釐清「參考資料實際用在哪裡」時發現）P2 收斂需求時，
+   `facts` 陣列裡逐字稿與參考文件的事實混在一起（靠 `evidence.source_id`
+   分辨），提示詞只說「把零散事實收斂成需求」，**沒有講清楚不可以只憑
+   文件的 `constraints`／`quant`／`as_is_steps` 生出一條需求**——目前
+   擋住這件事的只有生成之後的 `is_document_only()` 標記（§4.2a 那套
+   「未經訪談確認」機制），是事後過濾，不是事前禁止。跟
+   `_strip_doc_wants()` 同一個模式：先在提示詞加一條明講的禁令，
+   AI 是否遵守則交給既有的標記機制兜底（鐵則 6：能本地擋的才不問 AI，
+   但 P2 是收斂步驟，本地無法預先知道 AI 會不會這樣做，所以這裡退而
+   求其次先做提示詞禁令 + 事後標記，跟 `pain_points`／`to_be_wants`
+   那條可以完全本地擋不同）。
+
 ## 11. 產品定位與輸入邊界（2.x vs 3.0）
 
 > 這一節回答的是：「使用者不一定每次都有訪談逐字稿，那能不能加錄音、加附件？」

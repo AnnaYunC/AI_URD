@@ -568,6 +568,12 @@ CHECKS = [
     ("core/settings.py", "runs_keep", "保留筆數可由設定調整"),
     ("ai/engine.py", "settings_runs_keep", "執行時會講出保留上限，不靜默刪除"),
     ("tools/uitest_cleanup.py", "def test_prune_runs", "保留上限有回歸測試"),
+
+    # --- 打包前語言/參考資料稽核回報的三項（2026-09-04）---
+    ("core/i18n.py", "_has_real_translations", "語言選單只列真的有翻譯的語言，空骨架檔不算"),
+    ("ui/tab_urd.py", "self.doc.is_document_only(req.evidence)", "需求卡片也標未經訪談確認，不是只有欄位卡片"),
+    ("export/render.py", "def footer_text", "匯出頁尾的語言誠實聲明，四種格式共用同一個函式"),
+    ("tools/uitest_attachment.py", "def test_requirement_doc_only_pill", "有工具在守需求卡片的未經訪談確認標記"),
 ]
 
 

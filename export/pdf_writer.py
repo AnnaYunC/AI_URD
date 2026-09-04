@@ -17,14 +17,12 @@ from . import render
 
 
 def _page_html(doc: URDDocument, body: str) -> str:
-    m = doc.meta
     return (
         '<html><head><meta charset="utf-8"></head>'
         '<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\',sans-serif;'
         'color:#1F2328;">%s'
-        '<p style="margin-top:24px; font-size:8pt; color:#9AA0A6;">'
-        '由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，請於採用前確認。</p>'
-        '</body></html>' % (body, m.date))
+        '<p style="margin-top:24px; font-size:8pt; color:#9AA0A6;">%s</p>'
+        '</body></html>' % (body, render.footer_text(doc)))
 
 
 def write(doc: URDDocument, path: str, *, with_evidence: bool = True,
