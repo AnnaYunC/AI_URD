@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 472 / 473（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 475 / 476（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -55,6 +55,35 @@ python main.py --provider tgenie --selftest
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04（公司驗收，同一件事第二次回報）：AI Analysis 的 ⓘ 改成可點擊
+
+使用者原話：「the mouse hover show a question mark rather a short instruction
+for the score means」。**這是同一件事第二次回報**——第一次（見下方「六個
+小問題」第 6 項）我把熱區從 12x19 放大到 20x20 並加上 `WhatsThisCursor`，
+而使用者這次看到的那個問號**正是我加的游標**，說明文字還是沒出現。
+
+第一次的診斷只做對了一半：熱區確實太小，但**真正的問題是「只靠 hover」**。
+tooltip 要不要彈、彈多久、在遠端桌面／VDI 上會不會被吃掉，都不是我們控制
+得了的；它在截圖裡也不存在，所以使用者截圖回報時我們也看不到。
+`MiniBar.set_help()` 的 docstring 本來就寫著「一個點了沒反應的 ⓘ 比沒有
+更糟」——那句話其實已經指出了正解，只是當時只做了 hover。
+
+現在 ⓘ 是**一顆真的 `QPushButton`**：點一下就地展開該項的完整說明
+（`help_box`），再點一次收起。tooltip 保留（hover 有效的人多一條路），
+游標改成 `PointingHandCursor`——那才是「這裡可以點」的標準訊號，問號游標
+反而在誤導。預設收起：四個子項的說明各三四行，全攤開會把評分卡片變成
+一面牆。
+
+**寫這一版時自己踩了一個這個專案早就記錄過的坑**：切換狀態原本寫成
+`not self.help_box.isVisible()`，而 `isVisible()` 會被祖先影響——只要
+AI Analysis 不是當前分頁，整條鏈都回報「看不見」，點兩次都只會展開。
+§6.4 為了側欄收合踩過一模一樣的坑（「判斷用 `isHidden()` 不是
+`isVisible()`」）。**是新測試的斷言當場抓出來的**，不是我自己看出來的。
+
+驗證：`tools/uitest_editing.py` 的 `test_score_denominator()` 改成驗
+「點得到、點了會展開、再點會收起、tooltip 仍在」這條可靠路徑，四個子項
+各 6 項全過。selfcheck 473 → 476。
 
 ### 2026-09-04（公司驗收）：URD 的表格欄位增不了列
 
@@ -780,7 +809,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（473 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（476 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1970,7 +1999,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（473 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（476 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

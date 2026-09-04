@@ -658,9 +658,26 @@ def test_score_denominator(win):
     check(all(SUBSCORE_HELP.get(k) for k in SUBSCORE_TITLE),
           "每一項都有說明文字（ⓘ 才不會是個點了沒用的圖示）",
           str([k for k in SUBSCORE_TITLE if not SUBSCORE_HELP.get(k)]))
+    # 2026-09-04 使用者連續回報兩次「ⓘ 沒有跳出說明文字」，第二次的原話是
+    # 「hover 只出現一個問號」（那是上一版加的 WhatsThisCursor）。結論是
+    # **不要只靠 hover**：tooltip 彈不彈、彈多久、在遠端桌面會不會被吃掉
+    # 都不是我們控制得了的，截圖裡也看不到。所以現在 ⓘ 是一顆真的按鈕，
+    # 點下去把說明就地展開。這裡驗的是那條可靠的路徑，不是 tooltip。
+    from PyQt5.QtWidgets import QPushButton
     for k, b in tab.bars.items():
-        check(not b.info.isHidden() and bool(b.info.toolTip()),
-              "%s 有 ⓘ 且 tooltip 不是空的" % k, b.info.toolTip()[:30])
+        check(isinstance(b.info, QPushButton) and not b.info.isHidden(),
+              "%s 的 ⓘ 是一顆真的按鈕而且看得到" % k, type(b.info).__name__)
+        check(b.info.receivers(b.info.clicked) > 0,
+              "%s 的 ⓘ 有接線（點了要真的有反應）" % k)
+        check(not b.help_visible(), "%s 的說明預設收起（四段全攤開會變一面牆）" % k)
+        b.info.click()
+        check(b.help_visible() and SUBSCORE_HELP[k][:12] in b.help_box.text(),
+              "**%s 點一下就地展開說明**，不依賴 hover" % k,
+              b.help_box.text()[:30])
+        b.info.click()
+        check(not b.help_visible(), "%s 再點一次收起來" % k)
+        check(bool(b.lb.toolTip()),
+              "%s 的 tooltip 仍然掛著（hover 有效的人多一條路）" % k)
 
 
 def test_role_label(win, app):

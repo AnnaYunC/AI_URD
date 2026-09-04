@@ -540,6 +540,11 @@ CHECKS = [
     ("ui/tab_urd.py", "def _sync_table", "增減列與逐格編輯共用同一條寫回路徑"),
     ("ui/tab_urd.py", "def _selected_row", "刪除列看的是實際選取，不是 currentRow() 的舊值"),
     ("tools/uitest_editing.py", "def test_table_rows", "有工具在守表格增減列，含負向控制"),
+
+    # --- AI Analysis 的 ⓘ 改成可點擊（2026-09-04，同一件事回報兩次）---
+    ("ui/widgets/common.py", "def _toggle_help", "ⓘ 點一下就地展開說明，不只靠 hover"),
+    ("ui/widgets/common.py", "self.help_box.isHidden()", "展開狀態看 isHidden()，不看會被祖先影響的 isVisible()"),
+    ("ui/widgets/common.py", "PointingHandCursor", "ⓘ 的游標是「可以點」，不是問號"),
     ("ui/app.py", "PAGE_INTAKE", "主視窗接上 Intake Form 頁"),
     ("ui/app.py", "def _start_urd_from_intake", "橋樑接到 UI"),
     ("export/intake_render.py", "def to_markdown", "Intake Form 匯出"),

@@ -7,9 +7,10 @@ import html
 from PyQt5.QtCore import (QEvent, QObject, QPointF, QRectF, QSize, Qt,
                           pyqtSignal)
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout,
-                             QWidget)
+from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+                             QVBoxLayout, QWidget)
 
+from core.i18n import tr
 from .. import theme as T
 
 
@@ -538,18 +539,31 @@ class MiniBar(QWidget):
         # 說明圖示：滑鼠移上去才出現，不佔畫面也不製造噪音。
         # 四個子項的名字都是抽象名詞（Specificity / Quantification…），
         # 使用者看得到分數卻不知道那一項在評什麼（2026-09-02 回報）。
-        self.info = label("ⓘ", "Faint")
+        # **這顆 ⓘ 是按鈕，不是只有 tooltip 的裝飾。**
+        #
+        # 2026-09-04 使用者連續回報兩次「小 icon 沒有跳出說明文字」。
+        # 第一次我把熱區從 12x19 放大到 20x20 並加上 WhatsThisCursor ——
+        # 結果第二次的回報是「hover 只出現一個問號」：那個問號正是我加的
+        # 游標，而說明文字**還是沒有出現**。
+        #
+        # 根因不是熱區，是**只靠 hover**：tooltip 要不要彈、彈多久、
+        # 在遠端桌面/VDI 上會不會被吃掉，都不是我們控制得了的；而它在
+        # 截圖裡也不存在，使用者截圖回報時我們也看不到。
+        # 這個專案本來就有一條原則寫在 `set_help()` 的 docstring 裡：
+        # 「一個點了沒反應的 ⓘ 比沒有更糟」——所以正解是讓它**真的可以點**，
+        # 點了把說明就地展開（`help_box`），不依賴任何 hover 行為。
+        # tooltip 保留（hover 有效的人多一條路），游標改成 PointingHandCursor
+        # ——那才是「這裡可以點」的標準訊號，問號游標反而在誤導。
+        self.info = QPushButton("ⓘ")
         self.info.setVisible(False)
-        # 實測過（2026-09-04）：這顆圖示的自然 sizeHint 只有 12x19px —— 這
-        # 是一個滑鼠很容易略過的目標，使用者移過去移不準會覺得「沒有跳出
-        # 說明文字」，但其實 tooltip 機制本身沒壞（hover 到 self.lb 或
-        # self.bar 一樣看得到，見 set_help()）。真正的問題是熱區太小。
-        # 用固定尺寸給它一個舒適的點擊/hover 範圍，字級也跟著放大一點，
-        # 並換成 WhatsThisCursor 讓使用者一移過去就知道「這裡有東西」。
-        self.info.setAlignment(Qt.AlignCenter)
+        self.info.setFlat(True)
+        self.info.setCursor(Qt.PointingHandCursor)
         self.info.setFixedSize(T.sp(20), T.sp(20))
-        self.info.setStyleSheet("font-size:%dpx;" % T.FS_MD)
-        self.info.setCursor(Qt.WhatsThisCursor)
+        self.info.setStyleSheet(
+            "QPushButton { border:none; background:transparent; padding:0px;"
+            " color:%s; font-size:%dpx; }"
+            "QPushButton:hover { color:%s; }" % (T.TEXT_3, T.FS_MD, T.PRIMARY))
+        self.info.clicked.connect(self._toggle_help)
         self.val = label("0", "Label")
         self.val.setAlignment(Qt.AlignRight)
         row.addWidget(self.lb)
@@ -561,6 +575,15 @@ class MiniBar(QWidget):
         lay.addWidget(self.bar)
         if desc:
             lay.addWidget(label(desc, "Faint"))
+        # 點 ⓘ 之後就地展開的完整說明。預設收起：四個子項的說明各有
+        # 三四行，全部攤開會把評分卡片撐成一面牆，那不是「一眼看完分數」
+        # 該有的樣子。wordWrap 一定要開——不開的話 QLabel 的最小寬度就是
+        # 整段文字的寬度，會把整張卡片撐爆（§6.9 踩過）。
+        self._help = ""
+        self.help_box = label("", "Faint")
+        self.help_box.setWordWrap(True)
+        self.help_box.setVisible(False)
+        lay.addWidget(self.help_box)
         # 獨立一行而不是接在 desc 後面：接在後面的話字級一大就會超出欄寬，
         # 而 QLabel 被壓縮時是**靜默**裁掉尾巴的（§8）。
         self.meta = label("", "Faint")
@@ -575,11 +598,41 @@ class MiniBar(QWidget):
         self.bar.set_value(v)
 
     def set_help(self, text: str):
-        """設定說明。空字串就不顯示圖示 —— 一個點了沒反應的 ⓘ 比沒有更糟。"""
+        """設定說明。空字串就不顯示圖示 —— 一個點了沒反應的 ⓘ 比沒有更糟。
+
+        tooltip 仍然掛在圖示／標題／橫條三個地方（hover 有效的人多一條
+        路），但**可靠的那條路是點擊**：見 `_toggle_help()`。
+        """
         text = (text or "").strip()
+        self._help = text
         self.info.setVisible(bool(text))
-        for w in (self.info, self.lb, self.bar):
+        self.info.setToolTip(
+            tr("點一下看這一項在評什麼") if text else "")
+        for w in (self.lb, self.bar):
             w.setToolTip(text)
+        if not text:
+            self.help_box.setVisible(False)
+
+    def _toggle_help(self):
+        """點 ⓘ 就地展開/收起說明。
+
+        不用對話框：使用者要的是「這一項在評什麼」，跟旁邊的分數是同一
+        個上下文，跳一個視窗出來反而要他自己記著分數是多少。
+        """
+        if not self._help:
+            return
+        # **`isHidden()` 不是 `isVisible()`。** 後者會被祖先影響：只要
+        # AI Analysis 不是當前分頁，整條鏈都回報「看不見」，於是切換狀態
+        # 永遠算成「現在是收起的」，點兩次都只會展開。§6.4 為了側欄收合
+        # 踩過一模一樣的坑。
+        show = self.help_box.isHidden()
+        self.help_box.setText(self._help if show else "")
+        self.help_box.setVisible(show)
+
+    def help_visible(self) -> bool:
+        """說明有沒有展開。同上：問的是這個 widget 自己的狀態，
+        不是「現在畫面上看不看得到」。"""
+        return not self.help_box.isHidden()
 
     def set_meta(self, text: str):
         self.meta.setText(text or "")
