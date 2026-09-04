@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 407 / 407
+python tools/selfcheck.py            # 應該是 451 / 451
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -51,9 +51,89 @@ python main.py --provider tgenie --selftest
 | 訪談逐字稿 | **URD**，每個欄位可追溯到行號 | 現況（例：5/6 Sections Filled） |
 | 逐字稿 ＋ 參考資料 | **URD**，文件佐證的欄位標「未經訪談確認」 | 那些欄位不計入 filled |
 | **只有參考資料** | **URD 草稿 ＋ 訪談大綱** | **0/6 Sections Filled ＋ N 待訪談確認** |
+| **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04 落地：Intake Form，以及一批累積的可用性改動
+
+上一輪交接後累積在本機、還沒進 repo 的改動，這次一次落地（commit
+`1b11f96`）。不是單一功能，是好幾條並行的線一起收尾：
+
+**Intake Form（新功能，`core/intake.py` / `ui/w_intake.py` / `export/intake_render.py`）**
+War Room Team 送 IT 之前的初步需求單：Title / Requestor / Team / Date、
+Background（1–3 點）、Scope（勾選 + 自訂）、Pain-Point（勾選 + 自訂）、
+Benefit(KPI)（固定三格）、System Wish Date（HRIS Integration / Life Cycle
+Implementation / Priority / Approving Manager 四個獨立欄位，不是一個
+QDateEdit——這四樣本來就不是同一種資料）。
+
+刻意跟 `URDDocument` 分開，不是 Upload 頁的一個勾選項（理由見
+`core/intake.py` 開頭的文件字串，摘要見本檔 §11 附近的既有原則）：
+Intake Form 的欄位全是人工填寫、沒有可驗證 evidence，混進 URD 會弄髒
+鐵則 5 的追溯模型；而且一張 Intake Form 到 IT 手上不一定 1:1 對應一份
+URD。與 URD 之間只有一條**單向**橋樑 `build_urd_seed()`：複用 §11.5
+附件已有的 `Source(kind=document)` 機制，把內容轉成「未經訪談確認」的
+URD 背景資料，**不自動長成需求**——跟「SOP 不得產出 pain_points」同一條
+鐵則。入口是任務導向（Upload 頁與 Intake 頁互為鏡像，各自有一顆「改開
+XXX」的切換鈕），不是身分導向，不問使用者是不是 War Room Team。
+獨立副檔名 `.intakeform`，不共用 `.urdproj`。
+
+**執行紀錄保留上限（`core/project.prune_runs()`）**
+開發機實測 289 次執行累積 39MB，而真實逐字稿比 mock 大得多，`runs/`
+沒有上限會一直長在使用者硬碟上（且內容是會議實質文字）。新增
+`settings.runs_keep`（預設 30，設 0 = 不清理），在**建立新紀錄時**清
+（那正是資料夾要長大、也是使用者最不介意多等一點點的時刻），且只認
+`YYYYMMDD_HHMMSS` 這種自己建的目錄名——刪除不可逆，比對條件寧可嚴格，
+同 `--cleanup` 的原則。
+
+**匯出前的複核守門（`core/completeness.confirmation_needed_stats()`）**
+不是要求使用者對整份文件逐格點頭——已經逐字對到訪談原文的 extracted
+欄位本身有可驗證的引文撐著，再要求按確認鍵只會讓「確認」這個動作失去
+意義。真正該花時間看的只有兩種：AI **推導**出來的內容、以及**只有參考
+文件佐證**的內容。Export 頁常駐顯示「N/M 項已確認」，且**只在最危險的
+邊界**（一項都還沒被人看過）攔一次匯出，不是每次都跳對話框。
+
+**需求審閱動線**：需求清單雙擊以前只切到 Requirement Detail 章節最上面，
+文件一多還要自己往下捲；現在直接捲到那一條（`URDTab._goto_requirement()`）。
+`RequirementDetailCard` 也加了「上一筆／下一筆」分頁器，跟 Section 分頁器
+同一個視覺語言。`FieldCard` / `RequirementDetailCard` 補上 hover 游標與
+底色（以前「點卡片看佐證」完全沒有可發現性線索）；「編輯」與「標為已
+確認」兩顆按鈕間距從 `T.S2` 拉開到 `T.S4`——以前只隔 8px、又是同一種灰框
+Pill，連續審閱時很容易誤觸；未確認且來源是 `inferred` 的確認鍵改琥珀色
+強調（沿用既有「琥珀＝請多看一眼」語意，不是新色）。
+
+**其餘小改動**：Terms 對話框彈出時視窗不是焦點就呼叫 `QApplication.alert()`
+（pipeline 常在這裡停 10–20 分鐘等人回來）；Export 頁格式勾選預設改成
+只勾 DOCX（原本 html/md 都勾，多數情境只需要一種）；`Pill` 字級從
+`FS_XS`（11px）升到 `FS_SM`（13px，來源／優先級徽章以前是全頁最小字）；
+`QPushButton#Ghost` 靜止時也給 1px `divider` 邊框（純文字外觀的按鈕以前
+只能靠 hover 才發現能點）；`ui/tab_analysis.py` 的評分說明文字拿掉了
+Markdown 星號強調——QLabel／tooltip 不吃 Markdown，星號會原樣印出來，
+是 §8 那條「畫面字串不得含 Markdown」契約本來就該擋住的東西。
+
+**打包瘦身（`URD_Studio.spec`，未驗證）**：排除專案沒用到的 PyQt5 子模組
+（QtQml/QtNetwork/QtSql…共 29 個）與對應 DLL，Qt 內建翻譯檔只留
+`zh_tw/zh_cn/en/ja/de`。理由是 PyInstaller 的 PyQt5 hook 預設收進整組
+Qt（.venv 裡 Qt5/ 佔 123MB），而全專案只用到 QtWidgets/QtCore/QtGui/
+QtPrintSupport 四個模組。**軟體 OpenGL 與 ANGLE 後備方案預設保留**——
+拿掉的失敗長相是「程式啟動了、卻沒有視窗」，只有部分 VDI／遠端桌面會
+踩到，且只有公司環境驗得到。**這個項目完全沒有在乾淨機器上打包驗證
+過**，是 §10 第 1 項既有阻塞（Windows 打包實測）之外，這批改動疊加上去
+的新風險，一起等那次公司環境測試。
+
+**驗證狀態**：`compileall`、`selfcheck`（451/451）、模組匯入（含三個新
+模組）、`uitest_editing`、`uitest_cleanup`（含新的 `test_prune_runs`）、
+`uitest_analysis`、`uitest_scale`（1440×900 四級距）、`uitest_readability`
+（1920×1080 四級距）、`uitest_priority`（四級距）、`uitest_flow`、
+`uitest_attachment`、`uitest_notes`、`shoot.py`（14 張、pipeline 到底
+不卡關）**全部在本機重新跑過一次，全部通過**——這批改動是先前某次會話
+做完但只停在一個 teleport auto-stash 裡、沒有進 repo，這次拉回來後才
+補的驗證。**唯一沒有專屬驗證的是 Intake Form 頁面本身**：`uitest_editing`
+的通用「按鈕都要接線」規則掃到了它（因為它是 `MainWindow` 的子頁），
+但沒有一支測試驗過它的表單邏輯細節（字數提示、Scope/Pain-Point 的勾選
+與自訂輸入、`.intakeform` 存檔/開啟往返、`build_urd_seed()` 產出的 URD
+草稿內容），`shoot.py` 也還沒加它的截圖。下一次動這一頁之前應該先補這支。
 
 ### 2026-09-03 第五批：面向分組與全域尋找
 
@@ -391,8 +471,12 @@ core/
   search.py             全域尋找（**只找不取代**，§11.9）
   evidence.py           引文本地驗證（exact / nearby / unverified）
   mermaid.py            流程圖：Mermaid 解析 / 序列化 / 自動排版（§7.1）
-  completeness.py       本地決定性完整度統計
-  project.py            .urdproj 讀寫、app_dir / workspace / runs
+  completeness.py       本地決定性完整度統計；`confirmation_needed_stats()`
+                        算「AI 推導／僅文件佐證」裡複核了多少（§0.1 2026-09-04）
+  project.py            .urdproj 讀寫、app_dir / workspace / runs；
+                        `prune_runs()` 只保留最近 N 次執行紀錄（§0.1 2026-09-04）
+  intake.py             Intake Form 資料模型 + 讀寫 + `build_urd_seed()`
+                        單向橋樑（§0.1 2026-09-04，新增）
   version.py            版本戳記（每份診斷輸出的第一行）
 ai/
   contract.py           哨兵 JSON 契約 + parse + repair
@@ -412,8 +496,10 @@ ui/
                         RequirementTable / RequirementDetailCard / EvidencePanel）
   tab_analysis.py       Quality Score / Suggestions / Interview Strategy
   tab_transcript.py     逐字稿檢視與追溯落點
-  w_export.py           格式選擇 / 選項 / 即時預覽 / 在瀏覽器中開啟
+  w_export.py           格式選擇 / 選項 / 即時預覽 / 在瀏覽器中開啟；
+                        匯出前的複核守門（§0.1 2026-09-04）
   w_find.py             全域尋找對話框（Ctrl+F）
+  w_intake.py           Intake Form 填單頁（§0.1 2026-09-04，新增）
   widgets/common.py     Pill / NumberBadge / ScoreRing / MiniBar / ProgressDot 等
   widgets/priority_editor.py  可編輯的優先級下拉
   widgets/note_card.py  人工補充卡片（NoteCard / NotesSection）
@@ -424,13 +510,16 @@ export/
   flow_image.py         Mermaid → PNG / data URI，失敗一律靜默降級
   docx_writer.py        python-docx 實作
   pdf_writer.py         QTextDocument + QPrinter
+  intake_render.py      Intake Form 匯出（v1 只有 Markdown，§0.1 2026-09-04，新增）
 config/
   tgenie_profile.json   t-Genie selector 與逾時設定（外置）
   priority_scheme.json  優先級詞彙表（label / rank / aliases）
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
+  intake_scope.json     Intake Form 的 Scope 勾選清單（§0.1 2026-09-04，新增）
+  intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（407 項，含六項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（451 項，含六項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1620,7 +1709,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（407 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（451 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
@@ -1831,12 +1920,19 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | **內文可讀性** | 真行距（rich text）＋ 閱讀字級 `FS_READ` ＋ 行寬上限置中 ＋ 框線只留給要注意的狀態 ＋ 佐證面板可收合（§6.1、§6.4、§6.5）。使用者回報「三窗格讓中間不易閱讀」的處理結果 |
 | **版面帳與白色頁面** | 垂直 chrome 200 → 122px（統計條併進分頁列）＋ 閱讀欄是一張白紙、紙寬與行寬分家（灰底 32% → 15%）＋ 七節同寬 ＋ 分頁器移到標題列右端（§6.5b、§6.7、§6.9） |
 | **三個互動 bug** | 點文字沒反應（可選取的 QLabel 吃掉事件）、換章節版面跳、Priority 下拉點不到。各自都有負向控制驗過（§8） |
+| **Intake Form** | `core/intake.py` + `ui/w_intake.py` + `export/intake_render.py`，War Room Team 送 IT 前的初步需求單，單向橋樑轉 URD 草稿。**頁面本身還沒有專屬驗收**，見 §0.1 2026-09-04 |
+| **執行紀錄保留上限** | `core/project.prune_runs()`，`settings.runs_keep` 預設 30（§0.1 2026-09-04） |
+| **匯出前複核守門** | `core/completeness.confirmation_needed_stats()`，只在「一項都還沒確認」時攔（§0.1 2026-09-04） |
  
 ### 待辦
  
 1. **Windows 打包實測**
    `.spec` 與 `build.bat` 寫好但尚未在乾淨環境驗收。
    最大風險是 Playwright 的 node driver。**必須在沒裝 Python 的機器上測**。
+   2026-09-04 又疊加了一項風險：`.spec` 新增的 Qt 瘦身（排除未用到的
+   PyQt5 子模組與對應 DLL，只留 zh_tw/zh_cn/en/ja/de 語系檔）完全沒有
+   在乾淨機器上驗過會不會連帶弄壞繪圖或某個被間接依賴的模組，這次進
+   公司時要一併測（§0.1 2026-09-04 有完整清單）。
 2. **PII 多國格式**（合規項，**這不是「少一個功能」**）
 
    `core/transcript.py` 的 `MASK_RULES` 只認台灣身分證、手機、`NT$`。
