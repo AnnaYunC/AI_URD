@@ -606,6 +606,7 @@ class PipelineWorker(QObject):
                                        question_quota=max(3, min(12, gap_count)),
                                        output_lang=self.output_lang.prompt_name), "p4_review")
             self._apply_review(doc, d)
+            self._warn_empty_appendix(doc, facts)
             self._counts["open_questions"] = len(doc.field("open_questions").value or [])
             self.counters.emit(dict(self._counts))
             self.step_finished.emit(ST_REVIEW, bool(d), "Score %d" % doc.analysis.total)
@@ -957,3 +958,33 @@ class PipelineWorker(QObject):
                 f.value = val
                 f.source = schema.SRC_INFERRED if key != "open_questions" else schema.SRC_EXTRACTED
                 f.confidence = schema.CONF_MEDIUM
+
+    def _warn_empty_appendix(self, doc: URDDocument, facts: List[dict]):
+        """Appendix 三欄全空時留一則 warn，並區分是「沒素材」還是「AI 沒做」。
+
+        2026-09-04 使用者拿真實逐字稿跑，回報這三欄都是空的，而且**沒有任何
+        訊息可以判斷是逐字稿的問題還是系統的問題**。根因是 `p4_review.md`
+        以前只在 JSON 結構裡列了這三個 key，一句說明都沒有——模型自然回空
+        陣列。提示詞已補（見該檔【Appendix 三欄】），但提示詞不是保證（§4.3），
+        所以這裡再加一層本地可驗證的訊號。
+
+        **只 log，不補值。** 硬掰出來的假設或名詞定義會掛著 AI 的名義被
+        當成真的，比留白有害得多——跟「文件不得產出痛點」同一條判準。
+
+        `open_questions` 特別分得出來：P1 每個 chunk 都會擷取它，所以本地
+        知道素材裡到底有沒有。有素材卻回空，那就是模型沒照做，不是逐字稿
+        沒東西可講。
+        """
+        empty = [k for k in ("open_questions", "assumptions", "glossary")
+                 if not (doc.field(k).value or [])]
+        if not empty:
+            return
+        harvested = sum(len(c.get("open_questions") or [])
+                        for c in facts if isinstance(c, dict))
+        self.log.emit("warn", "Appendix 有 %d 欄是空的（%s）"
+                      % (len(empty), "、".join(empty)))
+        if "open_questions" in empty and harvested:
+            self.log.emit(
+                "warn", "但擷取階段其實收到 %d 則待確認事項 —— "
+                        "素材有、Review 沒收斂進去，是模型沒照做，不是逐字稿沒東西"
+                        % harvested)

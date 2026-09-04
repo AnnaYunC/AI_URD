@@ -545,6 +545,12 @@ CHECKS = [
     ("ui/widgets/common.py", "def _toggle_help", "ⓘ 點一下就地展開說明，不只靠 hover"),
     ("ui/widgets/common.py", "self.help_box.isHidden()", "展開狀態看 isHidden()，不看會被祖先影響的 isVisible()"),
     ("ui/widgets/common.py", "PointingHandCursor", "ⓘ 的游標是「可以點」，不是問號"),
+
+    # --- Appendix 三欄：提示詞有說明 + 全空時留訊號（2026-09-04）---
+    ("ai/prompts/p4_review.md", "【Appendix 三欄", "三欄各自該放什麼，提示詞有講"),
+    ("ai/prompts/p4_review.md", "不要硬掰", "擷取不到就留空，不要編假設與名詞定義"),
+    ("ai/engine.py", "def _warn_empty_appendix", "三欄全空時留下可判讀的 warn"),
+    ("tools/uitest_analysis.py", "def test_appendix_guidance", "有工具在守這件事，含兩項負向控制"),
     ("ui/app.py", "PAGE_INTAKE", "主視窗接上 Intake Form 頁"),
     ("ui/app.py", "def _start_urd_from_intake", "橋樑接到 UI"),
     ("export/intake_render.py", "def to_markdown", "Intake Form 匯出"),

@@ -424,6 +424,62 @@ def test_digest():
           "Requirement List 排在最前面（截斷時最後才被切）")
 
 
+def test_appendix_guidance():
+    """Appendix 三欄：提示詞有說明，而且全空時會留下可判讀的 warn。
+
+    2026-09-04 使用者拿真實逐字稿跑，回報 open_questions / assumptions /
+    glossary 三欄都是空的，**而且沒有任何訊息可以判斷是逐字稿沒東西還是
+    系統沒做**。根因：`p4_review.md` 以前只在 JSON 結構裡列了這三個 key，
+    一句說明都沒有——模型自然回空陣列。而 mock 資料三欄都有值，所以
+    開發機上永遠看不到這個問題（典型的「已驗證 vs 未驗證」陷阱）。
+
+    兩層都驗：提示詞真的講了、以及本地真的會發出可判讀的訊號。
+    """
+    print("\n[Appendix 三欄的提示詞與空值訊號]")
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core.schema import Meta, URDDocument
+
+    prompt = open(os.path.join(ROOT, "ai", "prompts", "p4_review.md"),
+                  encoding="utf-8").read()
+    check("【Appendix 三欄" in prompt, "提示詞有一段專門講這三欄")
+    for key in ("open_questions", "assumptions", "glossary"):
+        # 不只是 JSON 結構裡出現一次——要真的有說明文字
+        check(prompt.count(key) >= 2, "%s 除了 JSON 結構之外還有說明" % key,
+              "出現 %d 次" % prompt.count(key))
+    check("不要硬掰" in prompt,
+          "**而且明講擷取不到就留空**（硬掰的假設會被當成真的，比留白有害）")
+
+    w = PipelineWorker(Meta(), None, MockProvider(delay=0))
+    logs = []
+    w.log.connect(lambda lv, t: logs.append((lv, t)))
+
+    doc = URDDocument.blank(Meta())
+    facts = [{"open_questions": [{"text": "A 還沒決定"}, {"text": "B 沒結論"}]}]
+    w._warn_empty_appendix(doc, facts)
+    check(any(lv == "warn" and "Appendix" in t for lv, t in logs),
+          "三欄全空時有 warn")
+    check(any("素材有" in t for lv, t in logs),
+          "**而且分得出「素材有、模型沒收斂」**——這正是使用者問的那個問題",
+          str([t[:24] for lv, t in logs]))
+
+    logs.clear()
+    doc2 = URDDocument.blank(Meta())
+    doc2.field("open_questions").value = ["x"]
+    doc2.field("assumptions").value = ["y"]
+    doc2.field("glossary").value = [["a", "b"]]
+    w._warn_empty_appendix(doc2, facts)
+    check(not logs, "**負向控制**：三欄都有值時完全不吵", str(logs))
+
+    logs.clear()
+    w._warn_empty_appendix(URDDocument.blank(Meta()), [{"open_questions": []}])
+    check(any("Appendix" in t for lv, t in logs)
+          and not any("素材有" in t for lv, t in logs),
+          "**負向控制**：素材本來就沒有時，不誣賴模型（只說空，不說沒照做）")
+
+
 def main() -> int:
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
@@ -444,6 +500,7 @@ def main() -> int:
     test_search(doc)
     test_progress()
     test_digest()
+    test_appendix_guidance()
 
     print()
     if FAILED:

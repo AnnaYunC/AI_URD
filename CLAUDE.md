@@ -45,7 +45,7 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 目前 475 / 476（唯一的 NG
+python tools/selfcheck.py                                # 目前 479 / 480（唯一的 NG
                                                            # 是「文件同步」契約，外層
                                                            # CLAUDE.md 已不追蹤，見 AI_CONTEXT §0.2）
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"

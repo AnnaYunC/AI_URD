@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 475 / 476（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 479 / 480（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -55,6 +55,42 @@ python main.py --provider tgenie --selftest
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04（公司驗收）：Appendix 三欄在真實逐字稿上全是空的
+
+使用者拿真實逐字稿跑完，回報 `open_questions` / `assumptions` /
+`glossary` 三欄都是空的，而且**沒有任何訊息可以判斷是逐字稿沒東西、
+還是系統沒做**。
+
+追出來是**系統的問題**：`ai/prompts/p4_review.md` 對 `subscores`、
+`summary`、`suggestions`、`strategy` 都有整段規則，但這三個 key
+**只出現在最後的 JSON 結構骨架裡，一句說明都沒有**——沒有定義、沒有
+要求、沒有例子。模型被要求輸出三個它從來沒被告知內容為何的欄位，
+回空陣列是最省事也最合理的答案。
+
+`_apply_review()` 那一段程式是好的（`if val:` 只會跳過空值），
+`_facts_digest()` 也確實把 P1 擷取到的 `open_questions` 傳給了 P4
+（它逐 key 展開，不挑欄位）。**素材有、程式有、就是沒人叫模型做。**
+
+**為什麼開發機從來沒看到**：`ai/mockdata.py` 三欄都有值（401–413 行），
+所以 `--provider mock` 每一次跑都是滿的。這正是 §0.2 那條「已驗證 vs
+未驗證」的陷阱——mock 讓這個洞在開發機上完全隱形。
+
+兩層都補上：
+
+1. **提示詞**（`p4_review.md` 新增【Appendix 三欄】）：逐欄講清楚該放
+   什麼、彼此不要重複（`open_questions` 是「懸而未決的事」、`strategy`
+   是「下次要問的題目」，同一件事可以兩邊都出現），並明講
+   **擷取不到就給空陣列、不要硬掰**——編出來的假設與名詞定義會掛著
+   AI 的名義被當成真的，比留白有害得多（同 §4.1b 的判準）。
+2. **本地訊號**（`engine._warn_empty_appendix()`）：三欄全空時 log 一則
+   warn；而且因為 P1 每個 chunk 都會擷取 `open_questions`，本地知道素材
+   裡到底有沒有——**有素材卻回空，就明講「是模型沒照做，不是逐字稿沒
+   東西」**。只 log 不補值，理由同上。
+
+驗證：`tools/uitest_analysis.py` 新增 `test_appendix_guidance()`，9 項
+全過，含兩項負向控制（三欄都有值時完全不吵、素材本來就沒有時不誣賴
+模型）。selfcheck 476 → 480。
 
 ### 2026-09-04（公司驗收，同一件事第二次回報）：AI Analysis 的 ⓘ 改成可點擊
 
@@ -809,7 +845,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（476 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（480 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1999,7 +2035,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（476 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（480 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |
