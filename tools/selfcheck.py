@@ -551,6 +551,15 @@ CHECKS = [
     ("ai/prompts/p4_review.md", "不要硬掰", "擷取不到就留空，不要編假設與名詞定義"),
     ("ai/engine.py", "def _warn_empty_appendix", "三欄全空時留下可判讀的 warn"),
     ("tools/uitest_analysis.py", "def test_appendix_guidance", "有工具在守這件事，含兩項負向控制"),
+
+    # --- 表格編輯的可視性 + Export 複核數字可判讀（2026-09-04）---
+    ("ui/tab_urd.py", "def _size_columns", "表格欄寬依內容給，而且拖得動（不是 Stretch 鎖死）"),
+    ("ui/tab_urd.py", "it.setToolTip(val)", "欄位窄時被截掉的全文放 tooltip"),
+    ("core/completeness.py", "pending: List[str]", "複核統計說得出還沒確認的是哪幾項"),
+    ("ui/w_export.py", "st.pending", "Export 頁把待確認項目列進 tooltip"),
+    ("ui/app.py", "self.tab_export.refresh_confirmation()", "文件一改，Export 的複核數字即時更新"),
+    ("tools/uitest_editing.py", "def test_table_geometry", "有工具在守表格欄寬與編輯框餘裕"),
+    ("tools/uitest_editing.py", "def test_confirm_stats_are_navigable", "有工具在守複核數字說得出是哪幾項且會即時更新"),
     ("ui/app.py", "PAGE_INTAKE", "主視窗接上 Intake Form 頁"),
     ("ui/app.py", "def _start_urd_from_intake", "橋樑接到 UI"),
     ("export/intake_render.py", "def to_markdown", "Intake Form 匯出"),

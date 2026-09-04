@@ -476,17 +476,27 @@ class FieldCard(QFrame):
         tb.setSelectionBehavior(QAbstractItemView.SelectRows)
         tb.setAlternatingRowColors(True)
         tb.setStyleSheet("QTableWidget { alternate-background-color:%s; }" % T.SURFACE_ALT)
-        tb.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         tb.setFrameShape(QFrame.NoFrame if not self.editing else QFrame.StyledPanel)
         for r, row in enumerate(rows):
             for c in range(len(cols)):
                 val = str(row[c]) if c < len(row) else ""
-                tb.setItem(r, c, QTableWidgetItem(val))
+                it = QTableWidgetItem(val)
+                # 欄位窄、內容長時 Qt 會**靜默**把字截成「招募專員（含 HQ 與…」，
+                # 滑鼠移上去至少看得到全文（2026-09-04 回報「看不到完整文字」）。
+                if val:
+                    it.setToolTip(val)
+                tb.setItem(r, c, it)
+        self._size_columns(tb, cols)
         # 列高從**實際字型**算，不要寫死。全域 QSS 的
         # `QTableWidget::item { padding: 9px 12px }` 上下各吃 9px，
         # 16px 的字加上去就超過舊的 38px —— 文字會被裁掉而且不拋錯（§8）。
+        #
+        # **編輯模式再高一點。** 儲存格編輯器的高度是 `visualRect` 扣掉那
+        # 18px padding 之後剩下的：40px 的列只給編輯器 20px，而一行字正好
+        # 就要 20px —— 等於零餘裕，字一大就看不到自己在打什麼
+        # （2026-09-04 實測 editor 高度 20px / 需要 20px）。
         fm = QFontMetrics(tb.font())
-        rh = max(T.sp(34), fm.height() + T.sp(20))
+        rh = max(T.sp(34), fm.height() + T.sp(20 if not self.editing else 30))
         tb.verticalHeader().setDefaultSectionSize(rh)
         for r in range(tb.rowCount()):
             tb.setRowHeight(r, rh)
@@ -496,6 +506,31 @@ class FieldCard(QFrame):
 
         tb.itemChanged.connect(lambda *_: self._sync_table(tb))
         return self._table_editor(tb, rh)
+
+    @staticmethod
+    def _size_columns(tb: QTableWidget, cols: list):
+        """欄寬依內容給，而且**讓使用者拖得動**。
+
+        2026-09-04 使用者回報「Role 表格編輯時看不到完整文字」。量下來
+        `QHeaderView.Stretch` 把五欄平均切成 145px 一欄，而第一欄的內容
+        需要 300px —— 被截掉的是最重要的那一欄（角色名稱），而
+        `Stretch` 同時**讓表頭拖不動**，使用者連自救都沒辦法。
+
+        改成 `Interactive`：初始寬度照內容算（夾在合理範圍內，一欄不會
+        吃掉整張表），最後一欄補滿剩餘寬度不留空隙，而且每一欄都拖得動。
+        """
+        fm = QFontMetrics(tb.font())
+        hh = tb.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.Interactive)
+        hh.setStretchLastSection(True)
+        hh.setMinimumSectionSize(T.sp(70))
+        for c in range(tb.columnCount()):
+            texts = [tb.item(r, c).text() for r in range(tb.rowCount()) if tb.item(r, c)]
+            need = max([fm.horizontalAdvance(t) for t in texts] or [0])
+            head = fm.horizontalAdvance(str(cols[c]).upper() if c < len(cols) else "")
+            # +24 是 QSS `::item` 的左右 padding；上限避免一欄把別欄擠沒
+            w = max(T.sp(90), min(T.sp(320), max(need, head) + T.sp(24)))
+            tb.setColumnWidth(c, w)
 
     @staticmethod
     def _fit_table_height(tb: QTableWidget, rh: int):
@@ -508,9 +543,18 @@ class FieldCard(QFrame):
     def _sync_table(self, tb: QTableWidget):
         """把整張表寫回 `Field.value`。新增/刪除列與逐格編輯共用同一條路徑，
         兩邊各寫一份遲早會不一致。"""
-        self._set_value([[tb.item(r, c).text() if tb.item(r, c) else ""
-                          for c in range(tb.columnCount())]
-                         for r in range(tb.rowCount())])
+        out = []
+        for r in range(tb.rowCount()):
+            row = []
+            for c in range(tb.columnCount()):
+                it = tb.item(r, c)
+                txt = it.text() if it else ""
+                if it is not None:
+                    # tooltip 跟著打的字走，不然改完之後 hover 看到的還是舊值
+                    it.setToolTip(txt)
+                row.append(txt)
+            out.append(row)
+        self._set_value(out)
 
     def _table_editor(self, tb: QTableWidget, rh: int) -> QWidget:
         """表格 ＋ 底下的「新增列 / 刪除選取列」。

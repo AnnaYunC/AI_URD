@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 479 / 480（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 486 / 487（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -55,6 +55,46 @@ python main.py --provider tgenie --selftest
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04（公司驗收）：表格編輯看不到字、Export 複核數字對不起來
+
+**一、Role 表格編輯時看不到完整文字**（`ui/tab_urd.py`）
+量出來是兩件事疊在一起，各自都不拋錯：
+
+| 量到的 | 根因 |
+|---|---|
+| 五欄一律 145px，而第一欄（角色名稱）的內容需要 300px | `QHeaderView.Stretch` 平均切分，而且**同時讓表頭拖不動**——使用者連自救都沒辦法 |
+| 儲存格編輯器只有 20px 高，而一行字正好要 20px | 編輯器高度 ＝ 列高（40px）扣掉 QSS `::item` 的上下各 9px padding。**零餘裕**，字級一大就看不到自己在打什麼 |
+
+改成 `Interactive` ＋ `stretchLastSection`，初始寬度照內容算（夾在
+`sp(90)`–`sp(320)` 之間，一欄不會吃掉整張表），每一欄都拖得動；編輯模式
+的列高多給 `sp(10)`（實測編輯器 20px → 30px）。被截掉的內容補一個
+**逐格 tooltip**，而且打字之後 tooltip 跟著更新（不然 hover 看到舊值）。
+
+**二、Export 的「0/10 項已確認」跟右上角「13 INFERRED」對不起來，
+而且點了確認也不動**（`core/completeness.py` / `ui/w_export.py` / `ui/app.py`）
+
+三個回報其實是三件事，數字本身**沒有算錯**：
+
+1. **為什麼對不起來**：右上角的 Inferred 是逐 Section 累加的，而同一批
+   需求同時出現在 Requirement List 與 Requirement Detail 兩節，**每條需求
+   被算兩次**；Export 這個數字同一條需求只算一次，而且還多算了「只有
+   文件佐證」的項目（那些是 `extracted` 但沒有訪談背書）。兩個數字量的
+   是不同的東西，本來就不會相等。
+2. **為什麼點了不動**：這個數字只算 inferred 或僅文件佐證的項目。使用者
+   確認的若是一般 extracted 欄位，它本來就不該動——**但畫面上完全沒有
+   辦法知道是哪幾項**，只能亂點，然後以為壞了。
+3. **真的有一個 bug**：以前只在切換到 Export 頁時才重算，在 URD 分頁按
+   確認之後不會即時更新。
+
+三個都修：`ConfirmStat` 新增 `pending`（還沒確認的項目名稱），Export 頁
+把它列進 tooltip 並解釋這個數字的母體與「為什麼跟 Inferred 不同」；
+`_on_doc_changed()` 接上 `refresh_confirmation()`，文件一改就即時重算
+（本地決定性計算，成本可忽略）。
+
+驗證：新增 `test_table_geometry()` 與 `test_confirm_stats_are_navigable()`
+共 12 項全過，含負向控制（確認不在名單裡的欄位，數字不該動——那正是
+使用者以為壞掉的地方，現在 tooltip 會解釋）。selfcheck 480 → 487。
 
 ### 2026-09-04（公司驗收）：Appendix 三欄在真實逐字稿上全是空的
 
@@ -845,7 +885,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（480 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（487 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -2035,7 +2075,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（480 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（487 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

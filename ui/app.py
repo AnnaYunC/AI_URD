@@ -409,6 +409,11 @@ class MainWindow(QMainWindow):
         if self.project:
             self.project.dirty = True
             self.top.btn_save.setText("Save *")
+        # Export 頁的「N/M 項已確認」以前只在切到那一頁時重算，於是在 URD
+        # 分頁按了確認、切過去、再切回來的路徑上會看到舊數字
+        # （2026-09-04 使用者回報「點了已確認，這段文字也沒有動態調整」）。
+        # 它是本地決定性計算、成本可忽略，沒有理由不即時更新。
+        self.tab_export.refresh_confirmation()
 
     # -- UI 縮放 ---------------------------------------------------------
     def _scale_menu(self):

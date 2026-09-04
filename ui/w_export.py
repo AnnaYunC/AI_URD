@@ -188,10 +188,29 @@ class ExportPage(QWidget):
         st = confirmation_needed_stats(self.project.doc)
         if st.at_risk == 0:
             self.lb_confirm.setText(tr("沒有 AI 推導或僅文件佐證的內容需要複核。"))
+            self.lb_confirm.setToolTip("")
             self.lb_confirm.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
             return
         self.lb_confirm.setText(
             tr("%d/%d 項 AI 推導或僅文件佐證的內容已確認") % (st.reviewed, st.at_risk))
+        # **把「是哪幾項」講出來。** 只給 0/10 的話，使用者只能亂點一通，
+        # 而且會發現點了半天數字不動——因為他確認的東西根本不在這份名單裡
+        # （2026-09-04 回報）。順帶解釋為什麼這個數字跟右上角的 Inferred
+        # 對不起來：那個是逐 Section 累加的，同一批需求在 Requirement List
+        # 與 Detail 各算一次；這裡同一條需求只算一次，而且還多算了
+        # 「只有文件佐證」的項目。
+        tip = [tr("這個數字只算兩種內容：AI 推導（Inferred）的，"
+                  "以及只有參考文件佐證、沒有訪談背書的。"),
+               tr("確認其他欄位不會讓它變動。"),
+               "",
+               tr("右上角的 Inferred 是另一種算法（逐 Section 累加，"
+                  "同一條需求在 List 與 Detail 各算一次），兩個數字本來就不會相等。")]
+        if st.pending:
+            tip += ["", tr("還沒確認的 %d 項：") % len(st.pending)]
+            tip += ["· " + n for n in st.pending[:12]]
+            if len(st.pending) > 12:
+                tip.append(tr("…另外還有 %d 項") % (len(st.pending) - 12))
+        self.lb_confirm.setToolTip("\n".join(tip))
         self.lb_confirm.setStyleSheet(
             "color:%s; font-size:%dpx;" % (T.TEXT_3 if st.reviewed else T.AMBER, T.FS_XS))
 

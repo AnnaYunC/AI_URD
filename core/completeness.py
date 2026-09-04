@@ -185,6 +185,11 @@ class ConfirmStat:
     """
     at_risk: int = 0
     reviewed: int = 0
+    # 還沒被確認的那幾項**叫什麼名字**。只給數字的話，使用者看到
+    # 「0/10」完全不知道是哪十項，只能亂點一通然後發現數字不動
+    # （2026-09-04 回報：「點選了已確認，這段文字也沒有動態調整」——
+    # 他確認的東西其實不在這份名單裡）。
+    pending: List[str] = field(default_factory=list)
 
     @property
     def rate(self) -> int:
@@ -194,24 +199,32 @@ class ConfirmStat:
 def confirmation_needed_stats(doc: URDDocument) -> ConfirmStat:
     st = ConfirmStat()
 
-    def _bump(source: str, status: str, doc_only: bool):
+    def _bump(source: str, status: str, doc_only: bool, name: str):
         if not (doc_only or source == SRC_INFERRED):
             return
         st.at_risk += 1
         if status in (ST_CONFIRMED, ST_EDITED):
             st.reviewed += 1
+        else:
+            st.pending.append(name)
 
     for spec in SECTIONS:
         for fs in spec.fields:
             f = doc.fields.get(fs.key)
             if f is None or f.is_empty():
                 continue
-            _bump(f.source, f.status, doc.is_document_only(f.evidence))
+            _bump(f.source, f.status, doc.is_document_only(f.evidence), fs.label)
 
+    # **需求只算一次。** 右上角統計條的 Inferred 是逐 Section 累加的，
+    # 而同一批需求同時出現在 Requirement List 與 Requirement Detail 兩節，
+    # 所以那個數字裡每條需求會被算兩次。這裡量的是「有幾項東西需要人看過」，
+    # 同一條需求看一次就夠了 —— 兩個數字對不起來是這個原因，不是誰算錯
+    # （2026-09-04 使用者回報 13 INFERRED vs 0/10）。
     for r in doc.requirements:
         if not r.item.strip():
             continue
-        _bump(r.source, r.status, doc.is_document_only(r.evidence))
+        _bump(r.source, r.status, doc.is_document_only(r.evidence),
+              "%s %s" % (r.id, r.item[:20]))
 
     return st
 

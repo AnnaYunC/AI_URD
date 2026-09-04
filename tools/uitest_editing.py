@@ -185,6 +185,117 @@ def test_table_rows(app):
           "**從零建得起來**，而且欄數對得上 spec", str(fld2.value))
 
 
+def test_table_geometry(app):
+    """表格編輯時看得看不到自己在打的字。
+
+    2026-09-04 使用者回報「Role table 編輯時輸入框不夠大，看不到完整文字」。
+    量出來是兩件事疊在一起：
+
+    1. `QHeaderView.Stretch` 把五欄平均切成 145px，而第一欄的內容需要
+       300px —— 被截掉的正是最重要的那一欄（角色名稱）；而 Stretch 同時
+       **讓表頭拖不動**，使用者連自救都沒辦法。
+    2. 儲存格編輯器的高度是列高扣掉 QSS `::item` 的 18px padding：40px 的
+       列只給編輯器 20px，而一行字正好要 20px —— 零餘裕。
+
+    這裡驗的是**性質**不是像素（offscreen 沒有字型，量寬度會失真）：
+    欄寬拖得動、編輯模式的列比較高、tooltip 補得回被截掉的全文。
+    """
+    print("\n[表格：欄寬拖得動、編輯框有餘裕]")
+    from PyQt5.QtWidgets import QHeaderView, QTableWidget
+    from core.schema import SECTIONS, Field
+    from ui.tab_urd import FieldCard
+
+    spec = next(f for s in SECTIONS for f in s.fields if f.key == "roles")
+    long_txt = "招募專員（含 HQ 與四個海外廠區的 HRBP）"
+    fld = Field(value=[[long_txt, "HR", "20", "HQ", "可編輯"]], source="extracted")
+
+    card = FieldCard(spec, fld)
+    app.processEvents()
+    tb = card.findChild(QTableWidget)
+    hh = tb.horizontalHeader()
+    check(hh.sectionResizeMode(0) == QHeaderView.Interactive,
+          "**欄寬是 Interactive，使用者拖得動**（Stretch 會鎖死，內容被截了也沒救）",
+          str(hh.sectionResizeMode(0)))
+    check(hh.stretchLastSection(), "最後一欄補滿剩餘寬度，右邊不留空隙")
+    check(tb.item(0, 0).toolTip() == long_txt,
+          "**被截掉的全文放在 tooltip 裡**，hover 看得到", tb.item(0, 0).toolTip()[:20])
+    rh_read = tb.rowHeight(0)
+
+    card._toggle_edit()
+    app.processEvents()
+    tb2 = card.findChild(QTableWidget)
+    check(tb2.rowHeight(0) > rh_read,
+          "**編輯模式的列更高**（編輯器高度＝列高扣掉 18px padding，"
+          "不加高的話一行字就把它塞滿，零餘裕）",
+          "%d -> %d" % (rh_read, tb2.rowHeight(0)))
+
+    # 打字之後 tooltip 要跟著走，不然 hover 看到的是舊值
+    tb2.item(0, 0).setText("改過的角色名稱")
+    app.processEvents()
+    check(tb2.item(0, 0).toolTip() == "改過的角色名稱",
+          "改完之後 tooltip 跟著更新，不是舊值", tb2.item(0, 0).toolTip())
+
+
+def test_confirm_stats_are_navigable(win, app):
+    """Export 頁的「N/M 項已確認」要說得出是哪幾項，而且會即時更新。
+
+    2026-09-04 使用者回報三件事：這個數字哪裡來的、跟右上角 13 INFERRED
+    對不起來、以及「點了已確認但文字沒動」。追出來：
+
+    * 數字沒錯，但**只算 inferred 或僅文件佐證的項目**——使用者確認的
+      若是一般 extracted 欄位，它本來就不該動。而畫面上完全沒有辦法知道
+      是哪幾項，只能亂點。
+    * 跟 INFERRED 對不起來是因為那個數字逐 Section 累加，同一批需求在
+      Requirement List 與 Detail 各算一次；這裡同一條需求只算一次。
+    * 沒有即時更新是因為以前只在切到 Export 頁時才重算。
+    """
+    print("\n[Export 的複核數字：說得出是哪幾項，而且會動]")
+    from core.completeness import confirmation_needed_stats
+    from core.schema import SRC_INFERRED, ST_AI_DRAFT, ST_CONFIRMED
+
+    doc = win.tab_urd.doc
+    st = confirmation_needed_stats(doc)
+    check(st.at_risk > 0, "這份測試資料真的有需要複核的項目", str(st.at_risk))
+    check(len(st.pending) == st.at_risk - st.reviewed,
+          "**pending 的長度等於「還沒確認的數量」**", 
+          "%d vs %d-%d" % (len(st.pending), st.at_risk, st.reviewed))
+    check(all(n.strip() for n in st.pending),
+          "每一項都說得出名字（不是空字串）", str(st.pending[:3]))
+
+    win.tab_export.refresh_confirmation()
+    app.processEvents()
+    tip = win.tab_export.lb_confirm.toolTip()
+    check(st.pending[0] in tip, "**tooltip 裡列得出待確認的項目名稱**", tip[-40:])
+    check("Inferred" in tip and "各算一次" in tip,
+          "**而且解釋了為什麼跟右上角的 Inferred 對不起來**")
+
+    # 即時更新：在 URD 分頁確認一項，Export 的數字要當場跟上
+    before = win.tab_export.lb_confirm.text()
+    key = next(k for k, f in doc.fields.items()
+               if not f.is_empty() and f.source == SRC_INFERRED
+               and f.status != ST_CONFIRMED)
+    doc.fields[key].status = ST_CONFIRMED
+    win._on_doc_changed()
+    app.processEvents()
+    after = win.tab_export.lb_confirm.text()
+    check(after != before, "**確認一項之後數字當場改變**，不必切分頁",
+          "%s -> %s" % (before, after))
+
+    # 負向控制：確認一個「不在名單裡」的欄位，數字不該動
+    mid = win.tab_export.lb_confirm.text()
+    ext = next(k for k, f in doc.fields.items()
+               if not f.is_empty() and f.source == "extracted"
+               and not doc.is_document_only(f.evidence) and f.status != ST_CONFIRMED)
+    doc.fields[ext].status = ST_CONFIRMED
+    win._on_doc_changed()
+    app.processEvents()
+    check(win.tab_export.lb_confirm.text() == mid,
+          "**負向控制**：確認不在名單裡的欄位，數字不動（這正是使用者以為壞掉的地方，"
+          "tooltip 現在會解釋）", win.tab_export.lb_confirm.text())
+    doc.fields[key].status = ST_AI_DRAFT
+    doc.fields[ext].status = ST_AI_DRAFT
+
+
 def test_field_card(win, app):
     """欄位卡片：編輯中只有一顆按鈕，確認可以退回。"""
     print("\n[欄位卡片的編輯與確認]")
@@ -777,6 +888,8 @@ def main() -> int:
     test_no_dead_buttons(win, app)
     test_field_card(win, app)
     test_table_rows(app)
+    test_table_geometry(app)
+    test_confirm_stats_are_navigable(win, app)
     test_requirement_card(win, app)
     test_note_title()
     test_edit_box(win, app)
