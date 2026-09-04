@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 467 / 468（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 472 / 473（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -55,6 +55,36 @@ python main.py --provider tgenie --selftest
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04（公司驗收）：URD 的表格欄位增不了列
+
+使用者回報「URD 表格可以新增列 EX: ROLE」。追下去發現不只是缺一顆按鈕，
+是**整個維度沒做**：`FieldCard._table_widget()` 建表時列數就是
+`len(fld.value)` 寫死的，編輯模式只讓每一格可以改字。後果有兩層：
+
+* AI 抓到三個角色、實際有四個時，**第四個永遠打不進去**。
+* `business_kpi` 是 optional 欄位（「逐字稿沒提到就留空」），空的時候
+  是一張零列的表，畫面卻寫著「請人工補充」——**那是一句做不到的指示**。
+
+跟 §3.3a「需求的標題／描述以前沒有任何地方改得動」是同一類問題：
+看起來能編輯，但少了一整個維度，而且不拋任何錯。
+
+修法（`ui/tab_urd.py`）：編輯模式下表格底下多一列「＋ 新增列 / 刪除選取列」。
+
+| 細節 | 為什麼 |
+|---|---|
+| **在原地增減，不呼叫 `_build_body()`** | 重建會把正在被按的那顆按鈕一起 `setParent(None)`，等於在按鈕自己的 clicked 處理途中銷毀它（鐵則 14，這個專案為它當機過四次）|
+| `_fit_table_height()` 重算 `setFixedHeight` | 表格是固定高度的，不重算的話新增的那一列會被切在可視範圍外——看起來就像「按了沒反應」|
+| `_sync_table()` 一條寫回路徑 | 增減列與逐格編輯共用，兩邊各寫一份遲早不一致 |
+| 刪除鍵看 `selectionModel()`，**不看 `currentRow()`** | `currentRow()` 記的是「游標最後停在哪一列」，清掉選取之後照樣回傳舊值——刪除鍵會在沒選任何列時仍可按，然後刪掉使用者沒指定的資料。**這一條是新測試的負向控制當場抓出來的**，第一版就是寫錯的 |
+| 沒選列時停用刪除鍵，不「沒選就刪最後一列」 | 刪除不可逆，不猜（同 `--cleanup` 的判準）|
+| `blockSignals` 包住程式化的增減列 | 逐格塞空字串會連發 `itemChanged`，寫回會被打斷成半截狀態 |
+
+驗證：新增 `tools/uitest_editing.py` 的 `test_table_rows()`，11 項全過，
+**每一項都同時驗畫面與 `Field.value`**——真正會靜默失敗的是寫回那一步
+（畫面多一列、資料沒跟上，存檔後就不見了）。含三項負向控制：唯讀時
+沒有那兩顆按鈕、沒選列時刪除鍵停用、空的 optional 表格從零建得起來。
+selfcheck 468 → 473（472/473，唯一 NG 是既有的文件同步已知例外）。
 
 ### 2026-09-04（決定不做）：URD → Intake Form 摘要，程式碼已移除
 
@@ -750,7 +780,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（468 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（473 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1940,7 +1970,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（468 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（473 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

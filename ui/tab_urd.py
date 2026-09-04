@@ -473,6 +473,7 @@ class FieldCard(QFrame):
                            else QAbstractItemView.NoEditTriggers)
         tb.setSelectionMode(QAbstractItemView.NoSelection if not self.editing
                             else QAbstractItemView.SingleSelection)
+        tb.setSelectionBehavior(QAbstractItemView.SelectRows)
         tb.setAlternatingRowColors(True)
         tb.setStyleSheet("QTableWidget { alternate-background-color:%s; }" % T.SURFACE_ALT)
         tb.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -489,13 +490,107 @@ class FieldCard(QFrame):
         tb.verticalHeader().setDefaultSectionSize(rh)
         for r in range(tb.rowCount()):
             tb.setRowHeight(r, rh)
+        self._fit_table_height(tb, rh)
+        if not self.editing:
+            return tb
+
+        tb.itemChanged.connect(lambda *_: self._sync_table(tb))
+        return self._table_editor(tb, rh)
+
+    @staticmethod
+    def _fit_table_height(tb: QTableWidget, rh: int):
+        """列數變了就要重算高度。表格是 `setFixedHeight` 的（不然它會用
+        Qt 預設的 sizeHint 撐開整張卡片），所以新增列之後不重算的話，
+        新那一列會直接被切在可視範圍外 —— 看起來就像「按了沒反應」。"""
         head_h = tb.horizontalHeader().sizeHint().height() + 2
-        tb.setFixedHeight(min(T.sp(420), head_h + rh * max(1, len(rows))))
-        if self.editing:
-            tb.itemChanged.connect(lambda *_: self._set_value(
-                [[tb.item(r, c).text() if tb.item(r, c) else ""
-                  for c in range(tb.columnCount())] for r in range(tb.rowCount())]))
-        return tb
+        tb.setFixedHeight(min(T.sp(420), head_h + rh * max(1, tb.rowCount())))
+
+    def _sync_table(self, tb: QTableWidget):
+        """把整張表寫回 `Field.value`。新增/刪除列與逐格編輯共用同一條路徑，
+        兩邊各寫一份遲早會不一致。"""
+        self._set_value([[tb.item(r, c).text() if tb.item(r, c) else ""
+                          for c in range(tb.columnCount())]
+                         for r in range(tb.rowCount())])
+
+    def _table_editor(self, tb: QTableWidget, rh: int) -> QWidget:
+        """表格 ＋ 底下的「新增列 / 刪除選取列」。
+
+        2026-09-04 使用者回報：URD 的表格（User Roles、Business KPI、
+        Glossary）**沒有任何地方可以增減列**。以前只做了「每一格可以改
+        字」，於是 AI 抓到三個角色、實際有四個時，第四個永遠打不進去；
+        而 `business_kpi` 是 optional 欄位，逐字稿沒提到就整張空表，
+        提示語卻寫著「請人工補充」—— 那是一句做不到的指示。
+        跟 §3.3a「需求的標題/描述以前沒有任何地方改得動」是同一類問題。
+
+        **在原地增刪，不重建整張卡片。** `_build_body()` 會把正在被按的
+        那顆按鈕一起 `setParent(None)`，等於在按鈕自己的 clicked 處理途中
+        把它銷毀（鐵則 14 那一類，這個專案已經為它當機過四次）。
+        """
+        wrap = QWidget(); wrap.setStyleSheet("background:transparent;")
+        wl = QVBoxLayout(wrap)
+        wl.setContentsMargins(0, 0, 0, 0)
+        wl.setSpacing(T.S2)
+        wl.addWidget(tb)
+
+        bar = QHBoxLayout(); bar.setSpacing(T.S2)
+        btn_add = QPushButton(tr("＋ 新增列"))
+        btn_add.setObjectName("Pill")
+        btn_add.setToolTip(tr("在表格最後加一列空白，直接打字填進去。"))
+        btn_del = QPushButton(tr("刪除選取列"))
+        btn_del.setObjectName("Pill")
+        btn_del.setToolTip(tr("先點一下要刪的那一列，再按這裡。"))
+
+        def _add():
+            r = tb.rowCount()
+            tb.blockSignals(True)          # 逐格塞空字串會連發 itemChanged
+            tb.insertRow(r)
+            for c in range(tb.columnCount()):
+                tb.setItem(r, c, QTableWidgetItem(""))
+            tb.setRowHeight(r, rh)
+            tb.blockSignals(False)
+            self._fit_table_height(tb, rh)
+            self._sync_table(tb)
+            tb.setCurrentCell(r, 0)
+            tb.editItem(tb.item(r, 0))     # 直接進入編輯，少一次點擊
+            _refresh_del()
+
+        def _selected_row() -> int:
+            """**不要用 `currentRow()`。** 它記的是「游標最後停在哪一列」，
+            清掉選取之後照樣回傳那個舊值 —— 刪除鍵於是在沒有任何列被選取
+            的情況下仍然可以按，然後刪掉一列使用者沒有指定的資料。
+            要問的是「現在有沒有選取」，那是 selectionModel 的事。"""
+            sm = tb.selectionModel()
+            if sm is not None and sm.selectedRows():
+                return sm.selectedRows()[0].row()
+            items = tb.selectedItems()
+            return items[0].row() if items else -1
+
+        def _remove():
+            r = _selected_row()
+            if r < 0:
+                return
+            tb.blockSignals(True)
+            tb.removeRow(r)
+            tb.blockSignals(False)
+            self._fit_table_height(tb, rh)
+            self._sync_table(tb)
+            _refresh_del()
+
+        def _refresh_del():
+            # 沒選任何一列時停用，不要讓人按了才發現沒作用；
+            # 也不要「沒選就刪最後一列」——刪除是不可逆的，不猜。
+            btn_del.setEnabled(_selected_row() >= 0)
+
+        btn_add.clicked.connect(_add)
+        btn_del.clicked.connect(_remove)
+        tb.itemSelectionChanged.connect(_refresh_del)
+        _refresh_del()
+
+        bar.addWidget(btn_add)
+        bar.addWidget(btn_del)
+        bar.addStretch(1)
+        wl.addLayout(bar)
+        return wrap
 
     # -- foot ----------------------------------------------------------
     def _build_foot(self):

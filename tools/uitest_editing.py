@@ -103,6 +103,88 @@ def test_no_dead_buttons(win, app):
     check(not dead, "每一顆按鈕都有接線", "沒接線的：%s" % "、".join(dead[:6]))
 
 
+def test_table_rows(app):
+    """URD 的表格欄位（User Roles / Business KPI / Glossary）要增得了列。
+
+    2026-09-04 使用者回報。以前只做了「每一格可以改字」，列數是建表當下
+    就固定的：AI 抓到三個角色、實際有四個時，第四個永遠打不進去；而
+    `business_kpi` 是 optional，逐字稿沒提到就是整張空表，畫面卻寫著
+    「請人工補充」——一句做不到的指示。跟 §3.3a「需求的標題/描述沒有
+    任何地方改得動」是同一類問題：看起來能編輯，但少了一整個維度。
+
+    真正會靜默失敗的是**寫回 `Field.value`**（畫面多一列、資料沒跟上，
+    存檔後就不見了），所以每一項都同時驗畫面與資料。
+    """
+    print("\n[表格欄位可以增減列]")
+    from PyQt5.QtWidgets import QPushButton, QTableWidget
+    from core.schema import SECTIONS, Field
+    from ui.tab_urd import FieldCard
+
+    spec = next(f for s in SECTIONS for f in s.fields if f.key == "roles")
+    fld = Field(value=[["招募專員", "HR", "20", "HQ", "編輯"]], source="extracted")
+    card = FieldCard(spec, fld)
+    app.processEvents()
+
+    def buttons(c):
+        return {b.text(): b for b in c.findChildren(QPushButton) if not b.isHidden()}
+
+    check(not any("新增列" in t for t in buttons(card)),
+          "**負向控制**：唯讀時沒有新增/刪除列的按鈕", str(list(buttons(card))))
+
+    card._toggle_edit()
+    app.processEvents()
+    b = buttons(card)
+    tb = card.findChild(QTableWidget)
+    check("＋ 新增列" in b and "刪除選取列" in b,
+          "編輯模式才出現新增/刪除列", str(list(b)))
+
+    h_before, n_before = tb.height(), tb.rowCount()
+    b["＋ 新增列"].click()
+    app.processEvents()
+    check(tb.rowCount() == n_before + 1, "按新增列，畫面真的多一列",
+          "%d -> %d" % (n_before, tb.rowCount()))
+    check(len(fld.value) == n_before + 1,
+          "**而且寫回 Field.value**（只加畫面不加資料的話，存檔後就不見了）",
+          str(fld.value))
+    check(tb.height() > h_before,
+          "**表格高度跟著重算**（`setFixedHeight` 沒重算的話新列會被切在畫面外，"
+          "看起來就像按了沒反應）", "%d -> %d" % (h_before, tb.height()))
+
+    tb.item(1, 0).setText("用人主管")
+    app.processEvents()
+    check(fld.value[1][0] == "用人主管", "新列打字也寫得回去", str(fld.value[1]))
+
+    tb.setCurrentCell(1, 0)
+    app.processEvents()
+    check(b["刪除選取列"].isEnabled(), "選了列之後刪除鍵才可以按")
+    b["刪除選取列"].click()
+    app.processEvents()
+    check(tb.rowCount() == n_before and len(fld.value) == n_before,
+          "刪除選取列，畫面與資料一起縮回去", str(fld.value))
+
+    tb.clearSelection()
+    tb.setCurrentCell(-1, -1)
+    app.processEvents()
+    check(not b["刪除選取列"].isEnabled(),
+          "**負向控制**：沒選任何列時刪除鍵停用（刪除不可逆，不猜要刪哪一列）")
+
+    # optional 的空表格也要建得起來——這是「請人工補充」那句話能不能兌現
+    spec2 = next(f for s in SECTIONS for f in s.fields if f.key == "business_kpi")
+    fld2 = Field(value=[], source="missing")
+    card2 = FieldCard(spec2, fld2)
+    card2._toggle_edit()
+    app.processEvents()
+    b2 = buttons(card2)
+    tb2 = card2.findChild(QTableWidget)
+    check(tb2 is not None and "＋ 新增列" in b2,
+          "空的 optional 表格在編輯模式下也有表頭與新增列")
+    b2["＋ 新增列"].click()
+    app.processEvents()
+    check(tb2.rowCount() == 1 and len(fld2.value) == 1
+          and len(fld2.value[0]) == len(spec2.columns),
+          "**從零建得起來**，而且欄數對得上 spec", str(fld2.value))
+
+
 def test_field_card(win, app):
     """欄位卡片：編輯中只有一顆按鈕，確認可以退回。"""
     print("\n[欄位卡片的編輯與確認]")
@@ -677,6 +759,7 @@ def main() -> int:
 
     test_no_dead_buttons(win, app)
     test_field_card(win, app)
+    test_table_rows(app)
     test_requirement_card(win, app)
     test_note_title()
     test_edit_box(win, app)

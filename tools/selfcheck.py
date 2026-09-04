@@ -533,6 +533,13 @@ CHECKS = [
     # 產品決定，不是回歸；真正要守的是「不要有人把這段連同理由一起刪掉，
     # 讓後人搞不清楚入口為什麼不見了」。
     ("ui/w_upload.py", "SHOW_INTAKE_ENTRY", "Intake Form 入口用旗標控制：藏入口，不刪功能"),
+
+    # --- URD 表格欄位可以增減列（2026-09-04 公司驗收回報）---
+    ("ui/tab_urd.py", "def _table_editor", "表格欄位在編輯模式下有新增/刪除列"),
+    ("ui/tab_urd.py", "def _fit_table_height", "列數變了會重算表格高度，新列不會被切在畫面外"),
+    ("ui/tab_urd.py", "def _sync_table", "增減列與逐格編輯共用同一條寫回路徑"),
+    ("ui/tab_urd.py", "def _selected_row", "刪除列看的是實際選取，不是 currentRow() 的舊值"),
+    ("tools/uitest_editing.py", "def test_table_rows", "有工具在守表格增減列，含負向控制"),
     ("ui/app.py", "PAGE_INTAKE", "主視窗接上 Intake Form 頁"),
     ("ui/app.py", "def _start_urd_from_intake", "橋樑接到 UI"),
     ("export/intake_render.py", "def to_markdown", "Intake Form 匯出"),
