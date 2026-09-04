@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 489 / 490（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 494 / 495（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -55,6 +55,45 @@ python main.py --provider tgenie --selftest
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-04（公司驗收）：儲存格浮字打架、Appendix 缺說明、複核數字看起來不會動
+
+**一、表格編輯時「浮字跟底下的字打架」**（`ui/tab_urd.CellEditDelegate`）
+根因是 QSS：全域有一條 `QTableWidget::item { padding: 9px 12px }`。有
+`::item` 規則時 Qt 會改用 stylesheet style 畫儲存格，而它**不會因為那一格
+正在編輯就跳過不畫**；同時編輯器的預設幾何是「扣掉 padding 之後的矩形」，
+比整格小一圈。底下那層文字就從編輯器邊緣露出來，看起來像兩份文字疊著。
+
+修法是加一個 `QStyledItemDelegate`，`updateEditorGeometry()` 把編輯器設成
+**整格**（`option.rect`）。編輯器本身是不透明的（QSS 給了 background），
+蓋滿就看不到底下，不必去猜哪一格在編輯，也**不必改全域 QSS**——改 QSS
+會動到所有表格的間距，那是比這個 bug 更大的風險。順帶讓編輯器多拿到
+那 18px。
+
+**二、Appendix 的 Assumptions 與 Glossary 沒有說明**（`core/schema.py`）
+`FieldSpec.hint` 只有 `open_questions` 有，另外兩個是空的——而 `FieldCard`
+本來就會把 hint 畫成一行灰字，所以那兩欄看起來就是沒人解釋。補上，用字
+跟 `p4_review.md` 的【Appendix 三欄】一致，免得畫面講一套、提示詞要求
+另一套。
+
+**三、「0/N 項已確認」看起來還是不會動**（`ui/w_export.py`）
+**機制是好的**——實測按下 at-risk 項目的確認鍵，數字當場就從 0/8 變 1/8
+（欄位卡片與需求卡片兩條路徑都驗過）。使用者看到不動，是因為他確認的
+東西**不在那份名單裡**（一般 `extracted` 欄位本來就不該計入）。
+
+**但我上一輪的處置是錯的：我把解釋放進 tooltip。** 同一天已經因為
+AI Analysis 的 ⓘ 學過兩次「hover 才看得到 ＝ 等於沒有」，我又犯了同一個
+錯。這次改成：
+
+* 「（只算這 N 項，確認其他欄位不會讓數字變動）」是**看得到的第二行**，
+  在使用者按下去之前就讀得到——事後 hover 才解釋等於沒解釋。
+* 一顆**按得到的**「查看待複核的 N 項」，點開列出每一項的名字，
+  並解釋為什麼跟右上角的 Inferred 對不起來。這是這個專案已經驗證過的
+  模式（§4.2a 的「AI 另外引用了 N 句話…查看」）。
+
+驗證：`test_table_geometry()` 補驗「編輯器蓋滿整格」，
+`test_confirm_stats_are_navigable()` 補驗「說明是看得到的文字」與
+「清單按得到且有接線」。全套 uitest 與 shoot.py 重跑，selfcheck 490 → 495。
 
 ### 2026-09-04：介面與四種匯出統一用微軟正黑體
 
@@ -960,7 +999,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（490 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（495 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -2150,7 +2189,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（490 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（495 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

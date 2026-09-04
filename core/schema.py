@@ -356,11 +356,19 @@ SECTIONS: List[SectionSpec] = [
         key="appendix", title="Appendix", optional=True,
         subtitle="待確認事項與假設；下游 AI 產 PRD 時據此避免把推測當事實",
         fields=[
+            # 三欄都要有 hint。2026-09-04 使用者回報「Assumptions 跟 Glossary
+            # 沒有像 Open Questions 一樣的簡短說明，不知道這在做什麼」——
+            # 它們是整份 URD 裡最抽象的三個欄位，而且 Appendix 是選填的，
+            # 沒有說明的話使用者連「該不該填」都判斷不了。
+            # 用字跟 `ai/prompts/p4_review.md` 的【Appendix 三欄】一致，
+            # 免得畫面講一套、提示詞要求另一套。
             FieldSpec("open_questions", "Open Questions", "list",
                       hint="逐字稿沒問到、但下一步必須釐清的問題"),
-            FieldSpec("assumptions", "Assumptions", "list"),
+            FieldSpec("assumptions", "Assumptions", "list",
+                      hint="這份 URD 成立所依賴、但沒有人明確確認過的前提"),
             FieldSpec("glossary", "Glossary", "table", optional=True,
-                      columns=["Term", "Definition"]),
+                      columns=["Term", "Definition"],
+                      hint="逐字稿裡出現的公司內部術語與代號，給不在這場會議裡的人看"),
         ],
     ),
 ]

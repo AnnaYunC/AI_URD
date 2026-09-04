@@ -48,6 +48,7 @@ class ExportPage(QWidget):
         self.project: Optional[Project] = None
         self.checks = {}
         self.opts = {}
+        self._pending = []          # 還沒複核的項目名稱，見 refresh_confirmation()
         self._build()
 
     def _build(self):
@@ -88,6 +89,20 @@ class ExportPage(QWidget):
         self.lb_confirm = label("", "Faint")
         self.lb_confirm.setWordWrap(True)
         fl.addWidget(self.lb_confirm)
+        # **「是哪幾項」要按得到，不能只放在 tooltip 裡。**
+        #
+        # 2026-09-04 使用者第二次回報「這段數字還是沒有動態調整」。實測
+        # 機制是好的（按下 at-risk 項目的確認鍵，數字當場就動），真正的
+        # 問題是他確認的東西**不在那份名單裡**，而畫面上看不出名單是誰。
+        # 第一次我把解釋寫進 tooltip —— 而同一天已經因為 AI Analysis 的 ⓘ
+        # 學過兩次「hover 才看得到 ＝ 等於沒有」，我又犯了同一個錯。
+        # 這次照這個專案已經驗證過的做法：一顆按得到的「查看」
+        # （§4.2a 的「AI 另外引用了 N 句話…查看」就是同一個模式）。
+        self.btn_pending = QPushButton(tr("查看待複核清單"))
+        self.btn_pending.setObjectName("Pill")
+        self.btn_pending.clicked.connect(self._show_pending)
+        self.btn_pending.setVisible(False)
+        fl.addWidget(self.btn_pending, 0, Qt.AlignLeft)
         ll.addWidget(fc)
 
         oc, ol = card()
@@ -186,13 +201,22 @@ class ExportPage(QWidget):
             self.lb_confirm.setText("")
             return
         st = confirmation_needed_stats(self.project.doc)
+        self._pending = list(st.pending)
         if st.at_risk == 0:
             self.lb_confirm.setText(tr("沒有 AI 推導或僅文件佐證的內容需要複核。"))
             self.lb_confirm.setToolTip("")
+            self.btn_pending.setVisible(False)
             self.lb_confirm.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
             return
+        # 第二句是**看得到的**，不是 tooltip：使用者以為壞掉的原因就是
+        # 「我明明按了確認，數字卻不動」——那句「只算這些」必須在他按之前
+        # 就讀得到，事後 hover 才解釋等於沒解釋。
         self.lb_confirm.setText(
-            tr("%d/%d 項 AI 推導或僅文件佐證的內容已確認") % (st.reviewed, st.at_risk))
+            tr("%d/%d 項 AI 推導或僅文件佐證的內容已確認\n"
+               "（只算這 %d 項，確認其他欄位不會讓數字變動）")
+            % (st.reviewed, st.at_risk, st.at_risk))
+        self.btn_pending.setVisible(bool(st.pending))
+        self.btn_pending.setText(tr("查看待複核的 %d 項") % len(st.pending))
         # **把「是哪幾項」講出來。** 只給 0/10 的話，使用者只能亂點一通，
         # 而且會發現點了半天數字不動——因為他確認的東西根本不在這份名單裡
         # （2026-09-04 回報）。順帶解釋為什麼這個數字跟右上角的 Inferred
@@ -213,6 +237,26 @@ class ExportPage(QWidget):
         self.lb_confirm.setToolTip("\n".join(tip))
         self.lb_confirm.setStyleSheet(
             "color:%s; font-size:%dpx;" % (T.TEXT_3 if st.reviewed else T.AMBER, T.FS_XS))
+
+    def _show_pending(self):
+        """列出還沒複核的項目，並說清楚這個數字的母體。
+
+        用對話框而不是把清單直接攤在頁面上：項目可能有二十幾條，攤開會
+        把 Export 頁的左欄變成一面牆，而使用者多數時候只需要那個數字。
+        """
+        if not self._pending:
+            return
+        lines = [tr("這 %d 項還沒有人確認過：") % len(self._pending), ""]
+        lines += ["· " + n for n in self._pending]
+        lines += ["",
+                  tr("這個數字只算兩種內容：AI 推導（Inferred）的，"
+                     "以及只有參考文件佐證、沒有訪談背書的。"
+                     "確認其他欄位不會讓它變動。"),
+                  "",
+                  tr("右上角統計條的 Inferred 是另一種算法（逐 Section 累加，"
+                     "同一條需求在 Requirement List 與 Detail 各算一次），"
+                     "兩個數字本來就不會相等。")]
+        QMessageBox.information(self, tr("待複核清單"), "\n".join(lines))
 
     def _kw(self) -> dict:
         return {"with_evidence": self.opts["evidence"].isChecked(),

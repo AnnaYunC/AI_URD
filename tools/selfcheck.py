@@ -549,6 +549,13 @@ CHECKS = [
     # --- 介面與四種匯出用同一套中文字型（2026-09-04 使用者指定）---
     # 順序有意義：使用者的機器裝了 Noto Sans TC，Noto 排前面時介面就會用
     # Noto 而 PDF/DOCX 用正黑體，一眼看得出兩邊不一樣。
+    # --- 表格編輯器蓋滿整格 / Appendix 三欄都有說明 / 待複核清單按得到（2026-09-04）---
+    ("ui/tab_urd.py", "class CellEditDelegate", "儲存格編輯器蓋滿整格，底下的字不會露出來"),
+    ("core/schema.py", "這份 URD 成立所依賴", "Assumptions 有簡短說明"),
+    ("core/schema.py", "公司內部術語與代號", "Glossary 有簡短說明"),
+    ("ui/w_export.py", "def _show_pending", "待複核清單是按得到的，不是只放 tooltip"),
+    ("ui/w_export.py", "只算這", "「只算這 N 項」寫在看得到的文字裡"),
+
     ("ui/theme.py", '"Microsoft JhengHei", "Noto Sans TC"', "介面以微軟正黑體為第一順位"),
     ("export/render.py", '"Microsoft JhengHei","Noto Sans TC"', "HTML 匯出同一套順序"),
     ("export/pdf_writer.py", "Microsoft JhengHei", "PDF 同一套順序"),

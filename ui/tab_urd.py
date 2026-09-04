@@ -27,7 +27,8 @@ from PyQt5.QtCore import QPoint, QTimer, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QKeySequence
 from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                             QPushButton, QScrollArea, QShortcut, QSizePolicy, QTableWidget,
+                             QPushButton, QScrollArea, QShortcut, QSizePolicy,
+                             QStyledItemDelegate, QTableWidget,
                              QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from core import completeness
@@ -308,6 +309,29 @@ def flow_preview(text: str):
     return view
 
 
+class CellEditDelegate(QStyledItemDelegate):
+    """讓儲存格編輯器**完全蓋住那一格**。
+
+    2026-09-04 使用者回報：「User Roles 表格編輯時點一下框框會浮字出來，
+    浮字跟原本底下的字打架，看起來像兩行重複的字串」。
+
+    根因是 QSS：全域有一條 `QTableWidget::item { padding: 9px 12px }`。
+    有 `::item` 規則時 Qt 會改用 stylesheet style 去畫儲存格，而它
+    **不會因為那一格正在編輯就跳過不畫**；同時編輯器的預設位置是「扣掉
+    padding 之後的矩形」，比整格小一圈。於是底下那層文字從編輯器的邊緣
+    露出來，看起來就是兩份文字疊在一起。
+
+    解法是把編輯器的幾何改成**整格**（`option.rect`）。編輯器本身是不透明
+    的（QSS 給了 `background: surface`），蓋滿整格之後底下畫什麼都看不到，
+    不必去猜「哪一格正在編輯」也不必改全域 QSS —— 改 QSS 會動到所有表格
+    的間距，那是比這個 bug 更大的風險。順帶還讓編輯器多拿到 padding 那
+    18px，可打字的範圍變大。
+    """
+
+    def updateEditorGeometry(self, editor, option, index):     # noqa: N802
+        editor.setGeometry(option.rect)
+
+
 class FieldCard(QFrame):
     focused = pyqtSignal(object)          # list[Evidence]
     changed = pyqtSignal()
@@ -474,6 +498,11 @@ class FieldCard(QFrame):
         tb.setSelectionMode(QAbstractItemView.NoSelection if not self.editing
                             else QAbstractItemView.SingleSelection)
         tb.setSelectionBehavior(QAbstractItemView.SelectRows)
+        # 編輯器要蓋滿整格，不然底下那層文字會從邊緣露出來（見 CellEditDelegate）。
+        # delegate 掛在 table 上，parent 也是它 —— 不留參考的話會被 GC 掉，
+        # 症狀是編輯時又變回原本的樣子，而且完全不拋錯。
+        self._cell_delegate = CellEditDelegate(tb)
+        tb.setItemDelegate(self._cell_delegate)
         tb.setAlternatingRowColors(True)
         tb.setStyleSheet("QTableWidget { alternate-background-color:%s; }" % T.SURFACE_ALT)
         tb.setFrameShape(QFrame.NoFrame if not self.editing else QFrame.StyledPanel)

@@ -235,6 +235,21 @@ def test_table_geometry(app):
     check(tb2.item(0, 0).toolTip() == "改過的角色名稱",
           "改完之後 tooltip 跟著更新，不是舊值", tb2.item(0, 0).toolTip())
 
+    # 編輯器要蓋滿整格，否則底下那層文字會從邊緣露出來，看起來像兩份
+    # 文字疊在一起（2026-09-04 使用者回報「浮字跟底下的字打架」）。
+    # 根因是 QSS 的 `QTableWidget::item { padding }`：有 ::item 規則時
+    # Qt 照樣會畫那一格，而編輯器預設只拿到扣掉 padding 的矩形。
+    from PyQt5.QtWidgets import QLineEdit
+    cell = tb2.visualItemRect(tb2.item(0, 0))
+    tb2.editItem(tb2.item(0, 0))
+    app.processEvents()
+    ed = tb2.findChild(QLineEdit)
+    check(ed is not None, "點下去真的開得出編輯器")
+    if ed is not None:
+        check(ed.geometry().contains(cell),
+              "**編輯器蓋滿整格**（沒蓋滿的話底下的字會從邊緣露出來）",
+              "editor=%s cell=%s" % (ed.geometry(), cell))
+
 
 def test_confirm_stats_are_navigable(win, app):
     """Export 頁的「N/M 項已確認」要說得出是哪幾項，而且會即時更新。
@@ -338,8 +353,20 @@ def test_confirm_stats_are_navigable(win, app):
     win._on_doc_changed()
     app.processEvents()
     check(win.tab_export.lb_confirm.text() == mid,
-          "**負向控制**：確認不在名單裡的欄位，數字不動（這正是使用者以為壞掉的地方，"
-          "tooltip 現在會解釋）", win.tab_export.lb_confirm.text())
+          "**負向控制**：確認不在名單裡的欄位，數字不動（這正是使用者以為壞掉的地方）",
+          win.tab_export.lb_confirm.text())
+
+    # 使用者第二次回報「還是沒有動態調整」——機制沒問題，是他確認的東西
+    # 不在名單裡，而名單只放在 tooltip（hover 才看得到＝等於沒有，同一天
+    # 已經因為 AI Analysis 的 ⓘ 學過兩次）。所以「只算這幾項」必須是
+    # **看得到的文字**，清單必須是**按得到的按鈕**。
+    check("只算這" in win.tab_export.lb_confirm.text(),
+          "**「只算這 N 項」寫在看得到的地方，不是 tooltip**",
+          win.tab_export.lb_confirm.text().replace(chr(10), " / "))
+    check(not win.tab_export.btn_pending.isHidden()
+          and win.tab_export.btn_pending.receivers(win.tab_export.btn_pending.clicked) > 0,
+          "**有一顆按得到的「查看待複核清單」**（§4.2a 的「查看」同一個模式）",
+          win.tab_export.btn_pending.text())
     doc.fields[key].status = ST_AI_DRAFT
     doc.fields[ext].status = ST_AI_DRAFT
 
