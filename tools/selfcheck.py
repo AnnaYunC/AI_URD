@@ -529,6 +529,10 @@ CHECKS = [
     ("ui/w_intake.py", "class IntakeFormPage", "Intake Form 頁面"),
     ("ui/w_intake.py", "switch_to_urd", "任務導向切換，不是身分閘門"),
     ("ui/w_upload.py", "switch_to_intake", "Upload 頁對稱的切換入口"),
+    # 只驗旗標與說明還在，**不驗它的值**：改成 True 把入口放回來是刻意的
+    # 產品決定，不是回歸；真正要守的是「不要有人把這段連同理由一起刪掉，
+    # 讓後人搞不清楚入口為什麼不見了」。
+    ("ui/w_upload.py", "SHOW_INTAKE_ENTRY", "Intake Form 入口用旗標控制：藏入口，不刪功能"),
     ("ui/app.py", "PAGE_INTAKE", "主視窗接上 Intake Form 頁"),
     ("ui/app.py", "def _start_urd_from_intake", "橋樑接到 UI"),
     ("export/intake_render.py", "def to_markdown", "Intake Form 匯出"),

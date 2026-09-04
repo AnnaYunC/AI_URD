@@ -26,7 +26,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 466 / 467（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 467 / 468（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
@@ -83,6 +83,22 @@ Taiwan / All HR / Org Requirement，問的是這次上線的組織／地理範�
 > 信任——跟模型選擇（§5.4）被整組移除是同一個判準。真要重新開放這個
 > 討論，先確認「怎麼讓 P1/P3 可靠地問出組織/地理範圍」，不要只把程式
 > 加回來。
+
+**接著使用者問「為何工具首頁還有『改開 Intake Form』？」** —— 上面移除的
+只有自動投影那條路徑，手填 Intake Form 整組都還在。討論後的決定是
+**藏入口、留程式碼**（`ui/w_upload.py` 的 `SHOW_INTAKE_ENTRY = False`）：
+
+| 藏起來的 | 留著的 |
+|---|---|
+| Upload 頁的「改開 Intake Form →」切換鈕 | `core/intake.py` / `ui/w_intake.py` / `export/intake_render.py` / 兩份 config 詞彙表，一行沒動 |
+| —— | `ui/app.py` 的 `_enter_intake()`、`_start_urd_from_intake()` 接線與 `switch_to_intake` signal |
+| —— | TopBar 的 Open 仍開得起既有 `.intakeform` 檔（存下來的東西不該因為入口收起來就變孤兒） |
+
+理由：使用者原本要的是「上傳逐字稿 → AI 自動填完 Intake Form」，在那條
+路做得完整之前，首頁擺一個「要自己從頭手打一整頁」的入口並不是他要的
+東西。**要放回來就把 `SHOW_INTAKE_ENTRY` 改成 `True`，其餘一行都不用動。**
+selfcheck 只驗這個旗標與說明還在，**不驗它的值**——改回 `True` 是刻意的
+產品決定，不是回歸。
 
 ### 2026-09-04（使用者提案，已於上方決定不做）：URD 分析完成後反向投影出 Intake Form
 
@@ -734,7 +750,7 @@ config/
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
 tools/
   shoot.py              離屏截圖驗收（13 張）
-  selfcheck.py          原始碼自我檢查（467 項，含九項跨檔案契約檢查）
+  selfcheck.py          原始碼自我檢查（468 項，含九項跨檔案契約檢查）
   uitest_notes.py       離屏 widget 測試（Note 的狀態管理）
   uitest_scale.py       四個縮放級距的裁切驗收（走真實平台，見 §9）
   uitest_flow.py        流程圖往返 / 編輯操作 / 匯出圖片驗收
@@ -1924,7 +1940,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
  
 | 工具 | 用途 | 什麼時候跑 |
 |---|---|---|
-| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（467 項） | **每次改完、打包前** |
+| `tools/selfcheck.py` | 字串比對 + **跨檔案契約檢查**（468 項） | **每次改完、打包前** |
 | `tools/uitest_notes.py` | 離屏 widget 測試：補充的即時儲存與空白清除 | 動到 Note 相關程式後 |
 | `tools/uitest_scale.py` | **四個縮放級距下量有沒有控制項放不下一行字**，以及**分頁列裝不裝得下**（並直接演練壓縮後路）。走真實平台外掛 | 動到版面、間距、字級、分頁列後 |
 | `tools/uitest_flow.py` | 流程圖：解析 / 往返 / 排版 / 編輯操作 / 匯出圖片 | 動到 `core/mermaid.py` 或流程圖 UI 後 |

@@ -19,6 +19,24 @@ from .widgets.common import card, hline, label, spacer
 
 ACCEPT = (".txt", ".vtt", ".docx", ".doc")
 
+# Intake Form 的入口暫時藏起來（2026-09-04 使用者決定）。
+#
+# **藏的是入口，不是功能**：`core/intake.py`、`ui/w_intake.py`、
+# `export/intake_render.py`、兩份 config 詞彙表、以及 `ui/app.py` 裡
+# `_enter_intake()` / `_start_urd_from_intake()` 的接線全部保留，
+# `switch_to_intake` 這個 signal 也還在（只是沒有人按得到它）。
+# TopBar 的 Open 仍然開得起既有的 `.intakeform` 檔——已經存下來的東西
+# 不該因為入口收起來就變成打不開的孤兒。
+#
+# 為什麼是藏而不是刪：使用者原本想要的是「上傳逐字稿之後 AI 自動填完
+# Intake Form」，而那條路現在做不完整（`scope` 欄位沒有任何 URD 資料
+# 對應得上，要填得出來得動 P1/P3 的提示詞架構，見 AI_CONTEXT §0.1
+# 2026-09-04 兩則 Intake 相關條目）。在那件事定案之前，先不要讓使用者
+# 看到一個「要自己從頭手打一整頁」的入口——那不是他要的東西。
+#
+# **要放回來就把這個常數改成 True，其餘一行都不用動。**
+SHOW_INTAKE_ENTRY = False
+
 
 class DropZone(QFrame):
     file_dropped = pyqtSignal(str)
@@ -108,14 +126,15 @@ class UploadPage(QWidget):
         hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(T.S1)
         title_row = QHBoxLayout(); title_row.setSpacing(T.S2)
         title_row.addWidget(label("URD Studio", "H1"), 1)
-        # 任務導向的入口切換，不是身分閘門：問的是「這次要開什麼」，
-        # 不是「你是不是 War Room Team」（見 core/intake.py 開頭）。
-        btn_switch = QPushButton(tr("改開 Intake Form →"))
-        btn_switch.setObjectName("Ghost")
-        btn_switch.setToolTip(
-            tr("送 IT 之前想先開一張初步需求單？不需要逐字稿，填完即可匯出。"))
-        btn_switch.clicked.connect(self.switch_to_intake.emit)
-        title_row.addWidget(btn_switch, 0, Qt.AlignTop)
+        if SHOW_INTAKE_ENTRY:
+            # 任務導向的入口切換，不是身分閘門：問的是「這次要開什麼」，
+            # 不是「你是不是 War Room Team」（見 core/intake.py 開頭）。
+            btn_switch = QPushButton(tr("改開 Intake Form →"))
+            btn_switch.setObjectName("Ghost")
+            btn_switch.setToolTip(
+                tr("送 IT 之前想先開一張初步需求單？不需要逐字稿，填完即可匯出。"))
+            btn_switch.clicked.connect(self.switch_to_intake.emit)
+            title_row.addWidget(btn_switch, 0, Qt.AlignTop)
         hl.addLayout(title_row)
         hl.addWidget(label(tr("上傳需求訪談逐字稿，由 AI 產出可審核、可追溯的 URD 草稿"), "Muted"))
         head.setMaximumWidth(T.sp(720))
