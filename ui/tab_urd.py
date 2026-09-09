@@ -293,6 +293,21 @@ def _source_title(doc, ev) -> str:
     return sc.title if sc else ""
 
 
+def as_docs(x) -> dict:
+    """把「來源正典文字」收斂成 `{source_id: TranscriptDoc}`。
+
+    刻意同時吃單一 `TranscriptDoc` 與現成的 dict。理由是這個參數只被
+    「查無此句要貼出原文」那條路徑用，而**查不到的表現就是不顯示原文** ——
+    傳錯型別不會拋錯，只會讓一個功能安靜地消失（`_line_text()` 整段包在
+    try/except 裡）。與其相信每個呼叫端都傳對，不如在入口收斂一次。
+    """
+    if not x:
+        return {}
+    if isinstance(x, dict):
+        return {k: v for k, v in x.items() if v is not None}
+    return {getattr(x, "source_id", "") or "T1": x}
+
+
 def flow_preview(text: str):
     """唯讀的流程圖預覽。解析不了回 None，呼叫端要退回顯示原始碼。
 
@@ -1477,14 +1492,15 @@ class EvidencePanel(QWidget):
         self.area.setWidget(self.holder)
         lay.addWidget(self.area, 1)
 
-    def set_document(self, doc, transcript=None):
+    def set_document(self, doc, sources=None):
         """佐證的來源種類要查 doc.sources 才知道，所以面板要拿得到 doc。
 
-        `transcript` 是為了「查無此句」那一組：我們要把 AI 標註的那一行
-        **原文**直接貼出來（見 show_evidence）。
+        `sources` 是為了「查無此句」那一組：我們要把 AI 標註的那一行
+        **原文**直接貼出來（見 show_evidence）。可以是單一逐字稿，也可以是
+        `Project.docs()` 那種 `{source_id: TranscriptDoc}`。
         """
         self.doc = doc
-        self.transcript = transcript
+        self.sources = as_docs(sources)
 
     def _bad_notice(self, n: int) -> QWidget:
         """「有 N 則引用查不到」的一行警訊，附一顆展開的按鈕。
@@ -1573,13 +1589,19 @@ class EvidencePanel(QWidget):
         dlg.exec_()
 
     def _line_text(self, ref: str) -> str:
-        """AI 標註的那一行，逐字稿裡實際寫的是什麼。查不到就回空字串。
+        """AI 標註的那一行，來源裡實際寫的是什麼。查不到就回空字串。
 
-        只查訪談逐字稿：附件的行號（`D1-0042`）在別的結構裡，
-        而「查無此句」絕大多數發生在逐字稿上。查不到就照實說，不要硬湊。
+        **每一種來源都查得到**：行號自帶來源前綴（附件是 `D1-0042`、
+        回填的追問表是 `Q1-0007`），所以先用 `resolve_source()` 找出是哪一份
+        正典文字，再去那一份裡查。以前只查訪談逐字稿，於是附件的引文
+        永遠貼不出原文 —— 而那正是使用者要判斷「這則引用能不能信」時
+        最需要看到的東西。查不到就照實說，不要硬湊。
         """
-        doc = getattr(self, "transcript", None)
-        if doc is None or not ref:
+        docs = getattr(self, "sources", None) or {}
+        if not docs or not ref:
+            return ""
+        doc = docs.get(resolve_source("", ref))
+        if doc is None:
             return ""
         try:
             line = doc.line(ref)
@@ -1863,12 +1885,16 @@ class URDTab(QWidget):
         self.scroll.verticalScrollBar().setValue(max(0, top - T.S3))
 
     # ------------------------------------------------------------------
-    def set_document(self, doc: URDDocument, transcript=None):
-        """`transcript` 只給佐證面板用：「查無此句」那一組要把 AI 標註的
-        那一行原文貼出來讓使用者自己比對（本地查表，不問 AI）。"""
+    def set_document(self, doc: URDDocument, sources=None):
+        """`sources` 只給佐證面板用：「查無此句」那一組要把 AI 標註的
+        那一行原文貼出來讓使用者自己比對（本地查表，不問 AI）。
+
+        傳 `Project.docs()`（`{source_id: TranscriptDoc}`）就能連附件的行號
+        一起查得到；只傳一份逐字稿也還是收得下（`as_docs()`）。
+        """
         self.doc = doc
-        self.transcript = transcript
-        self.evidence.set_document(doc, transcript)
+        self.sources = as_docs(sources)
+        self.evidence.set_document(doc, self.sources)
         self.refresh_stats()
         self.show_section(self.current)
 

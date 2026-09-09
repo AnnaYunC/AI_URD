@@ -21,7 +21,7 @@ from PyQt5.QtCore import QObject, pyqtSignal
 from core import (aspect, completeness, evidence as evcheck, glossary as gloss,
                   lang, priority, project as proj, schema, transcript as tr)
 from core.schema import (FIELD_SPEC_BY_KEY, SRC_KIND_DOCUMENT,
-                         SRC_KIND_INTERVIEW, Source,
+                         SRC_KIND_INTERVIEW, SRC_KIND_QA, Source,
                          Analysis, Evidence, Field, Meta, Requirement,
                          StrategyItem, Suggestion, URDDocument)
 from . import contract
@@ -283,18 +283,44 @@ class PipelineWorker(QObject):
 
     def __init__(self, meta: Meta, doc_transcript: Optional[tr.TranscriptDoc],
                  provider: AIProvider,
-                 attachments: Optional[List[tr.TranscriptDoc]] = None):
+                 attachments: Optional[List[tr.TranscriptDoc]] = None,
+                 qa_docs: Optional[List[tr.TranscriptDoc]] = None):
         super().__init__()
         self.meta = meta
-        # 逐字稿可以是 None：使用者手上只有 SOP 沒有訪談時，產出會降級為
+        # `doc_transcript` 收斂型別：單一逐字稿、None、或**一串**逐字稿都吃。
+        # 收斂而不是新增第二個參數，是這個檔案既有的做法（§4.3 的 `_ev()` /
+        # `_text_of()` 同一個模式）—— 十幾個呼叫端傳的是單數，多加一個參數
+        # 只會讓「該傳哪一個」變成新的錯誤來源。
+        #
+        # 逐字稿可以一份都沒有：使用者手上只有 SOP 沒有訪談時，產出會降級為
         # 「URD 草稿 + 訪談大綱」（§11.6），但流程本身照跑。
-        self.transcript = doc_transcript
+        raw = (list(doc_transcript)
+               if isinstance(doc_transcript, (list, tuple))
+               else [doc_transcript])
+        self.transcripts: List[tr.TranscriptDoc] = [t for t in raw if t is not None]
+        # **來源代號由這裡權威指派，不採信傳進來的值。** 第二輪的逐字稿是
+        # 新解析出來的，`source_id` 預設就是 T1 —— 沿用的話會跟第一輪撞在
+        # 一起，而撞號的後果是兩份不同的文字共用一組行號，佐證從此指向錯的
+        # 那一份。這件事不會拋錯，所以不能靠呼叫端自律。
+        for i, t in enumerate(self.transcripts, 1):
+            tr.assign_source(t, "T%d" % i)
         self.attachments: List[tr.TranscriptDoc] = list(attachments or [])
+        # 回填的追問表。**走訪談那份提示詞，不走附件那份** —— 它是人在回答
+        # 「你要什麼」，不是文件在描述「現在長什麼樣」，所以它可以、也應該
+        # 產出痛點與需求（`p1_extract_doc` 那條禁令對它不成立，見 core/qa.py）。
+        #
+        # 但它**不進 Terms**：追問表是打字產物，不會有「秤重台 -> 陳仲台」
+        # 這種同音誤植，跟附件同一個理由。
+        self.qa_docs: List[tr.TranscriptDoc] = list(qa_docs or [])
+        for i, q in enumerate(self.qa_docs, 1):
+            q.kind = "qa"
+            q.source_id = q.source_id or ("Q%d" % i)
         # 所有正典文字，供 evidence 驗證按 source_id 分流。
         self.docs: Dict[str, tr.TranscriptDoc] = {}
-        if doc_transcript is not None:
-            doc_transcript.source_id = doc_transcript.source_id or "T1"
-            self.docs[doc_transcript.source_id] = doc_transcript
+        for t in self.transcripts:
+            self.docs[t.source_id] = t
+        for q in self.qa_docs:
+            self.docs[q.source_id] = q
         for att in self.attachments:
             self.docs[att.source_id] = att
         self.provider = provider
@@ -313,6 +339,27 @@ class PipelineWorker(QObject):
         # 所以先給一個保守估計，之後每次知道更準的數字就往上修
         # —— **只往上修，不往下**：進度條倒退比不準更難看。
         self._calls_total = len(STEPS)
+
+    # -- 來源 ------------------------------------------------------------
+    @property
+    def transcript(self) -> Optional[tr.TranscriptDoc]:
+        """主逐字稿（T1）。`None` 代表這一次完全沒有訪談（§11.6 的降級模式）。
+
+        保留這個名字是因為 pipeline 裡有十幾處在問「有沒有訪談」，而那個
+        問題的答案跟「有幾份」無關。要對每一份做事的地方一律用
+        `self.transcripts`。
+        """
+        return self.transcripts[0] if self.transcripts else None
+
+    def all_chunks(self) -> List[tr.Chunk]:
+        """走訪談提示詞的全部 chunk：逐字稿 ＋ 回填的追問表。
+
+        每一段自己帶著行號（第二輪是 `T2-0007`、追問表是 `Q1-0003`），
+        所以 P1 擷取出來的 `line_ref` 天生就分得出是哪一份來源 ——
+        不需要在提示詞裡另外交代，也不需要 AI 填對 `source_id`
+        （§4.3 說過它常漏填）。
+        """
+        return [ck for t in (self.transcripts + self.qa_docs) for ck in t.chunks()]
 
     # -- 控制 ------------------------------------------------------------
     def cancel(self):
@@ -391,44 +438,74 @@ class PipelineWorker(QObject):
             doc = URDDocument.blank(self.meta)
             # 記下這一次用到的所有輸入。UI 與匯出都靠它判斷哪些內容
             # 只有文件佐證（要標「未經訪談確認」），以及整份是不是只是草稿。
-            if self.transcript is not None:
-                doc.sources.append(Source(id=self.transcript.source_id,
+            for t in self.transcripts:
+                doc.sources.append(Source(id=t.source_id,
                                           kind=SRC_KIND_INTERVIEW,
-                                          title=self.transcript.filename))
+                                          title=t.filename,
+                                          round_no=max(1, int(t.round_no or 1))))
+            for q in self.qa_docs:
+                doc.sources.append(Source(id=q.source_id, kind=SRC_KIND_QA,
+                                          title=q.filename,
+                                          round_no=max(1, int(q.round_no or 1))))
             for att in self.attachments:
                 doc.sources.append(Source(id=att.source_id, kind=SRC_KIND_DOCUMENT,
                                           title=att.filename))
 
             # ---- 0 Preprocess ----
             self.step_started.emit(ST_PRE, STEPS[ST_PRE][0])
-            chunks = self.transcript.chunks() if self.transcript else []
+            chunks = self.all_chunks()
             # 切完就知道 Extract 要幾次呼叫，可以給出第一個像樣的預估：
             # 逐字稿段數 + 附件段數 + Consolidate + Detail（先估 2 批）
             # + Narrative + Roles + Review。Detail 的實際批數等 P2 收斂完才知道。
             self._plan(len(chunks) + sum(len(a.chunks()) for a in self.attachments)
                        + 1 + 2 + 3)
-            self.log.emit("info", "逐字稿 %d 行 / %d 字，切為 %d 段（語言：%s，輸出：%s）"
-                          % (len(self.transcript.lines) if self.transcript else 0,
-                             self.transcript.char_count if self.transcript else 0,
+            self.log.emit("info", "逐字稿 %d 份、共 %d 行 / %d 字，切為 %d 段"
+                                  "（語言：%s，輸出：%s）"
+                          % (len(self.transcripts),
+                             sum(len(t.lines) for t in self.transcripts),
+                             sum(t.char_count for t in self.transcripts),
                              len(chunks),
                              lang.label_of(self.transcript.language if self.transcript else ""),
                              self.output_lang.label))
-            if self.transcript is not None and self.transcript.masked:
-                self.log.emit("info", "已遮罩個資 %d 處" % len(self.transcript.mask_table))
+            # 每一份各報一行。多輪訪談時使用者最需要確認的就是「兩份都讀進去了
+            # 嗎、各自掛在哪個代號上」—— 只印總數的話那件事看不出來。
+            for t in self.transcripts:
+                self.log.emit("info", "　%s（第 %d 輪）%s：%d 行%s"
+                              % (t.source_id, max(1, int(t.round_no or 1)),
+                                 t.filename, len(t.lines),
+                                 ("，已遮罩 %d 處" % len(t.mask_table))
+                                 if t.mask_table else ""))
+            for q in self.qa_docs:
+                self.log.emit("info", "　%s 追問表 %s：%d 題有答案%s"
+                              % (q.source_id, q.filename, len(q.lines),
+                                 ("，已遮罩 %d 處" % len(q.mask_table))
+                                 if q.mask_table else ""))
             for att in self.attachments:
                 self.log.emit("info", "參考附件 %s：%d 行%s"
                               % (att.filename, len(att.lines),
                                  ("，已遮罩 %d 處" % len(att.mask_table))
                                  if att.mask_table else ""))
-            if self.transcript is None:
+            # **判斷「有沒有人講過」要看逐字稿與追問表兩者。** 只看逐字稿的話，
+            # 一份填滿答案的追問表會被說成「沒有訪談」—— 那是反過來說謊：
+            # 那些答案確實是人回答的（見 core/qa.py 對 SRC_KIND_QA 的說明）。
+            if not self.transcripts and not self.qa_docs:
                 self.log.emit(
                     "warn", "沒有訪談逐字稿，本次產出為「URD 草稿＋訪談大綱」："
                             "只有文件佐證的欄位會標示「待訪談確認」，不計入完整度。")
+            elif not self.transcripts:
+                self.log.emit(
+                    "info", "本次沒有逐字稿，人的說法來自回填的追問表。"
+                            "追問表算訪談級佐證，但匯出時會標明是「追問表」而不是逐字稿。")
             # 步驟的 note 會同時出現在左側步驟列與「進度」層。附件的資訊
             # **必須出現在這裡**，不能只寫進技術 log —— 使用者加了參考資料卻
             # 在整個執行畫面看不到它，就無從確認到底有沒有被讀進去，
             # 而「已遮罩 N 處」正是他最需要看到的一行。
             pre_note = "%d 段" % len(chunks)
+            if len(self.transcripts) > 1:
+                pre_note += "　＋ 逐字稿 %d 份" % len(self.transcripts)
+            if self.qa_docs:
+                pre_note += "　＋ 追問表 %d 份（%d 題有答案）" % (
+                    len(self.qa_docs), sum(len(q.lines) for q in self.qa_docs))
             if self.attachments:
                 n_mask = sum(len(a.mask_table) for a in self.attachments)
                 pre_note += "　＋ 參考資料 %d 份" % len(self.attachments)
@@ -441,8 +518,8 @@ class PipelineWorker(QObject):
             # 沒有逐字稿就沒有語音誤植的問題，整步跳過。附件是打字產物，
             # 不會有「秤重台 -> 陳仲台」這種同音錯字。
             n_applied = self._run_terms() if self.transcript is not None else 0
-            if self.transcript is not None:
-                chunks = self.transcript.chunks()      # 文字已變動，重新切分
+            if self.transcripts:
+                chunks = self.all_chunks()             # 文字已變動，重新切分
             self.step_finished.emit(ST_TERMS, True,
                                     "%d 處校正" % n_applied if n_applied else "無需校正")
 
@@ -613,7 +690,13 @@ class PipelineWorker(QObject):
 
             # ---- 收尾 ----
             self._normalize_flows(doc)
-            p = proj.Project(doc=doc, transcript=self.transcript, run_dir=self.run_dir)
+            # `others` 帶著附件（與日後的第二份逐字稿、回填的追問表）的正典
+            # 文字一起存檔。少了它，`.urdproj` 就不是一組自足的證據集 ——
+            # 重新開啟之後 `D1-0042` 這種行號再也對不回原文（鐵則 13）。
+            p = proj.Project(doc=doc, transcript=self.transcript,
+                             others=(list(self.transcripts[1:]) + list(self.qa_docs)
+                                     + list(self.attachments)),
+                             run_dir=self.run_dir)
             p.save()
             ds = completeness.compute(doc)
             self.log.emit("info", completeness.summary_line(ds))
@@ -707,6 +790,48 @@ class PipelineWorker(QObject):
             # 清不掉不是錯誤：URD 已經產好了，側欄髒一點而已。
             self.log.emit("warn", "自動清理對話失敗（不影響產出）：%s" % e)
 
+    # -- Terms 的多來源輔助 ----------------------------------------------
+    def _apply_glossary(self, gl) -> List[gloss.Correction]:
+        """把詞表套到**每一份**逐字稿上，並各自記錄改了哪些行。
+
+        校正紀錄要寫回它自己那一份（`corrections` 是逐字稿的屬性，
+        Transcript 分頁靠它標出哪一行被改過）—— 全部堆到第一份上的話，
+        第二輪的行號會標在第一輪的稿子上，指到不存在的行。
+        """
+        out: List[gloss.Correction] = []
+        for t in self.transcripts:
+            log = gloss.apply(t, gl)
+            if log:
+                t.corrections.extend(
+                    {"line_ref": c.line_ref, "wrong": c.wrong, "correct": c.correct}
+                    for c in log)
+                out.extend(log)
+        return out
+
+    def _merged_transcript(self) -> tr.TranscriptDoc:
+        """把所有逐字稿併成一份**唯讀的**臨時稿，只給守門統計用。
+
+        不要拿它去做任何會寫回去的事：它的 `lines` 是原物件的參考，
+        但 `corrections` / `mask_table` 都是空的。
+        """
+        m = tr.TranscriptDoc(language=(self.transcript.language
+                                       if self.transcript else ""))
+        for t in self.transcripts:
+            m.lines.extend(t.lines)
+        return m
+
+    def _terms_sample(self) -> str:
+        """送給 AI 看的逐字稿樣本。**額度平均分給每一份**。
+
+        直接把全部接起來再截斷的話，第一輪夠長就會把第二輪整個擠掉 ——
+        而第二輪是另一次錄音，有它自己的新誤植（「秤重台 -> 陳仲台」那一類）。
+        看不到就提不出來，而且不會有任何訊號說「有一份沒被看過」。
+        """
+        if not self.transcripts:
+            return ""
+        per = max(500, TERMS_SAMPLE_CHARS // len(self.transcripts))
+        return "\n\n".join(t.as_text()[:per] for t in self.transcripts)
+
     def _run_terms(self) -> int:
         """P0.5：讓 AI 提案專有名詞校正，但**取代動作永遠在本地做**。
 
@@ -729,14 +854,12 @@ class PipelineWorker(QObject):
             gl.save(self.glossary_path)
 
         # 先套用本地既有詞表（不需要 AI，也不需要使用者確認）
-        base = gloss.apply(self.transcript, gl)
+        base = self._apply_glossary(gl)
         if base:
-            self.transcript.corrections.extend(
-                {"line_ref": c.line_ref, "wrong": c.wrong, "correct": c.correct} for c in base)
             self.log.emit("info", "既有詞表：" + gloss.summarize(base))
 
-        sample = self.transcript.as_text()[:TERMS_SAMPLE_CHARS]
-        data = self._call(load_prompt("p0_terms", transcript=sample), "p0_terms")
+        data = self._call(load_prompt("p0_terms", transcript=self._terms_sample()),
+                          "p0_terms")
         raw = (data or {}).get("terms", []) if isinstance(data, dict) else []
         cands = [gloss.Candidate(
             correct=str(t.get("correct", "")).strip(),
@@ -746,7 +869,11 @@ class PipelineWorker(QObject):
             line_ref=str(t.get("line_ref", "")),
             quote=str(t.get("quote", ""))) for t in raw if isinstance(t, dict)]
 
-        gloss.screen(cands, self.transcript, gl)
+        # 守門要看**全部**逐字稿：「這個錯字在稿子裡找不到」「命中超過 200 處」
+        # 都是對整批輸入的判斷。只拿第一份去篩，第二輪才出現的詞會被誤判成
+        # 「逐字稿中找不到」而駁回。`screen()` 只讀 `doc.lines`，所以併一份
+        # 臨時的就夠，不必動它的簽章。
+        gloss.screen(cands, self._merged_transcript(), gl)
         usable = [c for c in cands if not c.reject_reason]
         blocked = [c for c in cands if c.reject_reason]
         for c in blocked:
@@ -768,9 +895,7 @@ class PipelineWorker(QObject):
             self.log.emit("info", "未採用任何 AI 校正建議")
             return len(base)
 
-        applied = gloss.apply(self.transcript, gl.extend(rules))
-        self.transcript.corrections.extend(
-            {"line_ref": c.line_ref, "wrong": c.wrong, "correct": c.correct} for c in applied)
+        applied = self._apply_glossary(gl.extend(rules))
         self.log.emit("info", gloss.summarize(applied))
         n_new, err = gl.learn(rules, self.glossary_path)
         if err:

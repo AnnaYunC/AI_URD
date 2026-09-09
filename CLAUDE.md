@@ -45,12 +45,13 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 目前 495 / 496（唯一的 NG
+python tools/selfcheck.py                                # 目前 530 / 531（唯一的 NG
                                                            # 是「文件同步」契約，外層
                                                            # CLAUDE.md 已不追蹤，見 AI_CONTEXT §0.2）
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
+QT_QPA_PLATFORM=offscreen python tools/uitest_sources.py # 動到來源／輪次／追問表／專案檔存讀
 python tools/uitest_scale.py                             # 動到版面／間距／字級
 QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py   # 動到人工補充（Note）
 python tools/uitest_flow.py                              # 動到 core/mermaid.py 或流程圖
@@ -76,7 +77,8 @@ python tools/uitest_cleanup.py                           # 動到對話清理的
 
 這幾支工具防的都是**不會拋錯**的失敗：圖與文字不同步、個資沒遮乾淨、
 文字被壓扁、文件被當成需求、本地算的分數被 AI 的值悄悄取代、
-設計 token 寫著行高 1.65 但畫出來是 1.15。
+設計 token 寫著行高 1.65 但畫出來是 1.15、
+專案檔沒存到附件的原文所以重開之後引文查不回去。
 程式一切正常、畫面看起來也正常，
 所以只能靠工具攔。**它們不是可選的。**
 
@@ -104,6 +106,25 @@ python tools/uitest_cleanup.py                           # 動到對話清理的
 **附件只能當 evidence 來源，不能當 prompt context** —— 後者無法本地驗證，
 等於在追溯鏈上開洞（§11.5）。而**沒有訪談時產出必須降級**為
 「URD 草稿 ＋ 訪談大綱」，不可以讓畫面看起來和有訪談時一樣（§11.6）。
+
+**第二輪訪談（Round 2，2026-09-09 落地）不是這條鐵則的例外，因為它沒有
+跨執行累積任何東西。** 做法是「用更大的證據集**重跑一次**」：R1 逐字稿
+＋ R2 逐字稿 ＋ 回填的追問表 ＋ 附件，全部在同一次執行內重讀、重編行號、
+重驗一次，產出一份**新的** URD。素材是使用者自己重新給的（或從舊
+`.urdproj` 裡帶回來的），工具沒有偷偷留著任何索引。
+
+**絕對不要改成「在既有 URD 上增量疊加」。** 引文驗證是拿引文去比對
+「該次執行固定的那份正典文字」，一旦允許疊加，舊引文還對不對得回去
+就沒有人保證得了 —— 而那正是這個工具唯一的核心價值（§11.1）。
+同理，**上一輪的 URD 絕對不可以當成輸入餵給 AI**：那樣 R1 的 `inferred`
+欄位會被 R2 當成事實吃進去、標成 `extracted`，鐵則 5 當場被打穿而且
+沒有人看得出來。它只能當**本地比對的基準**（`{Q-ID: field_key}` 對照、
+closure 計數），一個字都不進提示詞。
+
+回填的追問表（`core/qa.py`，`SRC_KIND_QA`）**算訪談級佐證**：§11.5 的分界
+不是「有沒有錄音」，是認知範疇 —— 文件說「現在長什麼樣」，人說「想要
+改成什麼」。但它在畫面與匯出上必須顯示成「追問表」而不是「訪談逐字稿」
+（`Source.kind_label`），讀的人有權知道這句話是寫的還是說的。
 
 **Intake Form**（`core/intake.py` / `ui/w_intake.py`，2026-09-04 落地）是同一條
 鐵則下的另一個入口：War Room Team 送 IT 前的初步需求單，跟 URD 一樣「一次

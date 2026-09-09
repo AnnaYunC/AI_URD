@@ -26,8 +26,9 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # 應該是 495 / 496（唯一的 NG 是「文件同步」契約，
+python tools/selfcheck.py            # 應該是 530 / 531（唯一的 NG 是「文件同步」契約，
                                       # 因為外層 CLAUDE.md 已不追蹤，見 §0.2 開頭）
+python tools/uitest_sources.py       # 應該印「證據集自足性全部通過」
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
 python tools/uitest_analysis.py      # 應該印「AI Analysis 全部通過」
 python tools/uitest_flow.py          # 應該印「流程圖全部通過」
@@ -53,8 +54,53 @@ python main.py --provider tgenie --selftest
 | 逐字稿 ＋ 參考資料 | **URD**，文件佐證的欄位標「未經訪談確認」 | 那些欄位不計入 filled |
 | **只有參考資料** | **URD 草稿 ＋ 訪談大綱** | **0/6 Sections Filled ＋ N 待訪談確認** |
 | **War Room Team 只填 Intake Form**（無逐字稿） | Intake Form 匯出（Markdown）；可另外一鍵轉成 URD 草稿 | 轉成 URD 草稿後併入「只有參考資料」那一列的規則 |
+| **多份逐字稿（第二輪訪談）** | **URD**，每一則佐證看得出是第幾輪、哪一份講的 | 照常。輪次只是標籤，不影響任何判定 |
+| **回填的追問表**（可搭配逐字稿，也可以單獨） | **URD**，答案算訪談級佐證，來源標「追問表」 | 照常，不降級 |
+
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+### 2026-09-09：第二輪訪談（Round 2）—— 多份逐字稿 ＋ 可回填的追問表
+
+使用者的問題是：「第一輪跑完拿到 URD 與待問清單，第二輪問完之後，
+多份逐字稿或補齊的 QA 資料要怎麼進來？」完整的設計與外部業界解法的
+對照寫在 **§11.10**，這裡只記落地了什麼。
+
+**心智模型（最重要的一句）：Round 2 不是「在既有 URD 上增補」，
+是「用更大的證據集重跑一次，然後把兩次的差異算給你看」。**
+所以鐵則 13 一個字都不用改 —— 素材是使用者重新給的，工具沒有留任何索引。
+
+順帶抓到兩個潛伏很久、而且完全不拋錯的洞：
+
+| 洞 | 症狀 |
+|---|---|
+| `Project` 只存得下**一份**逐字稿，附件的正典文字根本沒寫進 `.urdproj` | 存檔再開啟之後，`D1-0042` 的引文再也對不回原文。那份檔案並沒有兌現「一組自足的證據集」這幾個字 |
+| `TranscriptDoc.from_dict()` 漏讀 `kind` 與 `source_id` | `to_dict()` 走 `asdict()` 所以一直有寫出去。單一逐字稿時那兩個值剛好都是 `interview` / `T1`，**完全看不出來**；多來源之後佐證會靜默掛到別的來源上 |
+
+落地的三塊：
+
+1. **證據集自足** —— `Project.others` 存下附件／追問表／第二份以後的逐字稿，
+   `Project.docs()` 是拿全部來源的唯一入口。佐證面板的「查無此句」現在
+   **每一種來源都貼得出原文**（以前只查訪談逐字稿，附件的引用永遠貼不出來，
+   而那正是使用者最需要看到的東西）。
+2. **多份逐字稿 ＋ 輪次** —— `tr.assign_source()` 指派 T1、T2…（**T1 保持裸
+   行號 `L0001`**，加前綴會把所有既有 `.urdproj`、mockdata 與提示詞範例的
+   追溯鏈一次切斷）。`Source.round_no` 記輪次，Upload 頁每一列一個下拉。
+   **輪次刻意只是標籤**：它一旦參與任何判定，`n/n Sections Filled` 就會變成
+   一個沒有人算得出來的數字。
+3. **追問表閉環（這一塊價值最高）** —— 訪談大綱的每一題有穩定編號
+   `Q-01`，可以匯出成一份帶「答案」欄的表格。帶去會議室填、或直接 email
+   給對方填，填完丟回 Upload 頁就成為這一輪的一份正典來源。
+   以前那份大綱是條死路：AI 列出 12 題，問完回來的答案**沒有任何機制
+   接得回去**。整條路徑是本地的 —— 表格是我們印的、編號是我們算的。
+
+**刻意沒做、而且要講清楚的一件事**：`field_key` **不會**把答案自動寫進某個
+欄位。答案跟其他事實一樣走 P1 擷取、走本地引文驗證，才會帶著四個追溯屬性；
+繞過 pipeline 直接寫欄位等於生出一個沒有出處的內容。實務上落點的線索已經
+夠強 —— 必問那類題目本身就寫著欄位名（「請說明「Business KPI」：…」）。
+
+新增 `tools/uitest_sources.py`（含負向控制）。**驗證狀態：`--provider mock`
+全流程已在開發機跑過，公司環境的真實 t-Genie 尚未跑過第二輪。**
 
 ### 2026-09-04：版本戳記補進視窗標題（同一個坑第二次）
 
@@ -855,6 +901,7 @@ python tools/uitest_readability.py                         # 動到內文字級�
 python tools/uitest_priority.py                            # 動到優先級控制項／需求清單欄寬後
 QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py   # 動到編輯／確認控制項、Note、匯出選項後
 python tools/uitest_cleanup.py                             # 動到對話清理的落點計算後
+QT_QPA_PLATFORM=offscreen python tools/uitest_sources.py   # 動到來源／輪次／追問表／專案檔存讀
 ```
 
 **`uitest_scale.py` 與 `uitest_readability.py` 千萬不要加
@@ -977,6 +1024,7 @@ core/
   priority.py           優先級詞彙表與本地 rank 推導
   aspect.py             訪談面向詞彙表；欄位 -> 面向的本地對照（§4.5a）
   search.py             全域尋找（**只找不取代**，§11.9）
+  qa.py                 回填的追問表：解析、Q-ID 對欄位、closure 計數（§11.10）
   evidence.py           引文本地驗證（exact / nearby / unverified）
   mermaid.py            流程圖：Mermaid 解析 / 序列化 / 自動排版（§7.1）
   completeness.py       本地決定性完整度統計；`confirmation_needed_stats()`
@@ -1037,6 +1085,7 @@ tools/
   uitest_priority.py    優先級下拉：點得到 / 打得開 / 選得中 / 退得回
   uitest_editing.py     按鈕有沒有接線 / 確認退不退得回 / 補充標題 / 檔名
   uitest_cleanup.py     對話清理的落點計算（純函式，不需要連 t-Genie）
+  uitest_sources.py     證據集自足性 / 多份逐字稿與輪次 / 回填的追問表（§11.10）
   sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
 docs/
@@ -2226,6 +2275,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | `tools/uitest_priority.py` | **表格儲存格裡的下拉點不點得到**（幾何：箭頭有沒有被裁）/ 一次點擊有沒有打開清單 / 選了有沒有生效、rank 對不對 / Esc 退不退得回 / 自訂詞彙 / 唯讀模式。走真實平台 | 動到 `PriorityEditor`、需求清單欄寬、或任何放進表格儲存格的控制項後 |
 | `tools/uitest_readability.py` | **行距是不是真的存在** / 行寬有沒有上限 / 內文有沒有被自己的高度裁掉 / **點在文字上有沒有反應**（並驗拖曳選字不會誤觸發）/ **換章節時版面不位移**（標題、分頁器、卡片三者切齊，且無水平捲軸）。走真實平台、1920 寬 | 動到內文字級、行距、行寬、`reading_column`、章節版面、或任何可選取標籤後 |
 | `tools/uitest_cleanup.py` | **對話清理的落點計算**（純函式，不需要連 t-Genie）。用公司現場量到的座標當測資，並證明舊的固定位移必然落空 | 動到 `pick_hotspots` / `_delete_one` / `--cleanup` 之後 |
+| `tools/uitest_sources.py` | **`.urdproj` 打得開就查得回每一則引文的原文**（鐵則 13 的後半句）/ 多份逐字稿的來源分流不撞號 / 輪次不影響任何判定 / 追問表的編號往返與「答案是人回答的」 | 動到 `core/project.py`、`core/qa.py`、`Source`、`TranscriptDoc` 的存讀、或 Upload 頁的來源清單之後 |
 | `tools/uitest_editing.py` | **按鈕有沒有接線**（通則：`receivers(clicked) > 0`）/ 確認退不退得回 / 需求細節編不編得動 / 補充的標題有沒有進到四種匯出 / Export 預設 / 檔名 | 動到 FieldCard、RequirementDetailCard、Note、匯出選項或檔名之後 |
 | `tools/sync_context.py` | 文件單一權威來源，`--check` 可驗是否落後 | 改完 CLAUDE.md |
 | `tools/shoot.py` | 離屏渲染 13 張截圖 + 匯出 md/html | UI 改動後 |
@@ -2549,22 +2599,27 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
    但 P2 是收斂步驟，本地無法預先知道 AI 會不會這樣做，所以這裡退而
    求其次先做提示詞禁令 + 事後標記，跟 `pain_points`／`to_be_wants`
    那條可以完全本地擋不同）。
-13. **同一次執行吃多份逐字稿**（2026-09-04 評估，**先不做**）
+13. **同一次執行吃多份逐字稿**（2026-09-04 評估 → **2026-09-09 上半已做**）
    使用者希望「支援多份輸入，並可在同一份紀錄下持續增補（多次訪談）」。
    評估後**拆成兩半，結論不同**：
 
-   - **同一次執行上傳多份逐字稿** —— 可以做，不違反任何鐵則。資料模型
-     本來就是多來源的（`Source(id=T1/D1/D2…)`、`resolve_source()`、
-     `evidence_kinds()` 都已經 source-aware），現在只是 `PipelineWorker`
-     寫死了「一份逐字稿 ＋ N 份附件」（`doc_transcript` 是單數）。
-     擴成 T1/T2/T3 是自然延伸：行號前綴、evidence 驗證、completeness
-     的分流都已經支援。**這一項是這版工具做得到的，只是還沒做。**
+   - **同一次執行上傳多份逐字稿** —— **2026-09-09 已實作**（§11.10）。
+     資料模型本來就是多來源的（`Source(id=T1/D1/D2…)`、`resolve_source()`、
+     `evidence_kinds()` 都已經 source-aware），要改的只有
+     `PipelineWorker` 那個寫死的單數 `doc_transcript`。
+     同一批還做了回填的追問表（`core/qa.py`），讓「AI 建議的問題」
+     從死路變成閉環。
    - **跨執行持續增補**（今天跑完，下週把新訪談加進同一份 URD 再跑）
      —— **不做**。正面撞上鐵則 13「一份 URD = 一次執行 = 一組自足的
      證據集，不跨執行保留」。技術上還有一個更硬的理由：行號與引文驗證
      是每次執行對**一組固定的正典文字**算出來的，累加之後舊引文還對不
      對得回去沒有人保證得了——而那正是這個工具唯一的核心價值（§11.1）。
      要做也是 3.0 的事。
+
+     **§11.10 的 Round 2 不是這一條的例外**，因為它沒有跨執行累積任何
+     東西：素材是使用者重新給的（或從舊 `.urdproj` 帶回來的），
+     全部在同一次執行內重讀、重編行號、重驗一次。差別就在「重跑」與
+     「疊加」兩個字。
 
    同一輪還評了另外兩題，結論記在這裡免得重問：**吃 PPT/Excel 早就支援**
    （`core/attachment.py` 七種格式），2026-09-04 只補上「把支援格式與限制
@@ -2798,6 +2853,89 @@ UI 上：`document` 來源用**第三種顏色**（現有只有 Extracted 綠／
   真要做的話必須：(a) 逐處預覽並勾選，不做「全部取代」；(b) 被改到的欄位
   一律標成 `edited`；(c) 明確告訴使用者「這幾則佐證的引文不會跟著改」。
 
+### 11.10 第二輪訪談（Round 2）—— **重跑，不是疊加**（2026-09-09 落地）
+
+使用者的問題：「第一輪跑完拿到 URD 與待問清單，第二輪問完之後，多份
+逐字稿或補齊的 QA 資料要怎麼進來？」
+
+#### 心智模型
+
+> **Round 2 是「用更大的證據集重跑一次」，不是「在既有 URD 上增補」。**
+
+輸入是 R1 逐字稿 ＋ R2 逐字稿 ＋ 回填的追問表 ＋ 附件，全部在同一次執行
+內重讀、重編行號、重驗一次，產出一份**新的** URD。素材由使用者重新給
+（或從舊 `.urdproj` 帶回來 —— 專案檔本來就存著逐字稿全文），
+所以鐵則 13 一個字都不用改。
+
+**上一輪的 URD 絕對不可以當成輸入餵給 AI。** 三個理由，第一個致命：
+
+1. R1 的 `inferred` 欄位會被 R2 當成事實吃進去、標成 `extracted`。鐵則 5
+   當場被打穿，而且**沒有人看得出來** —— R2 的 URD 上一個綠色高信心的
+   欄位，實際上是 R1 的 AI 自己猜的。
+2. URD 是衍生物不是正典。引文驗證要比對「AI 沒改過的、有行號的文字」，
+   而 URD 每個字都是 AI 寫的。
+3. 誤差累積：AI 分析 AI 的產物，兩輪之後沒有人知道哪一句話真的有人講過。
+
+它只能當**本地比對的基準**（`{Q-ID: field_key}` 對照、closure 計數），
+**一個字都不進提示詞**。同一個 `.urdproj` 有兩種讀法，只有一種可以餵給 AI
+—— 這條界線就是整個設計的安全性所在。
+
+#### 業界解法對照（研究後採用的四條）
+
+| 來源 | 抄了什麼 |
+|---|---|
+| 使用者研究資料庫（Dovetail / Condens） | 「一個專案很多場訪談」的形狀：每場是獨立文件、證據單位有穩定 id、**綜合結論是重新產生的不是就地修改的**。這正是「重跑不是疊加」 |
+| 需求管理工具（DOORS / ReqIF）的 `suspect link` | 上游變動時下游自動標成 suspect，強迫重新過目。**尚未實作**，見下方「還沒做」 |
+| 質性研究的 synthesized member checking | Round 2 的學名。該拿去複核的欄位恰好就是 `inferred` 與「只有文件佐證」那些 —— 本地就算得出來 |
+| IEEE RE'25 的追問類型學 | 七種追問（confirmation / clarification / question probing…）。Round 2 的題目該壓在 confirmation 與 question probing，不是 topic change。**目前只反映在題目設計，沒有寫進提示詞** |
+
+矛盾偵測的業界共識（先用便宜的方法篩候選句對，再讓 LLM 當裁判）也評估過。
+**我們的情況比論文更好**：每則 fact 本來就標著它要填哪個欄位，同欄位不同
+來源就是決定性的候選對 —— 零嵌入、零索引、零檢索。**尚未實作。**
+
+#### 已落地
+
+| 機制 | 誰算 | 位置 |
+|---|---|---|
+| 多份逐字稿一次讀入、輪次標籤 | 本地 | `tr.assign_source()` / `Source.round_no` / `PipelineWorker.all_chunks()` |
+| 證據集自足（存得下每一份來源的原文） | 本地 | `Project.others` / `Project.docs()` |
+| 追問表：編號 → 匯出可填的表 → 讀回來當正典來源 | 本地 | `render.outline_questions()` / `to_qa_sheet_markdown()` / `core/qa.py` |
+| closure：上一輪 N 題、這一輪回了 M 題 | 本地 | `qa.closure()` |
+
+三條刻意的設計決定：
+
+* **T1 保持裸行號 `L0001`，T2 以後才加前綴。** 看起來不一致，但替 T1 加
+  前綴會把所有既有 `.urdproj`、`ai/mockdata.py`、提示詞裡的引文範例與
+  `samples/` 的追溯鏈一次切斷，症狀是「引文全部查無此句」。
+* **輪次只是標籤，不參與任何判定。** 它一旦影響 filled / unconfirmed，
+  `n/n Sections Filled` 就會變成一個沒有人算得出來的數字（§11.6）。
+* **追問表算訪談級佐證**（`SRC_KIND_QA`）。§11.5 的分界不是「有沒有錄音」，
+  是認知範疇：文件說「現在長什麼樣」，人說「想要改成什麼」。把追問表
+  當文件會讓一個真的有人回答過的欄位被標成「未經訪談確認」——那是
+  反過來說謊。但它在畫面與匯出上**必須顯示成「追問表」**
+  （`Source.kind_label`），讀的人有權知道這句話是寫的還是說的。
+
+**追問表不會自動填欄位。** `QAItem.field_key` 只是本地對照，給 closure 與
+日後用。答案跟其他事實一樣走 P1 擷取與本地引文驗證，才會帶著四個追溯
+屬性；繞過 pipeline 直接寫 `Field.value` 等於生出一個沒有出處的內容。
+實務上落點線索已經夠強 —— 必問那類題目本身就寫著欄位名。
+
+#### 還沒做（依價值排序，都不是阻塞項）
+
+1. **Baseline diff**：拿上一輪的 `.urdproj` 當基準，本地算出「關掉了幾項
+   必問缺口、哪些欄位變了、哪些需求從『只有文件佐證』變成有人確認過」。
+   純本地集合比較，是 Round 2 最值得看的一頁。
+2. **Suspect confirmations**（DOORS 那條）：R1 已按過「確認」的欄位，
+   只要值或佐證集合在 R2 變了就退回「待複核（上一輪已確認）」。
+   它防的是 Round 2 最典型的失敗 —— 人不會把 R1 確認過的 30 欄再讀一次，
+   於是一個矛盾被悄悄埋掉。
+3. **矛盾偵測**：同欄位、不同來源的事實配對（本地）→ AI 只回
+   `一致 / 補充 / 衝突` → **人工決斷，絕不自動合併**。呈現方式照 §4.2a：
+   兩則引文並排、各自標來源與行號。預設順序 `interview > qa > document`，
+   較新的一輪為準但舊的不刪除。
+4. **p4 提示詞改成 Round 2 導向**：member checking 為主，並用追問類型學
+   校準（第二輪再開新話題代表第一輪白問了）。
+
 ### 11.7 落地順序（與 §10 一致）
 
 1. Windows 打包實測 —— beta 唯一阻塞項，先做完。
@@ -2813,7 +2951,8 @@ UI 上：`document` 來源用**第三種顏色**（現有只有 Extracted 綠／
 nest-asyncio**、**source 誠實標註**、**能本地驗證的就不要問 AI**、**AI 不得改寫逐字稿**、
 **objectName 限定樣式 + 子 QLabel 重置**、**不裝 WebEngine**、
 **可寫檔案一律走 `user_dir()`**、
-**一份 URD 一次執行、不跨執行累積狀態**、
+**一份 URD 一次執行、不跨執行累積狀態**（第二輪是**重跑**不是疊加，
+而且上一輪的 URD 只能當本地比對基準，絕不進提示詞，§11.10）、
 **Mermaid 文字是流程圖的唯一真相**、
 **文件不得產出痛點與需求，而且要本地把關不是只寫提示詞**）；
 

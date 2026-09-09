@@ -68,6 +68,9 @@ class TranscriptDoc:
     # Transcript 落點、chunk 切分全部再寫一次 —— 兩套驗證邏輯遲早會不一致。
     kind: str = "interview"                                   # interview | document
     source_id: str = "T1"
+    # 第幾輪訪談（見 core.schema.Source.round_no）。附件與追問表沿用預設值 1，
+    # 它們沒有「輪次」可言 —— 只有訪談才有第一次問、第二次再問。
+    round_no: int = 1
 
     def line(self, ref: str) -> Optional[Line]:
         return next((l for l in self.lines if l.ref == ref), None)
@@ -103,6 +106,12 @@ class TranscriptDoc:
 
     @staticmethod
     def from_dict(d: dict) -> "TranscriptDoc":
+        # `kind` 與 `source_id` **一定要讀回來**。它們是 2026-08-30 加參考附件
+        # 時補上的欄位，`to_dict()` 走 `asdict()` 所以一直有寫出去，但這裡漏了
+        # 讀回來 —— 於是存檔再開啟之後，每一份輸入都變回 interview / T1。
+        # 單一逐字稿的年代剛好都是那個值，所以**完全看不出來**；一旦同一份
+        # 專案檔裡有兩份以上的來源，行號前綴與 source_id 就會靜默錯位，
+        # 而錯位的結果是佐證掛到別的來源上（§4.3 那整張表講的都是這類失敗）。
         t = TranscriptDoc(
             filename=d.get("filename", ""),
             speakers=d.get("speakers", []),
@@ -111,6 +120,9 @@ class TranscriptDoc:
             mask_table=d.get("mask_table", {}),
             corrections=d.get("corrections", []),
             language=d.get("language", ""),
+            kind=d.get("kind", "") or "interview",
+            source_id=d.get("source_id", "") or "T1",
+            round_no=max(1, int(d.get("round_no", 1) or 1)),
         )
         t.lines = [Line(**l) for l in d.get("lines", [])]
         return t
@@ -235,6 +247,30 @@ def parse_file(path: str, mask_pii: bool = True, glossary=None) -> TranscriptDoc
     doc.char_count = sum(len(l.text) for l in doc.lines)
     if mask_pii:
         apply_mask(doc)
+    return doc
+
+
+def assign_source(doc: TranscriptDoc, source_id: str) -> TranscriptDoc:
+    """把一份逐字稿掛到指定的來源代號，並重編行號。就地修改並回傳同一個物件。
+
+    **T1 保持裸行號 `L0001`，T2 以後才加前綴 `T2-0001`。**
+    看起來不一致，但這是刻意的：`source_of_ref()` 對沒有 `-` 的行號一律回
+    `T1`，而所有既有的 `.urdproj`、`ai/mockdata.py`、提示詞裡的引文範例、
+    以及 `samples/` 都是裸行號。替 T1 加上前綴等於把那一整批東西的追溯鏈
+    一次切斷，而症狀會是「引文全部查無此句」—— 換來的只是格式好看。
+
+    T2 以後與附件的 `D1-0042` 同一套規則，所以 `source_of_ref()`、
+    `resolve_source()`、evidence 驗證的分流一行都不用改。
+
+    只在**還沒有任何 evidence 指向它**的時候呼叫（也就是上傳當下、
+    進 pipeline 之前）。之後再改行號會讓已經產生的引文全部對不回去。
+    """
+    sid = (source_id or "T1").strip() or "T1"
+    doc.source_id = sid
+    doc.kind = doc.kind or "interview"
+    bare = (sid == "T1")
+    for i, ln in enumerate(doc.lines, 1):
+        ln.ref = ("L%04d" % i) if bare else ("%s-%04d" % (sid, i))
     return doc
 
 

@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import (QComboBox, QDateEdit, QFileDialog, QFrame, QGridLay
                              QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
 
-from core import attachment as att, lang, transcript as tscript
+from core import attachment as att, lang, qa, transcript as tscript
 from core.glossary import Glossary
 from core.project import resource_path, user_config_dir
 from core.schema import LOCATIONS, Meta
@@ -96,14 +96,22 @@ class DropZone(QFrame):
 
 
 class UploadPage(QWidget):
-    # Meta, TranscriptDoc|None, list[TranscriptDoc]
-    # 逐字稿可以是 None：只有參考資料時產出降級為草稿（§11.6）。
-    start_requested = pyqtSignal(object, object, object)
+    # Meta, list[TranscriptDoc], list[TranscriptDoc] 附件, list[TranscriptDoc] 追問表
+    # 逐字稿可以是空的：只有參考資料時產出降級為草稿（§11.6）；
+    # 只有追問表時不降級（那是人回答的），但來源會標明是追問表。
+    start_requested = pyqtSignal(object, object, object, object)
     switch_to_intake = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.transcript: tscript.TranscriptDoc | None = None
+        # 逐字稿可以有很多份：同一場會議分兩個檔、兩位受訪者各一份，
+        # 或者第二輪訪談（Round 2）帶著上一輪的追問清單再問一次。
+        # 順序即來源代號 T1、T2…（由 engine 權威指派，見 PipelineWorker）。
+        self.transcripts: list = []          # [(TranscriptDoc, path)]
+        # 回填的追問表。[(QASheet, path)]，順序即 Q1、Q2…
+        self.qa_sheets: list = []
+        # 上一輪的 URD。有的話才算得出 {Q-ID: field_key}；沒有也不影響讀取。
+        self.prev_doc = None
         self.path = ""
         # 參考附件。[(TranscriptDoc, AttachmentInfo)]，順序即 D1、D2…
         self.attachments: list = []
@@ -193,32 +201,50 @@ class UploadPage(QWidget):
         bl.addWidget(hline())
         bl.addWidget(spacer(T.S1))
 
-        bl.addWidget(label("TRANSCRIPT", "Overline"))
+        tr_head = QHBoxLayout(); tr_head.setSpacing(T.S2)
+        # 「可以加第二輪、可以加回填的追問表」必須看得見。併進這個 Overline
+        # 標籤裡是**零垂直成本**的做法 —— 這一頁多一行就會把下面的
+        # QDateEdit 壓到放不下（見下面參考資料那一段的實測記錄），
+        # 而 hover 才看得到的說明等於沒有說明。
+        tr_head.addWidget(label("TRANSCRIPT · 可多份、可加回填的追問表", "Overline"))
+        tr_head.addStretch(1)
+        self.btn_add_qa = QPushButton(tr("加入追問表"))
+        self.btn_add_qa.setObjectName("Pill")
+        self.btn_add_qa.setToolTip(
+            tr("上一輪匯出的「追問表（可回填）」，問完把同一個檔案丟回來。\n"
+               "支援 %s。答案算訪談級佐證，但匯出時會標明是追問表。")
+            % "、".join(qa.ACCEPT))
+        self.btn_add_qa.clicked.connect(self._pick_qa)
+        tr_head.addWidget(self.btn_add_qa)
+        # 「再加一份」與參考資料的「加入」對稱。垂直空間很緊（§6.7），
+        # 所以按鈕放在標題那一列，不另外佔一行。
+        self.btn_add_tr = QPushButton(tr("再加一份"))
+        self.btn_add_tr.setObjectName("Pill")
+        self.btn_add_tr.setToolTip(
+            tr("同一場會議分成多個檔、多位受訪者各一份，"
+               "或第二輪訪談的逐字稿。每一份都會標明是第幾輪。"))
+        self.btn_add_tr.clicked.connect(self._pick_transcripts)
+        self.btn_add_tr.setVisible(False)         # 有一份之後才出現
+        tr_head.addWidget(self.btn_add_tr)
+        bl.addLayout(tr_head)
+
         self.drop = DropZone()
         self.drop.file_dropped.connect(self._load_file)
         bl.addWidget(self.drop)
 
-        self.file_row = QFrame()
-        self.file_row.setObjectName("CardFlat")
-        self.file_row.setObjectName("FileRow")
-        self.file_row.setStyleSheet(
-            "QFrame#FileRow { background:%s; border:1px solid %s; border-radius:%dpx; }"
-            "QFrame#FileRow QLabel { background: transparent; border: none; }"
-            % (T.SURFACE_ALT, T.BORDER, T.R_INPUT))
-        fr = QHBoxLayout(self.file_row)
-        fr.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
-        fr.setSpacing(T.S3)
-        self.file_name = label("", "Body")
-        self.file_meta = label("", "Faint")
-        col = QVBoxLayout(); col.setSpacing(2)
-        col.addWidget(self.file_name); col.addWidget(self.file_meta)
-        fr.addLayout(col, 1)
-        self.btn_clear = QPushButton(tr("移除"))
-        self.btn_clear.setObjectName("Ghost")
-        self.btn_clear.clicked.connect(self._clear_file)
-        fr.addWidget(self.btn_clear, 0, Qt.AlignTop)
-        self.file_row.setVisible(False)
-        bl.addWidget(self.file_row)
+        self.tr_box = QVBoxLayout()
+        self.tr_box.setSpacing(T.S2)
+        bl.addLayout(self.tr_box)
+
+        self.qa_box = QVBoxLayout()
+        self.qa_box.setSpacing(T.S2)
+        bl.addLayout(self.qa_box)
+        # 讀不了的檔案要留一行訊息在畫面上（以前是寫進那唯一一列的 meta，
+        # 改成清單之後沒有那一列可以借了）。
+        self.file_err = label("", "Faint")
+        self.file_err.setWordWrap(True)
+        self.file_err.setVisible(False)
+        bl.addWidget(self.file_err)
 
         bl.addWidget(spacer(T.S2))
         bl.addWidget(hline())
@@ -300,44 +326,226 @@ class UploadPage(QWidget):
         outer.addWidget(scroll)
 
     # ------------------------------------------------------------------
+    @property
+    def transcript(self):
+        """主逐字稿（T1）。沒有任何逐字稿時回 None。
+
+        保留這個名字是因為外面有好幾處在問「有沒有訪談」，而那個問題跟
+        「有幾份」無關。要對每一份做事的地方用 `self.transcripts`。
+        """
+        return self.transcripts[0][0] if self.transcripts else None
+
+    def _pick_transcripts(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, tr("選擇逐字稿"), "", "Transcript (*.txt *.vtt *.docx *.doc)")
+        for p in paths or []:
+            self._load_file(p)
+
     def _load_file(self, path: str):
+        if any(p == path for _d, p in self.transcripts):
+            return
         try:
             # 這裡刻意不套用詞表：校正統一在 pipeline 的 Terms 步驟做，
             # 才能與 AI 提案的新詞一起經過守門與使用者確認。
             doc = tscript.parse_file(path, mask_pii=True)
         except Exception as e:                                  # noqa: BLE001
-            self.file_name.setText(tr("無法讀取檔案"))
-            self.file_meta.setText(str(e))
-            self.file_row.setVisible(True)
+            self._show_file_error(os.path.basename(path), str(e))
             return
         if not doc.lines:
-            self.file_meta.setText(tr("檔案內容為空或無法解析"))
-            self.file_row.setVisible(True)
+            self._show_file_error(os.path.basename(path),
+                                  tr("檔案內容為空或無法解析"))
             return
-        self.transcript = doc
-        self.path = path
-        est = tscript.estimate(doc)
-        self.file_name.setText(os.path.basename(path))
-        bits = [tr("%d 行") % est["lines"], tr("%d 字") % est["chars"],
-                tr("%d 位發言者") % max(1, len(doc.speakers)),
-                tr("語言：%s") % lang.label_of(doc.language)]
-        if doc.masked:
-            bits.append(tr("已遮罩個資 %d 處") % len(doc.mask_table))
-        self.file_meta.setText("　·　".join(bits))
-        self.file_row.setVisible(True)
-        self.drop.setVisible(False)
-        gl = Glossary.load(os.path.join(user_config_dir(), "glossary.json"),
-                           resource_path("config", "glossary.json"))
-        n_terms = sum(len(r.get("wrong", [])) for r in gl.rules)
-        self.estimate.setText(
-            tr("預估 %d 段　·　約 %d 次 AI 呼叫　·　%d–%d 分鐘　·　詞表 %d 詞")
-            % (est["chunks"], est["calls"] + 1, est["minutes_low"], est["minutes_high"], n_terms))
+        # 輪次預設沿用前一份。同一場會議拆成兩個檔是最常見的情況，
+        # 讓它預設同一輪；真的是第二輪時使用者改一個下拉就好，而且那個
+        # 下拉一直在畫面上，不會是一個藏起來的假設。
+        doc.round_no = self.transcripts[-1][0].round_no if self.transcripts else 1
+        self.transcripts.append((doc, path))
+        if not self.path:
+            self.path = path
+        self.file_err.setVisible(False)
+        self._rebuild_transcript_rows()
+        self._update_estimate()
         if not self.in_title.text().strip():
             self.in_title.setText(os.path.splitext(os.path.basename(path))[0])
         # 預設「輸出語言 = 逐字稿語言」，這是多數情況；使用者要換再自己改
         idx = self.in_lang.findData(doc.language or lang.DEFAULT)
         if idx >= 0 and not self._lang_touched:
             self.in_lang.setCurrentIndex(idx)
+        self._refresh()
+
+    # -- 逐字稿清單 -----------------------------------------------------
+    def _show_file_error(self, name: str, why: str):
+        self.file_err.setText("%s：%s" % (name, why))
+        self.file_err.setVisible(True)
+
+    def _update_estimate(self):
+        """預估要把**全部**逐字稿加起來。
+
+        只算第一份的話，加了第二輪之後畫面上的「約 N 次呼叫 / N 分鐘」會
+        原地不動 —— 而使用者正是靠那一行決定現在要不要按下去。
+        """
+        if not self.transcripts:
+            self.estimate.setText(tr("尚未選擇逐字稿"))
+            return
+        ests = [tscript.estimate(d) for d, _p in self.transcripts]
+        gl = Glossary.load(os.path.join(user_config_dir(), "glossary.json"),
+                           resource_path("config", "glossary.json"))
+        n_terms = sum(len(r.get("wrong", [])) for r in gl.rules)
+        self.estimate.setText(
+            tr("預估 %d 段　·　約 %d 次 AI 呼叫　·　%d–%d 分鐘　·　詞表 %d 詞")
+            % (sum(e["chunks"] for e in ests),
+               sum(e["calls"] for e in ests) + 1,
+               sum(e["minutes_low"] for e in ests),
+               sum(e["minutes_high"] for e in ests), n_terms))
+
+    def _rebuild_transcript_rows(self):
+        while self.tr_box.count():
+            it = self.tr_box.takeAt(0)
+            if it.widget():
+                it.widget().setParent(None)
+        for n, (doc, path) in enumerate(self.transcripts, 1):
+            self._add_transcript_row(n, doc, path)
+        # 有逐字稿之後就收起投放區、改用「再加一份」。投放區很高，
+        # 留著會把整張卡片推長，而垂直是這一頁最緊的一軸（§6.7）。
+        self.drop.setVisible(not self.transcripts)
+        self.btn_add_tr.setVisible(bool(self.transcripts))
+
+    def _add_transcript_row(self, n: int, doc, path: str):
+        row = QFrame()
+        row.setObjectName("FileRow")
+        row.setStyleSheet(
+            "QFrame#FileRow { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QFrame#FileRow QLabel { background: transparent; border: none; }"
+            % (T.SURFACE_ALT, T.BORDER, T.R_INPUT))
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
+        rl.setSpacing(T.S3)
+
+        est = tscript.estimate(doc)
+        bits = [tr("%d 行") % est["lines"], tr("%d 字") % est["chars"],
+                tr("%d 位發言者") % max(1, len(doc.speakers)),
+                tr("語言：%s") % lang.label_of(doc.language)]
+        if doc.masked:
+            bits.append(tr("已遮罩個資 %d 處") % len(doc.mask_table))
+        col = QVBoxLayout(); col.setSpacing(2)
+        col.addWidget(label("T%d　%s" % (n, os.path.basename(path)), "Body"))
+        m = label("　·　".join(bits), "Faint")
+        m.setWordWrap(True)
+        col.addWidget(m)
+        rl.addLayout(col, 1)
+
+        # **輪次要看得見，而且要改得動。** 它會印進匯出的文件裡，猜錯就是
+        # 在文件上寫了一件不是事實的事（§11.1）。只有兩份以上時才顯示 ——
+        # 單一逐字稿沒有「第幾輪」的問題，多一個下拉只是噪音。
+        if len(self.transcripts) > 1:
+            cb = QComboBox()
+            for r in range(1, 6):
+                cb.addItem(tr("第 %d 輪") % r, r)
+            cb.setCurrentIndex(max(0, min(4, int(doc.round_no or 1) - 1)))
+            cb.currentIndexChanged.connect(
+                lambda _i, d=doc, c=cb: setattr(d, "round_no", c.currentData() or 1))
+            cb.setToolTip(tr("這份逐字稿是第幾次訪談。只是標籤，"
+                             "不影響完整度或任何判定。"))
+            rl.addWidget(cb, 0, Qt.AlignTop)
+
+        btn = QPushButton(tr("移除"))
+        btn.setObjectName("Ghost")
+        btn.clicked.connect(lambda _c=False, p=path: self._remove_transcript(p))
+        rl.addWidget(btn, 0, Qt.AlignTop)
+        self.tr_box.addWidget(row)
+
+    def _remove_transcript(self, path: str):
+        self.transcripts = [(d, p) for d, p in self.transcripts if p != path]
+        self.path = self.transcripts[0][1] if self.transcripts else ""
+        self.file_err.setVisible(False)
+        self._rebuild_transcript_rows()
+        self._update_estimate()
+        self._refresh()
+
+    # -- 回填的追問表 ---------------------------------------------------
+    def _pick_qa(self):
+        pattern = " ".join("*%s" % e for e in qa.ACCEPT)
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, tr("選擇回填的追問表"), "", "Q&A sheet (%s)" % pattern)
+        for p in paths or []:
+            self._add_qa(p)
+
+    def _add_qa(self, path: str):
+        if any(p == path for _s, p in self.qa_sheets):
+            return
+        sid = "Q%d" % (len(self.qa_sheets) + 1)
+        try:
+            # `field_map` 要靠上一輪的 URD 才算得出來，而 Upload 頁不一定
+            # 拿得到那份專案檔。**拿不到也照樣讀** —— 編號仍然在每一行的
+            # 文字裡，追溯不受影響，只是少了本地的落點對照（見 core/qa.py）。
+            sheet = qa.parse_file(path, sid, mask_pii=True,
+                                  field_map=self._qa_field_map())
+        except Exception as e:                                  # noqa: BLE001
+            self._show_file_error(os.path.basename(path), str(e))
+            return
+        if not sheet.answered:
+            # 一題都沒填就收下的話，使用者會以為它有作用。空白的追問表
+            # 不會產生任何佐證，照實說比安靜收下有用。
+            self._show_file_error(
+                os.path.basename(path),
+                tr("這份追問表裡沒有任何答案。請先把「答案」欄填好再加進來。"))
+            return
+        self.qa_sheets.append((sheet, path))
+        self.file_err.setVisible(False)
+        self._rebuild_qa_rows()
+        self._refresh()
+
+    def _qa_field_map(self) -> dict:
+        doc = getattr(self, "prev_doc", None)
+        if doc is None:
+            return {}
+        try:
+            return qa.field_map_of(doc)
+        except Exception:                                       # noqa: BLE001
+            return {}
+
+    def _rebuild_qa_rows(self):
+        while self.qa_box.count():
+            it = self.qa_box.takeAt(0)
+            if it.widget():
+                it.widget().setParent(None)
+        for sheet, path in self.qa_sheets:
+            row = QFrame()
+            row.setObjectName("FileRow")
+            row.setStyleSheet(
+                "QFrame#FileRow { background:%s; border:1px solid %s; border-radius:%dpx; }"
+                "QFrame#FileRow QLabel { background: transparent; border: none; }"
+                % (T.SURFACE_ALT, T.BORDER, T.R_INPUT))
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
+            rl.setSpacing(T.S3)
+            col = QVBoxLayout(); col.setSpacing(2)
+            col.addWidget(label("%s　追問表　%s"
+                                % (sheet.source_id, sheet.filename), "Body"))
+            bits = [sheet.summary()]
+            if sheet.doc is not None and sheet.doc.mask_table:
+                bits.append(tr("已遮罩個資 %d 處") % len(sheet.doc.mask_table))
+            m = label("　·　".join(bits), "Faint")
+            m.setWordWrap(True)
+            col.addWidget(m)
+            rl.addLayout(col, 1)
+            btn = QPushButton(tr("移除"))
+            btn.setObjectName("Ghost")
+            btn.clicked.connect(lambda _c=False, p=path: self._remove_qa(p))
+            rl.addWidget(btn, 0, Qt.AlignTop)
+            self.qa_box.addWidget(row)
+
+    def _remove_qa(self, path: str):
+        self.qa_sheets = [(s, p) for s, p in self.qa_sheets if p != path]
+        # 移除後重新編號，否則 Q1、Q3 這種跳號會讓行號與佐證對不起來
+        # （參考資料那邊踩過同一件事）。
+        for n, (s, _p) in enumerate(self.qa_sheets, 1):
+            sid = "Q%d" % n
+            for ln in s.doc.lines:
+                ln.ref = "%s-%s" % (sid, ln.ref.split("-", 1)[-1])
+            s.doc.source_id = s.source_id = sid
+        self.file_err.setVisible(False)
+        self._rebuild_qa_rows()
         self._refresh()
 
     # -- 參考附件 -------------------------------------------------------
@@ -412,17 +620,28 @@ class UploadPage(QWidget):
             self._add_ref_row(i.filename, "　·　".join(bits), sid=i.source_id)
 
     def _clear_file(self):
-        self.transcript = None
+        self.transcripts = []
+        self.qa_sheets = []
         self.path = ""
-        self.file_row.setVisible(False)
-        self.drop.setVisible(True)
-        self.estimate.setText(tr("尚未選擇逐字稿"))
+        self.file_err.setVisible(False)
+        self._rebuild_transcript_rows()
+        self._rebuild_qa_rows()
+        self._update_estimate()
         self._refresh()
 
     def _refresh(self):
-        has_input = bool(self.transcript) or bool(self.attachments)
+        has_input = bool(self.transcripts) or bool(self.qa_sheets) or bool(self.attachments)
         self.btn_start.setEnabled(has_input and bool(self.in_name.text().strip()))
-        if self.transcript is None and self.attachments:
+        if not self.transcripts and self.qa_sheets:
+            # 只有追問表也跑得起來（第二輪常常就是這樣：不再開會，
+            # 把問題 email 出去請對方書面回覆）。**這不是降級** ——
+            # 答案是人回答的，算訪談級佐證。但要講清楚它是追問表。
+            self.btn_start.setText("Start Analysis")
+            self.estimate.setText(
+                tr("沒有逐字稿，人的說法來自回填的追問表（%d 題有答案）。"
+                   "算訪談級佐證，匯出時會標明來源是追問表。")
+                % sum(len(s.answered) for s, _p in self.qa_sheets))
+        elif self.transcript is None and self.attachments:
             # 只有文件的時候**一定要先講清楚產出是什麼**，不能讓人按下去
             # 才發現拿到的不是 URD。這就是 §11.6 的「宣稱強度跟著輸入變」。
             self.btn_start.setText(tr("產生 URD 草稿"))
@@ -438,9 +657,13 @@ class UploadPage(QWidget):
             requestor_name=self.in_name.text().strip(),
             location=self.in_loc.currentText(),
             date=self.in_date.date().toString("yyyy-MM-dd"),
-            transcript_file=os.path.basename(self.path),
+            # 多份就全部列出來。匯出的「Source Transcript」是這份文件的出處，
+            # 只印第一份等於少講了一半。
+            transcript_file="、".join(os.path.basename(p)
+                                      for _d, p in self.transcripts),
             output_lang=self.in_lang.currentData() or lang.DEFAULT,
             source_lang=self.transcript.language if self.transcript else "",
         )
-        self.start_requested.emit(meta, self.transcript,
-                                  [d for d, _i in self.attachments])
+        self.start_requested.emit(meta, [d for d, _p in self.transcripts],
+                                  [d for d, _i in self.attachments],
+                                  [s.doc for s, _p in self.qa_sheets])

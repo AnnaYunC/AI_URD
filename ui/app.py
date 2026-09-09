@@ -256,14 +256,17 @@ class MainWindow(QMainWindow):
         return tabs
 
     # -- pipeline --------------------------------------------------------
-    def start_pipeline(self, meta: Meta, transcript, attachments=None):
+    def start_pipeline(self, meta: Meta, transcript, attachments=None, qa_docs=None):
+        """`transcript` 可以是一份，也可以是一串（第二輪訪談）——
+        收斂的動作在 `PipelineWorker` 裡做，這裡只是把使用者選的東西轉交。"""
         self.processing.reset()
         self._goto(PAGE_PROCESSING)
 
         provider = build_provider(self.provider_kind)
         self.thread = QThread(self)
         self.worker = PipelineWorker(meta, transcript, provider,
-                                     attachments=attachments or [])
+                                     attachments=attachments or [],
+                                     qa_docs=qa_docs or [])
         self.worker.moveToThread(self.thread)
 
         self.thread.started.connect(self.worker.run)
@@ -350,10 +353,13 @@ class MainWindow(QMainWindow):
         if not self.project:
             return 0
         doc = self.project.doc
+        # Upload 頁靠它把回填的追問表對回「這一題本來要補哪一欄」。
+        # 沒有也不影響讀取，只是少了本地的落點對照（見 core/qa.py）。
+        self.upload.prev_doc = doc
         failed = 0
         for name, fn in (
                 ("AI Analysis", lambda: self.tab_analysis.set_document(doc)),
-                ("URD", lambda: self.tab_urd.set_document(doc, self.project.transcript)),
+                ("URD", lambda: self.tab_urd.set_document(doc, self.project.docs())),
                 ("Transcript", lambda: self.tab_transcript.set_data(self.project.transcript, doc)),
                 ("Export", lambda: self.tab_export.set_project(self.project))):
             try:

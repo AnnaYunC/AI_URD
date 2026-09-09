@@ -1,0 +1,740 @@
+"""證據集自足性驗收：**一份 `.urdproj` 打得開就查得回每一則引文的原文。**
+
+用法（在 urd_studio/ 根目錄）：
+    QT_QPA_PLATFORM=offscreen python tools/uitest_sources.py
+
+守的是鐵則 13 的後半句 ——「一份 URD ＝ 一次執行 ＝ **一組自足的證據集**」。
+
+這一支存在的理由是一個潛伏很久、而且完全不拋錯的洞（2026-09-09 發現）：
+
+* `Project` 只存得下**一份**逐字稿，參考附件的正典文字**根本沒有寫進
+  `.urdproj`**。所以存檔再開啟之後，一則標著 `D1-0042` 的引文已經沒有
+  原文可以對回去了 —— 那份檔案並沒有兌現「自足」兩個字。
+* `TranscriptDoc.to_dict()` 走 `asdict()`，所以 `kind` 與 `source_id`
+  一直有寫出去，但 `from_dict()` **漏了讀回來**。單一逐字稿的年代那兩個值
+  剛好都是 `interview` / `T1`，於是完全看不出來；一旦同一份專案檔裡有
+  兩份以上的來源，佐證就會靜默掛到別的來源上。
+
+兩件事的共同點跟這個專案其他的坑一樣：**程式一切正常、畫面看起來也正常**，
+只是某個功能安靜地不見了。所以只能靠工具攔。
+
+每一條檢查都做過負向控制（把修好的地方改回壞掉的樣子，確認它真的會叫）。
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
+
+FAILED = []
+
+
+def check(ok: bool, what: str, detail: str = ""):
+    if ok:
+        print("  OK  %s" % what)
+    else:
+        FAILED.append(what)
+        print("  NG  %s%s" % (what, ("　—— " + detail) if detail else ""))
+
+
+# 與 `tools/uitest_attachment.py` 用同一份 fixture，而它的行號與
+# `ai/mockdata.py` 的附件佐證（D1-0008 / D1-0014）對齊 —— 換一份更短的
+# 會讓那些引用落在檔案外面，測到的就不是「查不查得回原文」而是
+# 「fixture 夠不夠長」。踩過一次，記在這裡。
+MD_DOC = """# Offer 核准作業辦法
+
+招募專員填寫 Offer 申請單並附上薪資試算表。
+用人主管應於三個工作天內完成核准。
+
+| 姓名 | 員工編號 | 分機 | 角色 | 權責 |
+| --- | --- | --- | --- | --- |
+| 陳彥廷 | A123456 | 2317 | 招募專員 | 填寫申請單 |
+| 林小美 | A123457 | 2318 | HR 薪酬 | 複核薪資級距 |
+| 王大明 | A123458 | 2319 | 用人主管 | 核准 |
+
+薪資相關欄位僅限 HR 薪酬與用人主管檢視。
+核准紀錄應保存五年，供內部稽核查閱。
+"""
+
+
+# --------------------------------------------------------------------------
+def _sample_project(tmp: str):
+    """做一份「一份逐字稿 ＋ 一份附件」的專案，兩邊都有真的行號。"""
+    from core import attachment as A, transcript as tr
+    from core.project import Project
+
+    md = os.path.join(tmp, "sop.md")
+    open(md, "w", encoding="utf-8").write(MD_DOC)
+    att, _info = A.parse_file(md, "D1")
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    return Project(transcript=t, others=[att]), t, att
+
+
+def test_roundtrip():
+    """存檔再開啟，每一份來源的原文都還在，而且掛在正確的 source_id 上。"""
+    print("\n[.urdproj 往返]")
+    from core.project import Project
+
+    tmp = tempfile.mkdtemp(prefix="urd_src_")
+    try:
+        p, t, att = _sample_project(tmp)
+        ref = att.lines[0].ref
+        check(ref.startswith("D1-"), "附件的行號自帶來源前綴", ref)
+
+        path = os.path.join(tmp, "x.urdproj")
+        p.save(path)
+        q = Project.load(path)
+
+        check(sorted(q.docs()) == ["D1", "T1"],
+              "docs() 涵蓋每一份來源",
+              "實際：%s" % sorted(q.docs()))
+        check(len(q.others) == 1 and q.others[0].lines,
+              "附件的正典文字真的存進了 .urdproj",
+              "少了它，重新開啟之後 D1-xxxx 的引文就對不回原文")
+        check(q.others[0].kind == "document" and q.others[0].source_id == "D1",
+              "kind 與 source_id 讀得回來",
+              "實際：kind=%s source_id=%s" % (q.others[0].kind, q.others[0].source_id))
+        line = q.docs().get("D1").line(ref)
+        check(line is not None and line.text == att.lines[0].text,
+              "用行號查得回附件的原文")
+        check(len(q.transcript.lines) == len(t.lines),
+              "主逐字稿不受影響（欄位名沒動，舊呼叫端一行都不用改）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_negative_control():
+    """把 from_dict 改回「不讀 kind/source_id」，上面那條檢查必須會叫。
+
+    這一段是**負向控制**，不是額外功能。這類 bug 不拋錯，所以一支寫錯的
+    驗收工具會永遠通過 —— 那比沒有工具更危險。
+    """
+    print("\n[負向控制]")
+    from core import transcript as tr
+    from core.project import Project
+
+    tmp = tempfile.mkdtemp(prefix="urd_src_neg_")
+    orig = tr.TranscriptDoc.from_dict
+    try:
+        p, _t, _att = _sample_project(tmp)
+        path = os.path.join(tmp, "x.urdproj")
+        p.save(path)
+
+        def broken(d):
+            doc = orig(d)
+            doc.kind, doc.source_id = "interview", "T1"     # 修好之前的行為
+            return doc
+
+        tr.TranscriptDoc.from_dict = staticmethod(broken)
+        q = Project.load(path)
+        # 壞掉的版本會把附件也當成 T1，於是 docs() 只剩一個 key，
+        # 而附件的引文就查不到原文了。
+        check(sorted(q.docs()) != ["D1", "T1"],
+              "負向控制：不讀回 source_id 時，docs() 會少一份來源",
+              "如果這條沒叫，代表 test_roundtrip 的檢查是假的")
+    finally:
+        tr.TranscriptDoc.from_dict = staticmethod(orig)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_legacy_project():
+    """舊的 .urdproj 沒有 `others` 鍵，必須照樣讀得開、行為不變。"""
+    print("\n[舊專案檔相容]")
+    import json
+    from core.project import Project
+
+    tmp = tempfile.mkdtemp(prefix="urd_src_old_")
+    try:
+        p, _t, _att = _sample_project(tmp)
+        path = os.path.join(tmp, "old.urdproj")
+        p.save(path)
+        d = json.load(open(path, encoding="utf-8"))
+        d.pop("others", None)                              # 模擬 2026-09-09 之前的檔
+        json.dump(d, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+
+        q = Project.load(path)
+        check(q.others == [], "沒有 others 鍵時讀成空的，不拋例外")
+        check(sorted(q.docs()) == ["T1"], "舊檔的行為與改動前完全相同")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_engine_persists_sources():
+    """跑完一條真的 pipeline，附件的正典文字要跟著存進專案檔。"""
+    print("\n[pipeline 落檔]")
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import attachment as A, transcript as tr
+    from core.project import Project
+    from core.schema import Meta
+
+    tmp = tempfile.mkdtemp(prefix="urd_src_eng_")
+    try:
+        md = os.path.join(tmp, "sop.md")
+        open(md, "w", encoding="utf-8").write(MD_DOC)
+        att, _ = A.parse_file(md, "D1")
+        t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+
+        box = {}
+        w = PipelineWorker(Meta(title="來源持久化"), t, MockProvider(delay=0),
+                           attachments=[att])
+        w.terms_proposed.connect(w.set_terms)
+        w.finished.connect(lambda p: box.__setitem__("p", p))
+        w.failed.connect(lambda m: box.__setitem__("e", m))
+        w.run()
+        if "p" not in box:
+            check(False, "帶附件跑得完整條 pipeline", box.get("e", ""))
+            return
+        p = box["p"]
+        check(sorted(p.docs()) == ["D1", "T1"],
+              "跑完的 Project 帶著全部來源")
+        check(os.path.exists(p.path or ""), "專案檔有落地")
+
+        q = Project.load(p.path)
+        docev = [e for f in q.doc.fields.values() for e in f.evidence
+                 if e.source_id != "T1"]
+        check(bool(docev), "最終文件裡真的有文件佐證")
+        # **只要求通過本地比對的那些查得回原文。** 「查無此句」本來就查不到，
+        # 那是它的定義（§4.2a）—— 把它們一起要求，測到的就不是持久化，
+        # 而是 mock 資料的行號準不準。
+        cited = [e for e in docev if e.verified]
+        resolved = [e for e in cited
+                    if (q.docs().get(e.source_id) is not None
+                        and q.docs()[e.source_id].line(e.line_ref) is not None)]
+        check(bool(cited), "文件佐證裡有通過本地比對的")
+        check(len(resolved) == len(cited),
+              "重新開啟之後，每一則成立的文件佐證都查得回原文",
+              "%d / %d 查得到" % (len(resolved), len(cited)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_evidence_panel_resolves_all_sources():
+    """佐證面板的「查無此句」要貼得出原文 —— 附件的行號也要查得到。
+
+    以前 `_line_text()` 只查訪談逐字稿，附件的引用永遠貼不出原文，
+    而那正是使用者要判斷「這則引用能不能信」時最需要看到的東西。
+    """
+    print("\n[佐證面板回查原文]")
+    from PyQt5.QtWidgets import QApplication
+    from core import attachment as A, transcript as tr
+    from ui import theme as T
+    from ui.tab_urd import EvidencePanel, as_docs
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setPalette(T.palette())                # 每個建立 QApplication 的地方都要設
+
+    tmp = tempfile.mkdtemp(prefix="urd_src_ui_")
+    try:
+        md = os.path.join(tmp, "sop.md")
+        open(md, "w", encoding="utf-8").write(MD_DOC)
+        att, _ = A.parse_file(md, "D1")
+        t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+
+        panel = EvidencePanel()
+        panel.set_document(None, {"T1": t, "D1": att})
+        check(bool(panel._line_text(att.lines[0].ref)),
+              "附件的行號查得到原文",
+              "傳進去的是 Project.docs()，不再只有逐字稿")
+        check(bool(panel._line_text(t.lines[0].ref)),
+              "逐字稿的行號照樣查得到（沒有為了新功能弄壞舊的）")
+        check(panel._line_text("D9-9999") == "",
+              "查不到就回空字串，不硬湊")
+
+        # 只傳單一逐字稿的舊寫法也要收得下 —— 傳錯型別不會拋錯，
+        # 只會讓這個功能安靜消失，所以在入口收斂一次。
+        panel2 = EvidencePanel()
+        panel2.set_document(None, t)
+        check(bool(panel2._line_text(t.lines[0].ref)),
+              "只傳一份逐字稿的舊呼叫法仍然有效")
+        check(as_docs(None) == {} and as_docs(t) == {"T1": t},
+              "as_docs() 收斂三種輸入")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_assign_source():
+    """行號的來源前綴：T1 保持裸行號，T2 以後才加前綴。"""
+    print("\n[來源代號與行號]")
+    from core import transcript as tr
+    from core.schema import source_of_ref
+
+    t1 = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    t2 = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+
+    tr.assign_source(t1, "T1")
+    tr.assign_source(t2, "T2")
+
+    check(t1.lines[0].ref == "L0001",
+          "T1 保持裸行號 L0001",
+          "加前綴會把所有既有的 .urdproj、mockdata 與提示詞範例一次切斷")
+    check(t2.lines[0].ref == "T2-0001", "T2 的行號帶前綴", t2.lines[0].ref)
+    check(source_of_ref(t1.lines[5].ref) == "T1"
+          and source_of_ref(t2.lines[5].ref) == "T2",
+          "兩種行號都還原得回正確的來源")
+    check(len({l.ref for l in t1.lines} & {l.ref for l in t2.lines}) == 0,
+          "兩份逐字稿的行號完全不重疊",
+          "撞號的話兩份不同的文字共用一組行號，佐證會指到錯的那一份")
+
+
+def test_multi_transcript_pipeline():
+    """兩份逐字稿跑同一條 pipeline：來源、輪次、落檔都要對。"""
+    print("\n[多份逐字稿]")
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.project import Project
+    from core.schema import Meta
+
+    t1 = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    t2 = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    t2.filename = "round2.txt"
+    t2.round_no = 2
+
+    w = PipelineWorker(Meta(title="第二輪"), [t1, t2], MockProvider(delay=0))
+    check([t.source_id for t in w.transcripts] == ["T1", "T2"],
+          "來源代號由 engine 權威指派",
+          "第二輪是新解析出來的，source_id 預設也是 T1 —— 不重新指派就會撞號")
+    check(len(w.all_chunks()) == len(t1.chunks()) + len(t2.chunks()),
+          "兩份的 chunk 都進了 Extract")
+    check(sorted(w.docs) == ["T1", "T2"], "驗證用的正典文字兩份都在")
+
+    box = {}
+    w.terms_proposed.connect(w.set_terms)
+    w.finished.connect(lambda p: box.__setitem__("p", p))
+    w.failed.connect(lambda m: box.__setitem__("e", m))
+    w.run()
+    if "p" not in box:
+        check(False, "兩份逐字稿跑得完整條 pipeline", box.get("e", ""))
+        return
+    p = box["p"]
+    ids = [s.id for s in p.doc.sources]
+    check(ids == ["T1", "T2"], "sources 兩份都記錄了", "實際：%s" % ids)
+    rounds = {s.id: s.round_no for s in p.doc.sources}
+    check(rounds == {"T1": 1, "T2": 2}, "輪次跟著記下來", "實際：%s" % rounds)
+    check(sorted(p.docs()) == ["T1", "T2"], "跑完的 Project 帶著兩份正典文字")
+
+    q = Project.load(p.path)
+    check(sorted(q.docs()) == ["T1", "T2"], "存檔再開啟，兩份都還在")
+    check(q.docs()["T2"].line("T2-0001") is not None,
+          "第二輪的行號查得回原文")
+    kinds = {s.id: s.kind for s in q.doc.sources}
+    check(set(kinds.values()) == {"interview"},
+          "兩份都是 interview —— 輪次不改變 kind，也就不影響任何判定")
+
+
+def test_round_is_label_only():
+    """輪次只是標籤：它不可以改變完整度或「未經訪談確認」的判定。
+
+    這條看起來像廢話，但它守的正是 §11.6 的底線 —— 一旦有人把
+    「第二輪」拿來當成某種加權或降級的依據，`n/n Sections Filled`
+    就會變成一個沒有人算得出來的數字。
+    """
+    print("\n[輪次只是標籤]")
+    from core import completeness as C
+    from core.schema import Meta, Source, URDDocument
+
+    doc = URDDocument.blank(Meta(title="X"))
+    doc.sources = [Source(id="T1", kind="interview", title="r1.txt", round_no=1)]
+    before = C.compute(doc)
+    doc.sources.append(Source(id="T2", kind="interview", title="r2.txt", round_no=2))
+    after = C.compute(doc)
+    check((before.sections_filled, before.unconfirmed, before.extracted)
+          == (after.sections_filled, after.unconfirmed, after.extracted),
+          "多一輪訪談不會改變完整度統計")
+    check(doc.source("T2").is_interview,
+          "第二輪照樣是 interview，能單獨支撐一條需求")
+
+
+def test_terms_sample_is_shared():
+    """詞表樣本的額度要分給每一份逐字稿。
+
+    第二輪是另一次錄音，有它自己的新誤植。全部接起來再截斷的話，
+    第一輪夠長就會把第二輪整個擠掉，而且不會有任何訊號。
+    """
+    print("\n[詞表樣本]")
+    from ai.engine import PipelineWorker, TERMS_SAMPLE_CHARS
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+
+    t1 = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    t2 = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    t2.lines[0].text = "獨有的第二輪句子ZZZ"
+
+    w = PipelineWorker(Meta(), [t1, t2], MockProvider(delay=0))
+    sample = w._terms_sample()
+    check("獨有的第二輪句子ZZZ" in sample,
+          "第二輪的內容有出現在送給 AI 的樣本裡")
+    check(len(sample) <= TERMS_SAMPLE_CHARS + 64,
+          "樣本總長度仍在預算內", "實際 %d 字" % len(sample))
+
+
+def test_upload_page_multi():
+    """Upload 頁收得下多份逐字稿，而且輪次是**看得見、改得動**的。"""
+    print("\n[Upload 頁]")
+    from PyQt5.QtWidgets import QApplication, QComboBox
+    from ui import theme as T
+    from ui.w_upload import UploadPage
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setPalette(T.palette())
+
+    sample = os.path.join(ROOT, "samples", "sample_transcript.txt")
+    sample_en = os.path.join(ROOT, "samples", "sample_transcript_en.txt")
+
+    page = UploadPage()
+    check(page.transcript is None, "一開始沒有逐字稿")
+    page._load_file(sample)
+    check(len(page.transcripts) == 1 and page.transcript is not None,
+          "載入第一份")
+    # **用 isHidden() 不是 isVisible()。** 後者會受祖先影響 —— 這一頁根本
+    # 沒有 show() 過，isVisible() 對每一個子 widget 都回 False，寫成
+    # `not drop.isVisible()` 就變成一條永遠通過的檢查（§6.4 踩過同一個坑）。
+    check(page.drop.isHidden(), "投放區在有檔之後收起")
+    check(not page.btn_add_tr.isHidden(), "「再加一份」在有檔之後才出現")
+    combos1 = page.tr_box.itemAt(0).widget().findChildren(QComboBox)
+    check(not combos1,
+          "只有一份時不顯示輪次下拉",
+          "單一逐字稿沒有「第幾輪」的問題，多一個下拉只是噪音")
+
+    est1 = page.estimate.text()
+    page._load_file(sample_en)
+    check(len(page.transcripts) == 2, "載入第二份")
+    check(page.estimate.text() != est1,
+          "預估跟著兩份一起變",
+          "只算第一份的話，加了第二輪畫面上的數字會原地不動")
+    check(page._load_file(sample) is None and len(page.transcripts) == 2,
+          "同一個檔案不會被加兩次")
+
+    row0 = page.tr_box.itemAt(0).widget()
+    combos = row0.findChildren(QComboBox)
+    check(bool(combos), "兩份以上時每一列都有輪次下拉")
+    if combos:
+        cb = combos[0]
+        cb.setCurrentIndex(1)                       # 第 2 輪
+        check(page.transcripts[0][0].round_no == 2,
+              "改下拉真的寫回資料，不是只有畫面在動")
+
+    # 移除之後不可以留下孤兒狀態
+    page._remove_transcript(page.transcripts[0][1])
+    check(len(page.transcripts) == 1, "移除得掉")
+    check(page.path == page.transcripts[0][1],
+          "移除第一份之後 path 跟著換，不會指向已經不在清單裡的檔案")
+    page._clear_file()
+    check(page.transcripts == [] and page.transcript is None, "全部清得掉")
+    check(page.estimate.text() == "尚未選擇逐字稿" or "尚未" in page.estimate.text(),
+          "清空之後預估也回到初始狀態")
+
+
+def _mock_round1():
+    """跑一次 mock pipeline 拿到一份 R1 的 URD。"""
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    box = {}
+    w = PipelineWorker(Meta(title="第一輪"), t, MockProvider(delay=0))
+    w.terms_proposed.connect(w.set_terms)
+    w.finished.connect(lambda p: box.__setitem__("p", p))
+    w.failed.connect(lambda m: box.__setitem__("e", m))
+    w.run()
+    return box.get("p"), t
+
+
+def _fill(md: str, answer: str = "一個月大約 30 件，尖峰 50 件",
+          who: str = "林小美", only_first: int = 0) -> str:
+    """模擬使用者填答案：在表格的「答案」欄寫字。"""
+    out, n = [], 0
+    for ln in md.splitlines():
+        # `| Q-ID |` 是表頭，不是題目 —— 每個面向各有一份。
+        if ln.startswith("| Q-") and not ln.startswith("| Q-ID"):
+            n += 1
+            if not only_first or n <= only_first:
+                c = ln.split("|")
+                c[4] = " %s " % answer
+                c[5] = " %s " % who
+                ln = "|".join(c)
+        out.append(ln)
+    return "\n".join(out)
+
+
+def test_qa_sheet_numbering():
+    """追問表的編號必須跟畫面上的大綱**完全一致**。"""
+    print("\n[追問表編號]")
+    from export import render
+
+    p, _t = _mock_round1()
+    if p is None:
+        check(False, "跑得完 R1")
+        return
+    doc = p.doc
+    qs = render.outline_questions(doc)
+    check(bool(qs), "產得出題目")
+    check([q["qid"] for q in qs] == ["Q-%02d" % n for n in range(1, len(qs) + 1)],
+          "編號連續且從 Q-01 開始")
+    check(len(render.outline_questions(doc)) == len(qs)
+          and [q["qid"] for q in render.outline_questions(doc)]
+          == [q["qid"] for q in qs],
+          "同一份 URD 連跑兩次，編號完全一樣",
+          "編號會飄的話，使用者手上那份表格就對不回來了")
+
+    outline = render.to_outline_markdown(doc)
+    sheet = render.to_qa_sheet_markdown(doc)
+    for q in qs:
+        if q["qid"] not in outline or q["qid"] not in sheet:
+            check(False, "每一題的編號在大綱與追問表都印得出來", q["qid"])
+            break
+    else:
+        check(True, "每一題的編號在大綱與追問表都印得出來")
+    check(render.QA_SHEET_HINT in sheet, "追問表寫了填法")
+    check("| Q-ID | 問題 | 會補進 | 答案 | 回答人 |" in sheet,
+          "追問表是可以直接填的表格")
+
+
+def test_qa_roundtrip():
+    """匯出 -> 填答案 -> 讀回來。"""
+    print("\n[追問表往返]")
+    from core import qa
+    from export import render
+
+    p, _t = _mock_round1()
+    if p is None:
+        check(False, "跑得完 R1")
+        return
+    doc = p.doc
+    tmp = tempfile.mkdtemp(prefix="urd_qa_")
+    try:
+        total = len(render.outline_questions(doc))
+        path = os.path.join(tmp, "qa.md")
+        open(path, "w", encoding="utf-8").write(
+            _fill(render.to_qa_sheet_markdown(doc), only_first=2))
+        sheet = qa.parse_file(path, "Q1", field_map=qa.field_map_of(doc))
+
+        check(len(sheet.items) == total, "每一題都讀得回來",
+              "%d / %d" % (len(sheet.items), total))
+        check(len(sheet.answered) == 2, "只有填了答案的算作已回答",
+              "實際 %d" % len(sheet.answered))
+        check(len(sheet.doc.lines) == 2,
+              "沒有答案的題目**不會**變成正典文字",
+              "空白題目寫成一行的話，AI 會把問題本身當成事實擷取出來")
+        check(sheet.doc.kind == "qa" and sheet.doc.source_id == "Q1",
+              "產出的正典文字掛在 Q1 上")
+        check(sheet.doc.lines[0].ref == "Q1-0001", "行號帶 Q1 前綴")
+        check("Q-01" in sheet.doc.lines[0].text,
+              "編號留在行內文字裡，引用時看得到出處")
+        check(sheet.doc.lines[0].speaker == "林小美",
+              "回答人變成 speaker，追溯鏈不缺人")
+        check(qa.closure(sheet, doc) == (2, total),
+              "closure 本地算得出「上一輪 N 題、這一輪回了 M 題」",
+              "實際 %s" % (qa.closure(sheet, doc),))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_qa_parsing_edge_cases():
+    """解析的邊角：跳脫的直線、CSV、少一欄、完全沒答案。"""
+    print("\n[追問表解析]")
+    from core import qa
+
+    tmp = tempfile.mkdtemp(prefix="urd_qa_edge_")
+    try:
+        md = ("| Q-ID | 問題 | 會補進 | 答案 | 回答人 |\n"
+              "|---|---|---|---|---|\n"
+              "| Q-01 | 核准層級 A \\| B 怎麼分？ | roles | 兩層 | 王大明 |\n"
+              "| Q-02 | 一個月幾件？ | kpi | | |\n")
+        p1 = os.path.join(tmp, "a.md")
+        open(p1, "w", encoding="utf-8").write(md)
+        s1 = qa.parse_file(p1, "Q1")
+        check(len(s1.items) == 2 and len(s1.answered) == 1, "表頭與分隔列不會被當成題目")
+        check("A | B" in s1.items[0].question,
+              "跳脫過的直線還原成字面的直線，不會留下反斜線",
+              s1.items[0].question)
+
+        csv = "Q-01,一個月幾件？,kpi,30 件,林小美\n"
+        p2 = os.path.join(tmp, "b.csv")
+        open(p2, "w", encoding="utf-8").write(csv)
+        s2 = qa.parse_file(p2, "Q1")
+        check(len(s2.answered) == 1, "從 Excel 另存的 CSV 也讀得懂")
+
+        # 使用者刪掉「會補進」那一欄（對填表的人沒用）
+        short = "| Q-01 | 一個月幾件？ | 30 件 |\n"
+        p3 = os.path.join(tmp, "c.md")
+        open(p3, "w", encoding="utf-8").write(short)
+        s3 = qa.parse_file(p3, "Q1")
+        check(len(s3.answered) == 1, "少一欄也讀得懂（使用者常把不需要的欄刪掉）")
+
+        p4 = os.path.join(tmp, "d.md")
+        open(p4, "w", encoding="utf-8").write(
+            "| Q-01 | 一個月幾件？ | kpi | | |\n")
+        s4 = qa.parse_file(p4, "Q1")
+        check(s4.answered == [] and s4.doc is not None and not s4.doc.lines,
+              "一題都沒填時產出空的正典文字，不拋例外")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_qa_is_interview_grade():
+    """追問表算訪談級佐證 —— 但顯示上必須看得出它是追問表。"""
+    print("\n[追問表的來源等級]")
+    from core.schema import (SRC_KIND_DOCUMENT, SRC_KIND_QA, Evidence, Meta,
+                             Source, URDDocument)
+
+    doc = URDDocument.blank(Meta(title="X"))
+    doc.sources = [Source(id="Q1", kind=SRC_KIND_QA, title="qa.md"),
+                   Source(id="D1", kind=SRC_KIND_DOCUMENT, title="sop.md")]
+    ev_qa = [Evidence(source_id="Q1", line_ref="Q1-0001", quote="兩層")]
+    ev_doc = [Evidence(source_id="D1", line_ref="D1-0001", quote="規定")]
+    check(not doc.is_document_only(ev_qa),
+          "有人回答過的欄位不會被標成「未經訪談確認」",
+          "把追問表當文件是反過來說謊 —— 那些答案確實是人回答的")
+    check(doc.is_document_only(ev_doc), "純文件佐證照樣標未經訪談確認")
+    check(doc.has_interview(), "只有追問表也算「有人講過」")
+    check(doc.source("Q1").kind_label == "追問表"
+          and doc.source("D1").kind_label == "參考文件",
+          "三種來源在畫面與匯出上看得出差別",
+          "追問表沒有語境、沒有發言者輪替，讀的人有權知道是寫的還是說的")
+
+
+def test_qa_pipeline_round2():
+    """Round 2：R1 逐字稿 ＋ 回填的追問表，跑同一條 pipeline。"""
+    print("\n[Round 2 全流程]")
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import qa
+    from core.project import Project
+    from core.schema import Meta
+    from export import render
+
+    p1, t = _mock_round1()
+    if p1 is None:
+        check(False, "跑得完 R1")
+        return
+    tmp = tempfile.mkdtemp(prefix="urd_r2_")
+    try:
+        path = os.path.join(tmp, "qa.md")
+        open(path, "w", encoding="utf-8").write(
+            _fill(render.to_qa_sheet_markdown(p1.doc)))
+        sheet = qa.parse_file(path, "Q1", field_map=qa.field_map_of(p1.doc))
+
+        box = {}
+        w = PipelineWorker(Meta(title="第二輪"), [t], MockProvider(delay=0),
+                           qa_docs=[sheet.doc])
+        w.terms_proposed.connect(w.set_terms)
+        w.finished.connect(lambda p: box.__setitem__("p", p))
+        w.failed.connect(lambda m: box.__setitem__("e", m))
+        w.run()
+        if "p" not in box:
+            check(False, "第二輪跑得完", box.get("e", ""))
+            return
+        p2 = box["p"]
+        kinds = {s.id: s.kind for s in p2.doc.sources}
+        check(kinds == {"T1": "interview", "Q1": "qa"},
+              "來源分成逐字稿與追問表兩種", "實際：%s" % kinds)
+        check(sorted(p2.docs()) == ["Q1", "T1"], "兩份正典文字都在")
+        check(p2.doc.has_interview(), "第二輪照樣是正式 URD，不是草稿")
+
+        q = Project.load(p2.path)
+        check(q.docs().get("Q1") is not None
+              and q.docs()["Q1"].line("Q1-0001") is not None,
+              "存檔再開啟，追問表的行號查得回原文")
+        check(q.doc.source("Q1").kind == "qa",
+              "kind 存得住，重開之後仍然標示成追問表")
+        md = render.to_outline_markdown(q.doc)
+        check("追問表" in md, "匯出的來源附錄標明哪一份是追問表")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_upload_page_qa():
+    """Upload 頁收得下追問表，而且擋得住一題都沒填的表。"""
+    print("\n[Upload 頁的追問表]")
+    from PyQt5.QtWidgets import QApplication
+    from core import qa
+    from export import render
+    from ui import theme as T
+    from ui.w_upload import UploadPage
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setPalette(T.palette())
+
+    p1, _t = _mock_round1()
+    if p1 is None:
+        check(False, "跑得完 R1")
+        return
+    tmp = tempfile.mkdtemp(prefix="urd_up_qa_")
+    try:
+        blank = os.path.join(tmp, "blank.md")
+        open(blank, "w", encoding="utf-8").write(render.to_qa_sheet_markdown(p1.doc))
+        filled = os.path.join(tmp, "filled.md")
+        open(filled, "w", encoding="utf-8").write(
+            _fill(render.to_qa_sheet_markdown(p1.doc)))
+
+        page = UploadPage()
+        page.prev_doc = p1.doc
+        page._add_qa(blank)
+        check(page.qa_sheets == [], "一題都沒填的追問表會被擋下來")
+        check(not page.file_err.isHidden(),
+              "而且說得出為什麼，不是安靜地什麼都沒發生")
+
+        page._add_qa(filled)
+        check(len(page.qa_sheets) == 1, "填過的追問表加得進來")
+        check(page.qa_sheets[0][0].source_id == "Q1", "第一份是 Q1")
+        check(page._qa_field_map(), "有上一輪的 URD 時算得出 Q-ID 對欄位的表")
+
+        page.in_name.setText("陳彥廷")
+        page._refresh()
+        check(page.btn_start.isEnabled(),
+              "只有追問表也跑得起來",
+              "第二輪常常就是把問題 email 出去請對方書面回覆")
+        check("追問表" in page.estimate.text(),
+              "而且畫面上講清楚人的說法來自追問表")
+
+        page2 = UploadPage()                     # 沒有上一輪也要收得下
+        page2._add_qa(filled)
+        check(len(page2.qa_sheets) == 1,
+              "拿不到上一輪的 URD 時照樣讀得進來",
+              "使用者可能換了電腦、或手上只剩那份表格 —— 不能整份拒收")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main() -> int:
+    test_roundtrip()
+    test_negative_control()
+    test_legacy_project()
+    test_engine_persists_sources()
+    test_evidence_panel_resolves_all_sources()
+    test_assign_source()
+    test_multi_transcript_pipeline()
+    test_round_is_label_only()
+    test_terms_sample_is_shared()
+    test_upload_page_multi()
+    test_qa_sheet_numbering()
+    test_qa_roundtrip()
+    test_qa_parsing_edge_cases()
+    test_qa_is_interview_grade()
+    test_qa_pipeline_round2()
+    test_upload_page_qa()
+    print()
+    if FAILED:
+        print("失敗 %d 項：" % len(FAILED))
+        for f in FAILED:
+            print("  -", f)
+        return 1
+    print("證據集自足性全部通過")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -546,6 +546,126 @@ def outline_gaps(doc: URDDocument) -> List[dict]:
     return out
 
 
+def outline_questions(doc: URDDocument) -> List[dict]:
+    """訪談大綱的**每一題**，依面向排好並掛上穩定編號 `Q-01`、`Q-02`…
+
+    回傳 [{qid, aspect, kind, question, why, section, field_key}]，
+    kind ∈ gap（本地算出的必問）| ai（AI 建議追問）。
+
+    **為什麼要編號**：編號是「問完之後把答案帶回來」唯一不需要 AI 的接法。
+    追問表匯出時印 `Q-03`，使用者填完丟回來，`core/qa.py` 靠這個編號就知道
+    這個答案是為了補哪一欄（`field_key`）—— 純本地查表，同一份輸入跑幾次
+    都一樣（鐵則 6）。沒有它的話，答案要落到哪一欄就只能問 AI，而那正是
+    這個工具最不該交給 AI 的一類判斷。
+
+    **編號的穩定範圍是「這一份 URD」**，不是跨執行。缺口一旦補上，下一次
+    產生的清單本來就不同 —— 追問表屬於它被匯出的那一輪，不會、也不應該
+    跨輪沿用。
+    """
+    from core import aspect as asp
+    sc = asp.scheme()
+
+    by_aspect: dict = {}
+    for g in outline_gaps(doc):
+        by_aspect.setdefault(g.get("aspect") or asp.OTHER, []).append(("gap", g))
+    for st in doc.analysis.strategy:
+        key = asp.normalize(getattr(st, "aspect", "") or "")
+        if key == asp.OTHER and st.section:
+            key = asp.of_field("", st.section)
+        by_aspect.setdefault(key, []).append(("ai", st))
+
+    out: List[dict] = []
+    for a in sc.aspects:
+        rows = by_aspect.get(a.key) or []
+        # 同一個面向裡先列必問再列建議，與 `to_outline_markdown()` 一致。
+        # 兩邊順序不同的話，畫面上的 Q-05 會對到追問表的另一題。
+        for kind in ("gap", "ai"):
+            for k, item in rows:
+                if k != kind:
+                    continue
+                if kind == "gap":
+                    out.append({
+                        "qid": "", "aspect": a.key, "aspect_label": a.label,
+                        "kind": "gap",
+                        "question": item["field"], "why": item["why"],
+                        "section": item["section"],
+                        "field_key": item.get("field_key", ""),
+                        "gap_kind": item["kind"]})
+                else:
+                    out.append({
+                        "qid": "", "aspect": a.key, "aspect_label": a.label,
+                        "kind": "ai",
+                        "question": item.question, "why": item.rationale or "",
+                        "section": item.section or "", "field_key": "",
+                        "gap_kind": ""})
+    for n, q in enumerate(out, 1):
+        q["qid"] = "Q-%02d" % n
+    return out
+
+
+QA_SHEET_HINT = "只填「答案」欄。不要改動 Q-ID，它是答案對回欄位的唯一依據。"
+
+
+def to_qa_sheet_markdown(doc: URDDocument) -> str:
+    """可回填的**追問表**：把訪談大綱變成一份帶編號、能填答案的表格。
+
+    這是 Round 2 的入口。以前的大綱是一條死路 —— AI 列出「必問 12 項」，
+    使用者帶去問完，回來的答案**沒有任何機制接得回去**，只能自己看著
+    逐字稿重打一遍。有了編號的表格之後：帶去會議室填、或直接 email 給
+    對方填，填完丟回 Upload 頁，它就成為這一輪的一份正典來源，答案跟
+    逐字稿裡的每一句話一樣可以被引用、被本地驗證。
+
+    答案**不會**被自動塞進某個欄位（理由見 `core/qa.py`）—— 但每一題都
+    寫著它要補哪一欄，所以線索留在題目本身，人與 AI 都讀得到。
+
+    格式刻意用 Markdown 表格而不是 CSV/xlsx：使用者要能直接看、直接改、
+    貼進 Teams 或 email 也不會跑版，而 `core/qa.py` 解析它只需要標準函式庫。
+    """
+    m = doc.meta
+    qs = outline_questions(doc)
+    L = ["# 追問表 — %s" % (m.title or m.urd_id), ""]
+    L.append("> **填法**：%s" % QA_SHEET_HINT)
+    L.append("> 填完存檔，回到 URD Studio 的 Upload 頁，用「加入追問表」把這個檔案加進來。")
+    L.append("> 沒問到的題目留白就好 —— 空白會被當成「這一題還沒有答案」，不會亂猜。")
+    L.append("")
+    L.append("來源：%s　·　%s　·　%s" % (
+        "、".join(s.title for s in doc.sources) or m.transcript_file,
+        m.location, m.date))
+    L.append("")
+    if not qs:
+        L += ["_沒有待追問的項目：每個必填欄位都有訪談佐證，AI 也沒有其他建議。_", ""]
+        return "\n".join(L).rstrip() + "\n"
+
+    last = None
+    for q in qs:
+        if q["aspect_label"] != last:
+            last = q["aspect_label"]
+            L += ["", "## %s" % last, "",
+                  "| Q-ID | 問題 | 會補進 | 答案 | 回答人 |",
+                  "|---|---|---|---|---|"]
+        target = q["section"] if q["kind"] == "ai" else "%s（%s）" % (
+            q["question"], q["section"])
+        # 必問那一類的「問題」其實是欄位名，要寫成一句真的問得出口的話。
+        text = (q["question"] if q["kind"] == "ai"
+                else "請說明「%s」：%s" % (q["question"], q["why"]))
+        L.append("| %s | %s | %s | | |" % (
+            q["qid"], _cell(text), _cell(target)))
+    L += ["", "---", "",
+          "共 %d 題（必問 %d、AI 建議 %d）" % (
+              len(qs), sum(1 for q in qs if q["kind"] == "gap"),
+              sum(1 for q in qs if q["kind"] == "ai")), ""]
+    return "\n".join(L).rstrip() + "\n"
+
+
+def _cell(text: str) -> str:
+    """把文字放進 Markdown 表格的一格。
+
+    `|` 一定要跳脫，否則一個問題裡的直線會把那一列切成多欄，
+    整張表從那一行開始全部錯位 —— 而 Markdown 不會報錯，只會畫歪。
+    """
+    return " ".join(str(text or "").split()).replace("|", "\\|")
+
+
 def to_outline_markdown(doc: URDDocument) -> str:
     """訪談大綱 —— 沒有訪談時，這才是真正的主產出（§11.6）。
 
@@ -581,19 +701,17 @@ def to_outline_markdown(doc: URDDocument) -> str:
     # 先把業務目標問完、再問流程、再問權限，同一類一次問完，
     # 受訪者的思路才不會被打斷（2026-09-02 使用者說明）。
     # 每一題底下仍然標出它會補進 URD 的哪一欄 —— 問到之後才知道往哪裡填。
+    # **順序與編號一律走 `outline_questions()`。** 這裡曾經自己再排一次序，
+    # 而追問表也排一次 —— 兩份各自維護的排序遲早會分岔，屆時畫面上的
+    # Q-05 會對到追問表的另一題，而且不會有任何錯誤訊息。
     from core import aspect as asp
     sc = asp.scheme()
-
+    qs = outline_questions(doc)
     by_aspect = {}
-    for g in gaps:
-        by_aspect.setdefault(g.get("aspect") or asp.OTHER, []).append(("gap", g))
-    for st in doc.analysis.strategy:
-        key = asp.normalize(getattr(st, "aspect", "") or "")
-        if key == asp.OTHER and st.section:
-            key = asp.of_field("", st.section)
-        by_aspect.setdefault(key, []).append(("ai", st))
+    for q in qs:
+        by_aspect.setdefault(q["aspect"], []).append(q)
 
-    if not by_aspect:
+    if not qs:
         L += ["_沒有缺口：每個必填欄位都有訪談佐證，AI 也沒有其他建議。_", ""]
 
     for a in sc.aspects:
@@ -605,23 +723,24 @@ def to_outline_markdown(doc: URDDocument) -> str:
             L.append("")
             L.append("_%s_" % a.hint)
         L.append("")
-        must = [g for k, g in rows if k == "gap"]
-        ask = [st for k, st in rows if k == "ai"]
+        must = [q for q in rows if q["kind"] == "gap"]
+        ask = [q for q in rows if q["kind"] == "ai"]
         if must:
             L.append("**必問（本地計算，不是 AI 推測）**")
             L.append("")
-            for g in must:
-                mark = "只有文件佐證" if g["kind"] == "unconfirmed" else "沒有資料"
-                L.append("- [ ] **%s**（%s）— %s" % (g["field"], mark, g["section"]))
-                L.append("      _%s_" % g["why"])
+            for q in must:
+                mark = "只有文件佐證" if q["gap_kind"] == "unconfirmed" else "沒有資料"
+                L.append("- [ ] `%s` **%s**（%s）— %s"
+                         % (q["qid"], q["question"], mark, q["section"]))
+                L.append("      _%s_" % q["why"])
             L.append("")
         if ask:
             L.append("**AI 建議追問**")
             L.append("")
-            for st in ask:
-                L.append("- [ ] %s" % st.question)
-                if st.rationale:
-                    L.append("      _%s_" % st.rationale)
+            for q in ask:
+                L.append("- [ ] `%s` %s" % (q["qid"], q["question"]))
+                if q["why"]:
+                    L.append("      _%s_" % q["why"])
             L.append("")
 
     unconf = [g for g in gaps if g["kind"] == "unconfirmed"]
@@ -644,8 +763,7 @@ def to_outline_markdown(doc: URDDocument) -> str:
     if doc.sources:
         L += ["## 附錄：本次使用的來源", "", "| 代號 | 種類 | 檔名 |", "|---|---|---|"]
         for src in doc.sources:
-            L.append("| %s | %s | %s |" % (
-                src.id, "訪談逐字稿" if src.is_interview else "參考文件", src.title))
+            L.append("| %s | %s | %s |" % (src.id, src.kind_label, src.title))
         L.append("")
 
     L.append("---")

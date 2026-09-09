@@ -101,6 +101,16 @@ class Evidence:
 
 SRC_KIND_INTERVIEW = "interview"
 SRC_KIND_DOCUMENT = "document"
+# 回填的追問表：使用者拿著上一輪產出的問題清單去問人，把答案寫回同一份檔案。
+#
+# **它算訪談級的佐證，不算文件。** §11.5 的分界不是「有沒有錄音」，是
+# 認知範疇：文件告訴你「流程現在長什麼樣」，人告訴你「誰想要改成什麼」。
+# 一份被人填過的追問表，內容是後者 —— 把它當文件會讓一個真的有人回答過的
+# 欄位被標成「未經訪談確認」，那是反過來說謊。
+#
+# 但它在畫面與匯出上**必須顯示成「追問表」而不是「訪談逐字稿」**：
+# 它沒有語境、沒有發言者輪替，讀的人有權知道這句話是寫下來的還是說出來的。
+SRC_KIND_QA = "qa"
 
 
 @dataclass
@@ -114,16 +124,43 @@ class Source:
     id: str = "T1"
     kind: str = SRC_KIND_INTERVIEW
     title: str = ""
+    # 第幾輪訪談。1 = 第一次，2 = 帶著上一輪的追問清單再問一次（Round 2）。
+    # **它只是一個標籤，不改變任何判定**：哪些欄位算 filled、哪則佐證成不成立、
+    # 需求要不要標「未經訪談確認」，全部仍然只看 `kind`。輪次的用途是讓
+    # 使用者在畫面與匯出上看得出「這句話是第幾輪講的」，以及本地算得出
+    # 「這一輪補上了什麼」。
+    #
+    # 用 `round_no` 而不是 `round`：後者是 Python 內建函式，欄位名撞上去之後
+    # 方法內部要用到四捨五入時會安靜地取到欄位，那種 bug 很難查。
+    round_no: int = 1
 
     @property
     def is_interview(self) -> bool:
-        return self.kind == SRC_KIND_INTERVIEW
+        """能不能單獨支撐一條需求。追問表算 —— 理由見 `SRC_KIND_QA`。
+
+        這個名字保留成 `is_interview` 而不是改成 `is_human`，是因為外面
+        十幾處在問的就是「有沒有人講過這件事」。要分辨「說的還是寫的」
+        一律看 `kind`，不要看這個布林值。
+        """
+        return self.kind in (SRC_KIND_INTERVIEW, SRC_KIND_QA)
+
+    @property
+    def kind_label(self) -> str:
+        """畫面與匯出用的來源種類名稱。三種來源必須看得出差別。"""
+        return {SRC_KIND_INTERVIEW: "訪談逐字稿",
+                SRC_KIND_QA: "追問表",
+                SRC_KIND_DOCUMENT: "參考文件"}.get(self.kind, "參考文件")
 
     @staticmethod
     def from_dict(d: dict) -> "Source":
+        try:
+            rnd = int(d.get("round_no", 1) or 1)
+        except (TypeError, ValueError):
+            rnd = 1
         return Source(id=str(d.get("id", "T1")),
                       kind=str(d.get("kind", SRC_KIND_INTERVIEW)),
-                      title=str(d.get("title", "")))
+                      title=str(d.get("title", "")),
+                      round_no=max(1, rnd))
 
 
 def source_of_ref(ref: str) -> str:

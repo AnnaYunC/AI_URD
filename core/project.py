@@ -13,7 +13,7 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Dict, List, Optional
 
 from .schema import URDDocument
 from .transcript import TranscriptDoc
@@ -404,9 +404,36 @@ def unique_path(path: str) -> str:
 class Project:
     doc: URDDocument = field(default_factory=URDDocument.blank)
     transcript: TranscriptDoc = field(default_factory=TranscriptDoc)
+    # 這一次執行用到的**其他**正典文字：參考附件（D1、D2…）、
+    # 回填的追問表（Q1…），以及第二份以後的逐字稿（T2…）。
+    #
+    # 為什麼一定要存進專案檔：鐵則 13 說「一份 URD = 一次執行 = **一組自足的
+    # 證據集**」，而在這個欄位出現之前，`.urdproj` 只存得下一份逐字稿 ——
+    # 存檔再開啟之後，指向 `D1-0042` 的引文就再也對不回原文了。那不是
+    # 「少一個功能」，是那份檔案根本沒有兌現「自足」這兩個字。
+    #
+    # 主逐字稿沒有搬進來，是為了讓舊的 `.urdproj` 與所有讀 `project.transcript`
+    # 的呼叫端一行都不用改。要拿「全部的來源」一律走 `docs()`。
+    others: List[TranscriptDoc] = field(default_factory=list)
     path: Optional[str] = None
     run_dir: str = ""
     dirty: bool = False
+
+    # -- 證據集 -----------------------------------------------------------
+    def docs(self) -> Dict[str, TranscriptDoc]:
+        """`source_id` -> 正典文字。這是「一組自足的證據集」實際的樣子。
+
+        引文驗證、佐證面板的原文回查、Transcript 分頁的追溯落點都該走這裡，
+        不要各自去摸 `transcript` 或 `others` —— 兩套查法遲早會不一致，
+        而不一致的那一天沒有人會發現（引文只是查不到，不會拋錯）。
+        """
+        out: Dict[str, TranscriptDoc] = {}
+        if self.transcript is not None and self.transcript.lines:
+            out[self.transcript.source_id or "T1"] = self.transcript
+        for d in self.others:
+            if d is not None:
+                out[d.source_id or "?"] = d
+        return out
 
     # -- I/O -------------------------------------------------------------
     def to_dict(self) -> dict:
@@ -420,6 +447,7 @@ class Project:
             # 改成 None 會在四個分頁各炸一次。
             "transcript": (self.transcript.to_dict() if self.transcript
                            else TranscriptDoc().to_dict()),
+            "others": [d.to_dict() for d in self.others if d is not None],
         }
 
     def default_filename(self) -> str:
@@ -451,6 +479,9 @@ class Project:
         p = Project(
             doc=URDDocument.from_dict(d.get("document", {})),
             transcript=TranscriptDoc.from_dict(d.get("transcript", {})),
+            # 舊的 .urdproj 沒有這個鍵，讀回來就是空的 —— 行為與改動前完全
+            # 相同（附件的原文本來就沒存過），不會壞掉，只是仍然查不到。
+            others=[TranscriptDoc.from_dict(x) for x in d.get("others", [])],
             path=path,
             run_dir=d.get("run_dir", ""),
         )

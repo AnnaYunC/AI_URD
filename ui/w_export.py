@@ -29,6 +29,10 @@ FORMATS = [
     # 訪談大綱是**獨立的產出**，不是 URD 的附錄。沒有訪談逐字稿時它才是主產物：
     # 那種情況下工具產不出 URD，能交付的就是「已從文件摸清什麼 ＋ 還要問什麼」。
     ("outline", tr("訪談大綱"), tr("必須向使用者確認的缺口清單，可直接帶去訪談"), True),
+    # 追問表是訪談大綱的**可回填版本**，不是第二份大綱：同一批題目、同樣的
+    # 編號，差別在它排成表格、留了答案欄。它是第二輪訪談的入口 ——
+    # 問完把同一個檔案丟回 Upload 頁，答案就成為這一輪的一份正典來源。
+    ("qa", tr("追問表（可回填）"), tr("帶編號的問答表；問完丟回 Upload 頁就能跑第二輪"), True),
 ]
 
 # **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
@@ -348,6 +352,10 @@ class ExportPage(QWidget):
             if self.checks["outline"].isChecked():
                 p = os.path.join(d, base + "_outline.md")
                 _write(p, render.to_outline_markdown(doc))
+                written.append(p)
+            if self.checks["qa"].isChecked():
+                p = os.path.join(d, base + "_追問表.md")
+                _write(p, render.to_qa_sheet_markdown(doc))
                 written.append(p)
             if self.checks["json"].isChecked():
                 p = os.path.join(d, base + ".json")

@@ -640,6 +640,67 @@ CHECKS = [
     # 守的是「墓碑註解還在」，不是功能還在——完整記錄見
     # AI_CONTEXT_URD_Studio.md §0.1 2026-09-04。
     ("core/intake.py", "已決定不做，2026-09-04 移除", "URD->Intake 摘要的移除有留下記錄，不是悄悄消失"),
+
+    # --- 證據集自足性（2026-09-09，Round 2 的地基）---
+    # 守的是鐵則 13 的後半句：「一份 URD ＝ 一次執行 ＝ **一組自足的證據集**」。
+    # 在這一批之前，`.urdproj` 只存得下一份逐字稿，附件的正典文字根本沒有
+    # 寫進去 —— 存檔再開啟之後 `D1-0042` 就對不回原文了。而且
+    # `TranscriptDoc.from_dict()` 漏讀 kind / source_id，多來源時佐證會靜默
+    # 掛到別的來源上。兩件事都不拋錯。
+    ("core/project.py", "others: List[TranscriptDoc]", "專案檔存得下附件與其他來源的正典文字"),
+    ("core/project.py", "def docs", "取全部來源有唯一的入口，不必各自去摸 transcript/others"),
+    ("core/transcript.py", 'kind=d.get("kind", "") or "interview"', "from_dict 讀得回 kind"),
+    ("core/transcript.py", 'source_id=d.get("source_id", "") or "T1"', "from_dict 讀得回 source_id"),
+    ("ai/engine.py", "others=(list(self.transcripts[1:]) + list(self.qa_docs)",
+     "pipeline 把附件、追問表與第二份以後的逐字稿一起存檔"),
+    ("ui/tab_urd.py", "def as_docs", "來源正典文字在入口收斂型別，傳錯不會安靜失效"),
+    ("ui/app.py", "self.project.docs()", "工作台拿到的是全部來源，不是只有逐字稿"),
+    ("tools/uitest_sources.py", "def test_engine_persists_sources",
+     "有工具在守證據集的自足性"),
+    ("tools/uitest_sources.py", "def test_negative_control",
+     "自足性檢查本身做過負向控制"),
+
+    # --- 多份逐字稿與訪談輪次（2026-09-09，Round 2）---
+    # 第二輪訪談不是「在既有 URD 上增補」，是**用更大的證據集重跑一次**。
+    # 所以要做的只有兩件事：收得下多份逐字稿，以及記得住每一份是第幾輪。
+    # 輪次刻意只是標籤 —— 它一旦參與任何判定，`n/n Sections Filled`
+    # 就會變成一個沒有人算得出來的數字（§11.6）。
+    ("core/transcript.py", "def assign_source", "逐字稿掛來源代號並重編行號"),
+    ("core/transcript.py", "T1 保持裸行號", "T1 不加前綴的理由有寫下來"),
+    ("core/schema.py", "round_no: int = 1", "來源記得住是第幾輪訪談"),
+    ("ai/engine.py", "def all_chunks", "Extract 吃得下多份逐字稿"),
+    ("ai/engine.py", "def _terms_sample", "詞表樣本的額度分給每一份逐字稿"),
+    ("ai/engine.py", "def _apply_glossary", "校正紀錄寫回它自己那一份逐字稿"),
+    ("ai/engine.py", "來源代號由這裡權威指派", "第二輪不會沿用預設的 T1 而撞號"),
+    ("ui/w_upload.py", "def _pick_transcripts", "Upload 頁加得了第二份逐字稿"),
+    ("ui/w_upload.py", "def _rebuild_transcript_rows", "逐字稿是一份清單，不是單一列"),
+    ("ui/w_upload.py", "第 %d 輪", "輪次在畫面上看得見、改得動"),
+    ("tools/uitest_sources.py", "def test_multi_transcript_pipeline",
+     "有工具在守多份逐字稿的來源分流"),
+    ("tools/uitest_sources.py", "def test_round_is_label_only",
+     "有工具在守「輪次不影響任何判定」"),
+
+    # --- 追問表：Round 2 的閉環（2026-09-09）---
+    # 以前的訪談大綱是一條死路：AI 列出「必問 12 項」，使用者帶去問完，
+    # 回來的答案沒有任何機制接得回去。編號 ＋ 可回填的表格把它變成閉環，
+    # 而且整條路徑是本地的：表格是我們印的、編號是我們算的（鐵則 6）。
+    ("export/render.py", "def outline_questions", "大綱的每一題有穩定編號"),
+    ("export/render.py", "def to_qa_sheet_markdown", "追問表可以匯出來填"),
+    ("export/render.py", "順序與編號一律走 `outline_questions()`",
+     "大綱與追問表共用同一份排序，編號不會分岔"),
+    ("core/qa.py", "def parse_file", "填好的追問表讀得回來"),
+    ("core/qa.py", "def closure", "「上一輪問幾題、這一輪回幾題」本地算"),
+    ("core/qa.py", "沒有答案的題目不進來", "空白題目不會變成 AI 可擷取的事實"),
+    ("core/schema.py", 'SRC_KIND_QA = "qa"', "追問表是獨立的來源種類"),
+    ("core/schema.py", "def kind_label", "三種來源在畫面與匯出看得出差別"),
+    ("ai/engine.py", "qa_docs", "pipeline 吃得下回填的追問表"),
+    ("ui/w_upload.py", "def _add_qa", "Upload 頁加得了追問表"),
+    ("ui/w_upload.py", "這份追問表裡沒有任何答案", "空白的追問表會被擋下並說明原因"),
+    ("ui/w_export.py", "to_qa_sheet_markdown", "Export 頁匯得出追問表"),
+    ("tools/uitest_sources.py", "def test_qa_pipeline_round2",
+     "有工具在守 Round 2 的完整流程"),
+    ("tools/uitest_sources.py", "def test_qa_is_interview_grade",
+     "有工具在守「追問表算訪談級佐證」"),
 ]
 
 
