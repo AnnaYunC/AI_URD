@@ -90,11 +90,13 @@ CHECKS = [
     ("tools/testkit.py", "REAL_PLATFORM", "測試報告知道哪幾支不能走 offscreen"),
     ("tools/testkit.py", "第一次失敗、重跑通過", "間歇性失敗會被如實標記"),
     ("docs/測試流程.md", "程式碼是單向的", "角色 A／B 的交接流程有寫下來"),
-    ("docs/角色B_測試員須知.md", "不要改程式碼",
-     "角色 B 有自己的入口文件"),
-    ("docs/角色B_測試員須知.md", "這些**不是 bug**",
+    ("docs/測試流程.md", "cp CLAUDE_TESTER.md CLAUDE.md",
+     "換入口檔的步驟有寫下來"),
+    ("CLAUDE_TESTER.md", "不要修改任何程式碼",
+     "角色 B 有自己的入口檔"),
+    ("CLAUDE_TESTER.md", "這些不是 bug",
      "先擋掉最常見的誤報，省下來回"),
-    ("CLAUDE.md", "先確認你是哪一個角色", "入口會把兩個角色分流"),
+    ("CLAUDE.md", "你拿錯檔案了", "開發入口會提醒測試員拿錯了"),
     ("ai/engine.py", "schema.coerce_value(spec, raw_val)",
      "_apply_fields 走形狀收斂"),
     ("core/schema.py", "coerce_value(FIELD_SPEC_BY_KEY.get(k), f.value)",
@@ -1070,8 +1072,27 @@ def main() -> int:
         print("（找不到 core/version.py —— 這個檔案本身就是漏貼的）")
         print()
 
+    # **這台機器是開發機還是測試機？**
+    #
+    # 兩個角色各有自己的入口檔，而它們**都叫 `CLAUDE.md`**：開發機放的是
+    # 給角色 A 的那份，公司的測試機放的是 `CLAUDE_TESTER.md` 的複本。
+    # 不分辨的話，測試機一開工就會看到三項「找不到標記」——而角色 B 被
+    # 交代「不是全綠就停下來」，於是它會卡在一個不是缺陷的缺陷上。
+    #
+    # 判準是檔案內容，不是機器名稱或環境變數：那兩者都可能騙人，
+    # 而「這份 CLAUDE.md 是哪一份」是看一眼就確定的事實。
+    checks = CHECKS
+    entry = os.path.join(ROOT, "CLAUDE.md")
+    if os.path.exists(entry):
+        with open(entry, encoding="utf-8") as f:
+            head = f.read(400)
+        if "角色 B" in head and "測試工程師" in head:
+            print("（這台是測試機：CLAUDE.md 是角色 B 的入口，"
+                  "跳過開發用入口的檢查）\n")
+            checks = [c for c in CHECKS if c[0] != "CLAUDE.md"]
+
     ok, bad = 0, []
-    for rel, marker, desc in CHECKS:
+    for rel, marker, desc in checks:
         path = os.path.join(ROOT, rel)
         if not os.path.exists(path):
             bad.append((rel, desc, "檔案不存在"))
@@ -1094,7 +1115,7 @@ def main() -> int:
         else:
             ok += 1
 
-    total = len(CHECKS) + len(CONTRACTS)
+    total = len(checks) + len(CONTRACTS)
     print("通過 %d / %d" % (ok, total))
     if contract_bad:
         print("\n跨檔案契約不一致：")
