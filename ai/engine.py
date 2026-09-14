@@ -359,6 +359,10 @@ class PipelineWorker(QObject):
         self.glossary_base = proj.resource_path("config", "glossary.json")
         self._terms_event = threading.Event()
         self._terms_result: List[gloss.Candidate] = []
+        # ACTIVITY 的每一行都要落盤（見 `_persist_log`）。run_dir 還沒建好
+        # 之前先收在這裡，建好之後一起補寫。
+        self._log_buffer: List[tuple] = []
+        self.log.connect(self._persist_log)
         self._counts = {"facts": 0, "requirements": 0, "open_questions": 0, "calls": 0}
         # 整條 pipeline 有沒有正常跑完。只有 True 時才自動清理 t-Genie 的
         # 對話 —— 失敗時那些對話是唯一能回頭看「AI 到底回了什麼」的地方。
@@ -430,6 +434,36 @@ class PipelineWorker(QObject):
             prompt = contract.repair_prompt(err)
         self.log.emit("error", "%s 連續失敗，該段落將標為 Missing" % tag)
         return None
+
+    def _persist_log(self, level: str, text: str):
+        """把 ACTIVITY 的每一行寫進 `runs/<ts>/ACTIVITY.log`。
+
+        **測試流程沒有這個就跑不起來。** 開發機連不到 t-Genie，所以真實
+        執行的線索只有公司那邊帶得回來；而最有價值的那些線索全部是 warn
+        （「形狀不合約」「流程圖補上 N 個起訖節點」「模型選擇 selector 失效」），
+        它們以前只活在 Processing 頁的畫面上 —— 要嘛截圖、要嘛手抄，
+        兩種都會掉字，而且不會有人發現掉了哪一行。
+
+        prompt 與 response 早就落盤了，唯獨**我們自己對這次執行的判讀**
+        沒有。這一行補上它，`tools/testkit.py` 直接讀這個檔。
+
+        寫檔失敗一律吞掉：這是診斷用的附帶產物，不值得讓它中斷一條已經
+        跑到一半的 pipeline。
+        """
+        import time
+        line = "%s [%s] %s" % (time.strftime("%H:%M:%S"), level.upper(), text)
+        if not self.run_dir:
+            self._log_buffer.append(line)
+            return
+        try:
+            with open(os.path.join(self.run_dir, "ACTIVITY.log"),
+                      "a", encoding="utf-8") as f:
+                for buffered in self._log_buffer:
+                    f.write(buffered + "\n")
+                self._log_buffer.clear()
+                f.write(line + "\n")
+        except OSError:
+            pass
 
     def _dump(self, tag: str, prompt: str, raw: str, attempt: int):
         if not self.run_dir:

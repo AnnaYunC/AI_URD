@@ -84,6 +84,12 @@ CHECKS = [
     ("core/schema.py", "def coerce_value", "AI 輸出形狀本地收斂"),
     ("core/schema.py", "def _table_row", "表格列收斂成固定欄數"),
     ("ai/engine.py", "def _shape_note", "形狀不合約時留 warn"),
+    ("ai/engine.py", "def _persist_log", "ACTIVITY 的每一行都落盤"),
+    ("ai/engine.py", "self.log.connect(self._persist_log)", "log 落盤有真的接線"),
+    ("tools/testkit.py", "def collect_runs", "測試報告收得到執行紀錄的 warn"),
+    ("tools/testkit.py", "REAL_PLATFORM", "測試報告知道哪幾支不能走 offscreen"),
+    ("tools/testkit.py", "第一次失敗、重跑通過", "間歇性失敗會被如實標記"),
+    ("docs/測試流程.md", "程式碼是單向的", "角色 A／B 的交接流程有寫下來"),
     ("ai/engine.py", "schema.coerce_value(spec, raw_val)",
      "_apply_fields 走形狀收斂"),
     ("core/schema.py", "coerce_value(FIELD_SPEC_BY_KEY.get(k), f.value)",
@@ -828,30 +834,18 @@ def _contract_schema_smoke():
         return ["schema 冒煙測試失敗：%s" % e]
 
 
-def _contract_doc_sync():
-    """AI_CONTEXT_URD_Studio.md 必須與外層 CLAUDE.md 同步。
-
-    上面的 CHECKS 只驗「AI_CONTEXT 裡有沒有那句話」，驗不出它是否落後於
-    權威來源。文件一落後，下一個接手的代理就會照著舊界線做事 ——
-    而那正是這支腳本存在的理由。
-
-    外層不存在（在公司環境 clone 下來）時視為通過：
-    那邊 AI_CONTEXT 本身就是權威版本。
-    """
-    outer = os.path.join(os.path.dirname(ROOT), "CLAUDE.md")
-    if not os.path.exists(outer):
-        return []
-    with open(outer, encoding="utf-8", newline="") as f:
-        want = re.sub(r"<!-- LOCAL-ONLY:START.*?<!-- LOCAL-ONLY:END -->\n*",
-                      "", f.read(), flags=re.S)
-    dst = os.path.join(ROOT, "AI_CONTEXT_URD_Studio.md")
-    have = ""
-    if os.path.exists(dst):
-        with open(dst, encoding="utf-8", newline="") as f:
-            have = f.read()
-    if have != want:
-        return ["AI_CONTEXT 落後於外層 CLAUDE.md，請跑 python tools/sync_context.py"]
-    return []
+# `_contract_doc_sync` 已退役（2026-09-14）。
+#
+# 它檢查的是「AI_CONTEXT_URD_Studio.md 有沒有落後於 repo **外層**的
+# CLAUDE.md」。那個流程本身已經停用 —— 現在直接維護 repo 內的
+# `CLAUDE.md` 與 `AI_CONTEXT_URD_Studio.md`，外層那份不再是權威來源
+# （它也不在版控裡，公司環境根本看不到）。
+#
+# 留這段墓碑是因為**永遠紅的檢查比沒有檢查更危險**：建立角色 A／角色 B
+# 的測試迴路時，第一件事就是讓「紅」重新代表「有事發生」。一個每次都
+# 失敗、而且大家都知道可以忽略的項目，會把整份報告的可信度一起拉低。
+# `tools/sync_context.py` 還在，要單向同步時仍然可以手動跑，
+# 但它不再是驗收路徑的一部分。
 
 
 def _contract_no_markdown_in_ui():
@@ -1054,7 +1048,6 @@ CONTRACTS = [
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),
     ("schema 冒煙測試", _contract_schema_smoke),
-    ("交接文件同步", _contract_doc_sync),
 ]
 
 

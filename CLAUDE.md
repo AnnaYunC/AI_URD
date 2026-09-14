@@ -45,9 +45,9 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 目前 530 / 531（唯一的 NG
-                                                           # 是「文件同步」契約，外層
-                                                           # CLAUDE.md 已不追蹤，見 AI_CONTEXT §0.2）
+python tools/selfcheck.py                                # 應該 551 / 551、返回碼 0
+                                                           # （「文件同步」契約已退役，
+                                                           #   永遠紅的檢查比沒有檢查更危險）
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
@@ -62,6 +62,10 @@ python tools/uitest_priority.py                          # 動到優先級控制
 QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py # 動到編輯／確認控制項、Note、匯出選項
 python tools/uitest_cleanup.py                           # 動到對話清理的落點計算
 QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／AI 輸出形狀收斂
+
+python tools/testkit.py                                  # 上面全部跑一遍並產出報告
+                                                         # （公司環境加 --tgenie）
+                                                         # 角色分工見 docs/測試流程.md
 ```
 
 第三行不能省：`compileall` 抓不到 NameError 與漏掉的 import。

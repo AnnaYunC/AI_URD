@@ -19,12 +19,11 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-14.3"
+BUILD = "2026-09-14.4"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = ("修：AI 把表格回成物件時 User Roles 那一節打不開；"
-              "停用的「下一筆」現在看得出來不能按；"
-              "缺口清單只剩一個出口「追問表.docx」，訪談大綱與 Markdown 版移除")
+BUILD_NOTE = ("新增：tools/testkit.py 一個指令產出測試報告；"
+              "每次執行的 ACTIVITY 現在會落盤成 runs/<ts>/ACTIVITY.log")
 
 
 def git_head() -> str:
