@@ -242,6 +242,59 @@ def _negative_control(app):
     check(fired > 0, "負向控制：沒有收斂時檢查真的會叫")
 
 
+
+def test_export_language(app):
+    """`output_lang=en` 的文件裡，**我們的版面標籤**不可以是中文。
+
+    2026-09-14 Emma 回報英文版 URD 的品質問題，其中 EN-06 / EN-07 的原文
+    佐證寫著「英文：Requirement Detail：**「未取得」**」—— 那不是模型翻譯
+    失敗，是 `export/` 把中文標籤寫死了。一份要寄給 ESMC 的英文文件，
+    每個空欄位都印著兩個中文字。
+
+    這裡量的是**我們印的字**，不是 AI 產的內容：mock 的欄位內容本來就是
+    中文，那是另一回事（真實執行時它會跟著 output_lang）。所以比對的是
+    標籤表本身有沒有被繞過。
+    """
+    print("\n[匯出標籤跟著文件語言]")
+    import re
+    from core.schema import Meta, URDDocument
+    from export import labels, render
+
+    zh = URDDocument.blank(Meta(title="T", date="2026-09-14", output_lang="zh-TW"))
+    en = URDDocument.blank(Meta(title="T", date="2026-09-14", output_lang="en"))
+    CJK = re.compile(r"[一-鿿]")
+
+    check(CJK.search(render.footer_text(zh)) is not None, "中文版頁尾是中文")
+    check(CJK.search(render.footer_text(en)) is None,
+          "英文版頁尾沒有中文", render.footer_text(en)[:40])
+
+    for fn, name in ((render.to_markdown, "Markdown"), (render.to_html, "HTML")):
+        out_en = fn(en)
+        # 空白文件裡除了標題與日期之外全是我們印的 chrome，所以整份掃中文
+        # 就等於掃標籤。有內容的文件不能這樣掃 —— 那會掃到 AI 的產出。
+        hits = sorted({m for m in CJK.findall(out_en)})
+        check(not hits, "英文版 %s 沒有殘留中文標籤" % name,
+              "出現 %s" % "".join(hits[:12]))
+
+    # 每一個 key 兩種語言都要有，否則會靜默回退成中文
+    missing = [k for k, row in labels.LABELS.items() if not row.get("en")]
+    check(not missing, "每個標籤都有英文版", "缺 %s" % missing[:5])
+
+    # 負向控制：把英文那一欄拿掉，上面那幾條必須會叫。
+    #
+    # **不要動 FAILED。** 第一版在 finally 裡寫了 `FAILED[:] = []`，把前面
+    # 真正的失敗一起清掉了 —— 那一輪明明驗出「無」洩漏到英文版，返回碼
+    # 卻是 0。負向控制本身就是在防「寫錯的驗收工具永遠會過」，結果它自己
+    # 就是那種工具。這裡只還原被 monkeypatch 的東西，不碰任何結果。
+    saved = dict(labels.LABELS["not_obtained"])
+    labels.LABELS["not_obtained"] = {"zh-TW": saved["zh-TW"]}
+    try:
+        fired = bool(CJK.search(render.to_markdown(en)))
+    finally:
+        labels.LABELS["not_obtained"] = saved
+    check(fired, "負向控制：抽掉英文標籤時真的會冒出中文")
+
+
 def main() -> int:
     from PyQt5.QtWidgets import QApplication
     from ui import theme
@@ -253,6 +306,7 @@ def main() -> int:
     test_coerce()
     test_engine_warns()
     test_five_consumers(app)
+    test_export_language(app)
     if "--negative" in sys.argv:
         _negative_control(app)
 

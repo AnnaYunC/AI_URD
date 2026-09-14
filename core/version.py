@@ -19,11 +19,11 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-14.6"
+BUILD = "2026-09-14.7"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = ("新增：測試流程上線 —— testkit.py 一個指令產出報告、ACTIVITY 落盤；"
-              "角色 B 有獨立入口 CLAUDE_TESTER.md（公司那台複製成 CLAUDE.md）")
+BUILD_NOTE = ("英文版 URD 修正第一批：匯出標籤跟著文件語言（不再印「未取得」）、"
+              "流程圖節點不再寫死繁中、英文提示詞可用 --prompt-lang en 做對照")
 
 
 def git_head() -> str:

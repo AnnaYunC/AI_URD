@@ -11,6 +11,7 @@
 - `acceptance_criteria`：每項用「Given … 、When … 、Then …」單句寫成，至少 2 條，
   且必須可客觀驗證（有數字或明確狀態）。
 - `data_fields`：這條需求會經手的資料欄位名稱。
+  **欄位名照原文抄**，含系統名稱、代號與 ID。泛化過的名稱對不回原文。
 - `flow_mermaid`：僅在流程有分支或超過 4 步時才畫，用 Mermaid `flowchart LR` 語法；
   否則給空字串。
 - 逐字稿沒有的資訊一律留空，並在 `notes_missing` 說明缺什麼，**不要編造**。

@@ -85,6 +85,17 @@ CHECKS = [
     ("core/schema.py", "def _table_row", "表格列收斂成固定欄數"),
     ("ai/engine.py", "def _shape_note", "形狀不合約時留 warn"),
     ("ai/engine.py", "def _persist_log", "ACTIVITY 的每一行都落盤"),
+    ("export/labels.py", "def label", "匯出標籤跟著 output_lang"),
+    ("export/render.py", "from export.labels import label", "render 走標籤表"),
+    ("export/docx_writer.py", "def _qa_columns", "追問表欄位跟著文件語言"),
+    ("ai/engine.py", "def prompt_lang", "提示詞語言可切換"),
+    ("ai/prompts/en/p1_extract.md", "never be translated",
+     "英文版提示詞保住引文不得翻譯的規則"),
+    ("ai/prompts/p3b_narrative.md", "節點文字一律使用",
+     "流程圖節點跟著輸出語言，不再寫死繁中"),
+    ("main.py", "--prompt-lang", "對照實驗可用旗標切換"),
+    ("tools/uitest_shapes.py", "def test_export_language",
+     "英文版匯出不得殘留中文標籤有驗"),
     ("ai/engine.py", "self.log.connect(self._persist_log)", "log 落盤有真的接線"),
     ("tools/testkit.py", "def collect_runs", "測試報告收得到執行紀錄的 warn"),
     ("tools/testkit.py", "REAL_PLATFORM", "測試報告知道哪幾支不能走 offscreen"),
@@ -350,7 +361,7 @@ CHECKS = [
     ("ai/engine.py", "def _normalize_flows", "起訖節點在本地補，不只靠提示詞"),
     ("ai/engine.py", "self._normalize_flows(doc)", "本地補真的有被呼叫"),
     ("ai/prompts/p3b_narrative.md", "一定要有起點與終點", "提示詞也要求起訖"),
-    ("export/render.py", "流程圖原始碼（Mermaid）", "匯出的圖一併帶走原始碼"),
+    ("export/labels.py", "flow_source", "匯出的圖一併帶走原始碼"),
     ("ai/prompts/p3b_narrative.md", "畫得出機制", "流程圖的提示詞有講清楚要畫什麼"),
 
     # --- 參考附件（§11.5）---
@@ -385,7 +396,7 @@ CHECKS = [
     ("export/render.py", "def _unconfirmed_mark", "匯出標示未經訪談確認"),
     ("export/render.py", "def outline_gaps", "訪談大綱的缺口本地計算"),
     ("export/docx_writer.py", "def write_qa_sheet", "缺口清單是獨立產出"),
-    ("export/docx_writer.py", "本次沒有訪談逐字稿",
+    ("export/labels.py", "qa_no_interview",
      "沒有訪談時追問表開宗明義講清楚"),
     ("ui/w_export.py", "write_qa_sheet", "兩個入口共用同一份追問表"),
     ("ui/w_export.py", "真正可以帶去用的是", "Export 頁會講清楚主產物是哪一份"),
@@ -720,7 +731,7 @@ CHECKS = [
     # 而且整條路徑是本地的：表格是我們印的、編號是我們算的（鐵則 6）。
     ("export/render.py", "def outline_questions", "大綱的每一題有穩定編號"),
     ("export/render.py", "def qa_sheet_groups", "追問表的題目只有一份"),
-    ("export/docx_writer.py", "已從文件掌握的現況",
+    ("export/labels.py", "qa_known",
      "收掉大綱之後，它獨有的內容搬進追問表"),
     ("core/qa.py", "def parse_file", "填好的追問表讀得回來"),
     ("core/qa.py", "def closure", "「上一輪問幾題、這一輪回幾題」本地算"),
@@ -802,9 +813,16 @@ def _contract_prompt_vars():
         return ["找不到 ai/engine.py"]
     out = []
     pdir = os.path.join(ROOT, "ai", "prompts")
-    for name in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
-        if not name.endswith(".md"):
-            continue
+    # **子目錄也要掃。** 2026-09-14 加了 `prompts/en/` 那一套之後，原本只認
+    # `*.md` 的迴圈會把整個英文版靜默跳過 —— 英文提示詞裡打錯一個變數名，
+    # `{gap_list}` 就會原樣送給 AI，不報錯、只是品質莫名其妙變差。
+    names = []
+    for root, _dirs, files in os.walk(pdir) if os.path.isdir(pdir) else []:
+        rel = os.path.relpath(root, pdir)
+        for f in sorted(files):
+            if f.endswith(".md"):
+                names.append(f if rel == "." else "%s/%s" % (rel.replace("\\", "/"), f))
+    for name in sorted(names):
         text = _read("ai/prompts/%s" % name)
         # 只看單一小寫底線變數，避開 JSON 範例裡的大括號
         for var in sorted(set(re.findall(r"\{([a-z][a-z0-9_]*)\}", text))):
@@ -814,6 +832,43 @@ def _contract_prompt_vars():
                 continue
             if ("%s=" % var) not in engine:
                 out.append("%s 用了 {%s}，但 engine 沒有提供" % (name, var))
+    return out
+
+
+def _contract_prompt_sets_match():
+    """中文與英文兩套提示詞必須**成對**，而且**變數集合完全一致**。
+
+    這是一條跨檔案契約，字串比對驗不出來。兩種漏法都不會拋錯：
+
+    * 只改了中文版、忘了改英文版 —— 切到 `prompt_lang=en` 時跑的是舊規則，
+      而使用者看到的只是「品質好像變差了」。
+    * 英文版少了一個 `{gap_list}` —— 那串字面文字會原樣送給 AI。
+
+    兩套提示詞並存本來就是為了做對照實驗（見 `ai.engine.prompt_lang()`），
+    而**一個不對等的對照組會得出錯誤的結論**，那比沒有實驗更糟。
+    """
+    import re
+    zh_dir = os.path.join(ROOT, "ai", "prompts")
+    en_dir = os.path.join(zh_dir, "en")
+    if not os.path.isdir(en_dir):
+        return []                                   # 還沒建英文版，不算違規
+    out = []
+    zh_names = {f for f in os.listdir(zh_dir) if f.endswith(".md")}
+    en_names = {f for f in os.listdir(en_dir) if f.endswith(".md")}
+    for miss in sorted(zh_names - en_names):
+        out.append("prompts/en/ 少了 %s（切到 en 時會回退成中文版）" % miss)
+    for extra in sorted(en_names - zh_names):
+        out.append("prompts/en/%s 在中文版沒有對應檔" % extra)
+
+    def _vars(path):
+        with open(path, encoding="utf-8") as f:
+            return set(re.findall(r"\{([a-z][a-z0-9_]*)\}", f.read()))
+
+    for name in sorted(zh_names & en_names):
+        a, b = _vars(os.path.join(zh_dir, name)), _vars(os.path.join(en_dir, name))
+        if a != b:
+            out.append("%s 的變數兩套不一致：中文獨有 %s／英文獨有 %s"
+                       % (name, sorted(a - b) or "無", sorted(b - a) or "無"))
     return out
 
 
@@ -1054,6 +1109,7 @@ CONTRACTS = [
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),
+    ("兩套提示詞必須對等", _contract_prompt_sets_match),
     ("schema 冒煙測試", _contract_schema_smoke),
 ]
 

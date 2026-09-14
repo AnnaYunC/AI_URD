@@ -16,6 +16,7 @@ from core import completeness
 from core import mermaid
 from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
+from export.labels import label as LBL
 from export.render import footer_text
 
 BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
@@ -299,7 +300,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
                     continue
                 _h3(d, fs.label, f.source)
                 if f.is_empty():
-                    _para(d, "未取得", italic=True, color=C_FAINT)
+                    _para(d, LBL(doc_model, "not_obtained"), italic=True, color=C_FAINT)
                 elif fs.kind == "list":
                     _bullets(d, f.value)
                 elif fs.kind == "table":
@@ -309,7 +310,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
                 else:
                     _para(d, str(f.value))
                 if with_evidence:
-                    _evidence(d, f.evidence)
+                    _evidence(d, f.evidence, doc_model)
         _notes(d, doc_model, spec.key)
 
     _para(d, "", space_before=16)
@@ -321,7 +322,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
     return path
 
 
-def _evidence(doc, items):
+def _evidence(doc, items, doc_model):
     """佐證。**只列對得回原文的。**
 
     以前是整串印出來，對不回原文的只在後面加一句「[引文未能對回原文]」——
@@ -336,8 +337,7 @@ def _evidence(doc, items):
         from docx.shared import Pt
         p = doc.add_paragraph()
         p.paragraph_format.left_indent = Pt(14)
-        _run(p, "⚠ AI 另外引用了 %d 句話，但在逐字稿裡找不到，已不列為佐證。"
-                "採用這一欄之前請自行確認。" % len(bad),
+        _run(p, LBL(doc_model, "evidence_unverified") % len(bad),
              size=8, color=C_AMBER, bold=True)
 
 
@@ -351,7 +351,7 @@ def _notes(d, doc_model: URDDocument, target: str):
         cell = t.rows[0].cells[0]
         _shade(cell, "FAFBFC")
         p = cell.paragraphs[0]
-        _run(p, "補充說明（人工）", size=8, bold=True, color="5F6368")
+        _run(p, LBL(doc_model, "note_human"), size=8, bold=True, color="5F6368")
         if stamp:
             _run(p, "　" + stamp, size=8, color="9AA0A6")
         # 標題自己一段並加粗 —— 跟 URD 欄位一樣的「標題 + 內文」結構。
@@ -364,7 +364,7 @@ def _notes(d, doc_model: URDDocument, target: str):
 
 def _req_list(d, doc_model: URDDocument):
     if not doc_model.requirements:
-        _para(d, "尚未產生需求", italic=True, color=C_FAINT)
+        _para(d, LBL(doc_model, "no_requirements"), italic=True, color=C_FAINT)
         return
     rows = [[r.id, r.item, r.description, r.priority,
              r.expected_completion_date or "—"] for r in doc_model.requirements]
@@ -384,7 +384,7 @@ def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
         _bottom_border(p)
 
         _overline(d, "Scenario Description")
-        _para(d, r.scenario_description or "未取得",
+        _para(d, r.scenario_description or LBL(doc_model, "not_obtained"),
               italic=not r.scenario_description,
               color=C_TEXT if r.scenario_description else C_FAINT)
 
@@ -405,7 +405,7 @@ def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
             _flow(d, r.flow_mermaid)
 
         if with_evidence:
-            _evidence(d, r.evidence)
+            _evidence(d, r.evidence, doc_model)
 
         _notes(d, doc_model, "req:%s" % r.id)
 
@@ -440,26 +440,21 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
         s.top_margin = s.bottom_margin = Inches(0.8)
 
     m = doc_model.meta
-    _h1(d, "追問表 — %s" % (m.title or m.urd_id))
+    _h1(d, "%s — %s" % (LBL(doc_model, "qa_title"), m.title or m.urd_id))
     if not doc_model.has_interview():
         # 沒有訪談時這份表就是主產出（§11.6）。「這不是 URD」必須寫在
         # 最上面 —— 拿著一份標滿「未經訪談確認」的東西去見主管，
         # 比不給還糟。
-        _para(d, "本次沒有訪談逐字稿：工具只能從參考文件摸清現況，"
-                 "以下每一項都必須向人確認之後，才會成為需求。",
-              size=9, bold=True, color=C_MUTED)
-    _para(d, _render.QA_SHEET_HINT, size=9, color=C_MUTED)
-    _para(d, "填完存檔，回到 URD Studio 的 Upload 頁，用「加入追問表」把這個"
-             "檔案加進來。沒問到的題目留白就好 —— 空白會被當成「這一題還沒有"
-             "答案」，不會亂猜。", size=9, color=C_MUTED)
+        _para(d, LBL(doc_model, "qa_no_interview"), size=9, bold=True, color=C_MUTED)
+    _para(d, LBL(doc_model, "qa_hint"), size=9, color=C_MUTED)
+    _para(d, LBL(doc_model, "qa_howto"), size=9, color=C_MUTED)
     src = "、".join(s.title for s in doc_model.sources) or m.transcript_file
-    _para(d, "來源：%s　·　%s　·　%s" % (src, m.location, m.date),
+    _para(d, LBL(doc_model, "source_line") % (src, m.location, m.date),
           size=9, color=C_FAINT)
 
     groups = _render.qa_sheet_groups(doc_model)
     if not groups:
-        _para(d, "沒有待追問的項目：每個必填欄位都有訪談佐證，AI 也沒有其他建議。",
-              italic=True, color=C_FAINT)
+        _para(d, LBL(doc_model, "qa_no_gaps"), italic=True, color=C_FAINT)
         d.save(path)
         return path
 
@@ -469,7 +464,7 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
     for aspect, rows in groups:
         _para(d, "", space_before=6)
         _h2(d, aspect)
-        _table(d, _render.QA_SHEET_COLUMNS, rows, widths=widths)
+        _table(d, _qa_columns(doc_model), rows, widths=widths)
 
     # 已經從文件讀到的現況要跟著帶去會議室：訪談時是拿著它逐項核對
     # 「我看到的現況是這樣，對嗎？」—— 只給問題不給現況，受訪者得從零
@@ -486,22 +481,33 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
             known.append((fs.label, _render._one_line(f.value)))
     if known:
         _para(d, "", space_before=10)
-        _h2(d, "已從文件掌握的現況")
-        _para(d, "以下內容來自參考文件，尚未經任何人確認，訪談時請逐項核對：",
-              size=9, color=C_MUTED)
+        _h2(d, LBL(doc_model, "qa_known"))
+        _para(d, LBL(doc_model, "qa_known_hint"), size=9, color=C_MUTED)
         _bullets(d, ["%s：%s" % (lab, val) for lab, val in known])
 
     if doc_model.sources:
         _para(d, "", space_before=8)
-        _h2(d, "本次使用的來源")
-        _table(d, ["代號", "種類", "檔名"],
+        _h2(d, LBL(doc_model, "qa_sources"))
+        _table(d, [LBL(doc_model, "qa_src_id"), LBL(doc_model, "qa_src_kind"),
+                   LBL(doc_model, "qa_src_title")],
                [[s.id, s.kind_label, s.title] for s in doc_model.sources],
                widths=[0.8, 1.2, 4.0])
 
     total, gap, ai = _render.qa_sheet_counts(doc_model)
     _para(d, "", space_before=10)
-    _para(d, "共 %d 題（必問 %d、AI 建議 %d）" % (total, gap, ai),
+    _para(d, LBL(doc_model, "qa_count") % (total, gap, ai),
           size=9, color=C_MUTED)
     _para(d, footer_text(doc_model), size=8, color=C_FAINT)
     d.save(path)
     return path
+
+
+def _qa_columns(doc_model: URDDocument) -> List[str]:
+    """追問表的欄位標題，跟著文件語言走。
+
+    **這張表跟 URD 不同：讀它的人要在上面寫字。** 一位 ESMC 的主管收到一份
+    欄位寫著「問題／會補進／答案／回答人」的表格，連哪一欄該填都看不出來。
+    """
+    return [LBL(doc_model, k) for k in ("qa_col_id", "qa_col_question",
+                                      "qa_col_target", "qa_col_answer",
+                                      "qa_col_respondent")]

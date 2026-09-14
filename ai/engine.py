@@ -57,8 +57,44 @@ TERMS_SAMPLE_CHARS = 12000      # 詞語辨識只需要看到足夠的上下文�
 PROMPT_BUDGET = 18500
 
 
+def prompt_lang() -> str:
+    """要用哪一套提示詞：`zh`（隨程式散佈的原版）或 `en`。
+
+    **兩套並存是刻意的，因為這是一個待驗證的假設，不是已知的改善。**
+
+    2026-09-14 Emma 回報英文版 URD 的品質明顯差於中文版（同一份英文逐字稿，
+    兩次獨立執行）。一個具體可解釋的疑點是：八份提示詞全部用繁體中文寫成，
+    於是「英文逐字稿 ＋ 中文指令 ＋ 要求英文輸出」三個語言脈絡互相打架。
+    最直接的證據是 `p3b_narrative.md` 曾經寫死「節點文字用繁中」—— 英文版
+    流程圖裡整排中文節點不是模型出錯，是我們自己下的指令。
+
+    但「中文比較好」目前只有 N=1，而這條 pipeline 本來就會飄（同一份稿子
+    跑兩次 Coverage 59 vs 60）。所以**不預設切換**：預設維持 `zh`（已經在
+    公司實測過的那一套），由對照實驗決定要不要換。切錯了也能一鍵切回去。
+
+    設定鍵 `prompt_lang` 放在 `config/settings.json`，或用
+    `--prompt-lang en` 覆寫。
+    """
+    import os as _os
+    env = (_os.environ.get("URD_PROMPT_LANG") or "").strip().lower()
+    if env in ("zh", "en"):
+        return env
+    try:
+        return proj.settings_prompt_lang()
+    except Exception:                                      # noqa: BLE001
+        return "zh"
+
+
 def load_prompt(name: str, **kw) -> str:
-    with open(os.path.join(PROMPT_DIR, name + ".md"), "r", encoding="utf-8") as f:
+    # 英文版放在 `prompts/en/`，找不到就回退到中文版 —— 新增一份提示詞時
+    # 只寫了中文版的話，**回退比拋錯好**：那條路徑仍然跑得完，而
+    # selfcheck 的「兩套提示詞必須成對」契約會把缺的那一份叫出來。
+    path = os.path.join(PROMPT_DIR, name + ".md")
+    if prompt_lang() == "en":
+        en_path = os.path.join(PROMPT_DIR, "en", name + ".md")
+        if os.path.exists(en_path):
+            path = en_path
+    with open(path, "r", encoding="utf-8") as f:
         text = f.read()
     kw.setdefault("contract", contract.CONTRACT_CLAUSE)
     kw.setdefault("output_lang", lang.get(lang.DEFAULT).prompt_name)

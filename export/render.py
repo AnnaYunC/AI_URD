@@ -15,6 +15,7 @@ from core import completeness
 from core import lang
 from core import mermaid
 from export import flow_image
+from export.labels import label as LBL
 from core.schema import (resolve_source, SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
 
@@ -32,11 +33,11 @@ def footer_text(doc: URDDocument) -> str:
     整份文件都是目標語言，那是「變弱但畫面照舊」（§11.1）。所以先加
     這一句最小成本的誠實聲明：`output_lang` 不是 zh-TW 時才出現。
     """
-    text = "由 URD Studio 產出　·　%s　·　所有 Inferred 欄位為 AI 推導，請於採用前確認。" % doc.meta.date
-    code = getattr(doc.meta, "output_lang", "") or lang.DEFAULT
-    if code != lang.DEFAULT:
-        text += "　·　版面標籤固定為繁體中文，內容依所選輸出語言（%s）產生。" % lang.label_of(code)
-    return text
+    # 2026-09-14 之前這裡還附了一句免責聲明：「版面標籤固定為繁體中文」。
+    # 那句話是誠實的，但它描述的是一個 bug —— 一份要寄給 ESMC 的英文 URD，
+    # 每個空欄位都印著「未取得」。`export/labels.py` 把標籤接上 output_lang
+    # 之後，那句免責聲明就不必要了，也不該留著（留著等於在說我們還沒修）。
+    return LBL(doc, "footer") % doc.meta.date
 
 # QTextDocument 版面裡流程圖的預設最大寬度（畫面預覽用）。
 # PDF 另外給更窄的值 —— A4 扣掉左右邊界只剩約 500pt，見 `_qt_flow`。
@@ -88,7 +89,7 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
                     L.append("")
                     L.append("*[%s]*" % tag)
                 L.append("")
-                L.extend(_md_value(fs, f))
+                L.extend(_md_value(fs, f, doc))
                 if with_evidence:
                     L.extend(_md_evidence(doc, f.evidence))
                 L.append("")
@@ -118,8 +119,7 @@ def _md_evidence(doc: URDDocument, items) -> List[str]:
             out.append("> `%s` %s：%s" % (e.line_ref, _who(doc, e), e.quote))
     if bad:
         out.append("")
-        out.append("> ⚠ AI 另外引用了 %d 句話，但**在逐字稿裡找不到**，"
-                   "已不列為佐證。採用這一欄之前請自行確認。" % len(bad))
+        out.append("> " + LBL(doc, "evidence_unverified") % len(bad))
     return out
 
 
@@ -136,7 +136,7 @@ def _md_notes(doc: URDDocument, target: str) -> List[str]:
         body = " ".join((nt.text or "").split("\n"))
         stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
         # 標題單獨成一段小標，跟 URD 欄位一樣是「標題 + 內文」兩層。
-        head = "> **補充說明（人工）**"
+        head = "> **%s**" % LBL(doc, "note_human")
         if (nt.title or "").strip():
             head += "　·　**%s**" % nt.title.strip()
         if stamp:
@@ -148,9 +148,9 @@ def _md_notes(doc: URDDocument, target: str) -> List[str]:
     return out
 
 
-def _md_value(fs, f) -> List[str]:
+def _md_value(fs, f, doc) -> List[str]:
     if f.is_empty():
-        return ["_未取得_"]
+        return ["_%s_" % LBL(doc, "not_obtained")]
     if fs.kind == "list":
         return ["- %s" % x for x in f.value]
     if fs.kind == "table":
@@ -169,7 +169,7 @@ def _md_value(fs, f) -> List[str]:
 
 def _md_req_list(doc: URDDocument) -> List[str]:
     if not doc.requirements:
-        return ["_尚未產生需求_", ""]
+        return ["_%s_" % LBL(doc, "no_requirements"), ""]
     out = ["| ID | Item | Description (User Story) | Priority | Expected |",
            "|---|---|---|---|---|"]
     for r in doc.requirements:
@@ -188,7 +188,7 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
         out.append("**Priority**: %s　|　**Source**: %s　|　**Confidence**: %s"
                    % (r.priority, BADGE.get(r.source, "—"), r.confidence))
         out.append("")
-        out.append(r.scenario_description or "_未取得_")
+        out.append(r.scenario_description or "_%s_" % LBL(doc, "not_obtained"))
         out.append("")
         for title, items, ordered in (("Role", r.roles, False),
                                       ("Preconditions", r.preconditions, False),
@@ -218,18 +218,20 @@ def _handoff_block(doc: URDDocument, ds) -> str:
                 if doc.field(fs.key).source == SRC_INFERRED]
     oq = doc.field("open_questions").value or []
     asm = doc.field("assumptions").value or []
+    _none = LBL(doc, "none")
     lines = [
         "<!-- PRD_HANDOFF_CONTEXT",
-        "本區塊供下游 AI 產出 PRD 時參考，請勿當作使用者已確認的事實。",
+        LBL(doc, "handoff_warning"),
         "completeness: %s" % completeness.summary_line(ds),
-        "inferred_fields: %s" % ("; ".join(inferred) or "無"),
+        "inferred_fields: %s" % ("; ".join(inferred) or _none),
         "open_questions:",
     ]
-    lines += ["  - %s" % q for q in oq] or ["  - 無"]
+    lines += ["  - %s" % q for q in oq] or ["  - %s" % _none]
     lines.append("assumptions:")
-    lines += ["  - %s" % a for a in asm] or ["  - 無"]
+    lines += ["  - %s" % a for a in asm] or ["  - %s" % _none]
     lines.append("out_of_scope:")
-    lines += ["  - %s" % x for x in (doc.field("out_of_scope").value or [])] or ["  - 無"]
+    lines += (["  - %s" % x for x in (doc.field("out_of_scope").value or [])]
+              or ["  - %s" % _none])
     # 人工補充另外開一區。下游 AI 必須分得出哪些是人寫的 ——
     # 它們沒有 evidence，也沒有經過引文驗證。
     lines.append("human_notes:")
@@ -238,7 +240,7 @@ def _handoff_block(doc: URDDocument, ds) -> str:
                 ("%s：" % nt.title.strip()) if (nt.title or "").strip() else "",
                 " ".join((nt.text or "").split("\n")))
              for nt in doc.notes if not nt.is_empty()]
-    lines += human or ["  - 無"]
+    lines += human or ["  - %s" % _none]
     lines.append("-->")
     return "\n".join(lines)
 
@@ -351,7 +353,7 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
                     _h(fs.label), _pill(f.source),
                     ('<span class="pill" style="background:#E8EAF6;color:#3F51B5;">%s</span>'
                      % _h(mark.strip("（）"))) if mark else ""))
-                P.append(_html_value(fs, f))
+                P.append(_html_value(fs, f, doc))
                 if with_evidence:
                     P.append(_html_evidence(doc, f.evidence))
         P.append(_html_notes(doc, spec.key))
@@ -362,9 +364,9 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
             "</div></body></html>" % (_h(m.title or "URD"), _CSS, "".join(P)))
 
 
-def _html_value(fs, f) -> str:
+def _html_value(fs, f, doc) -> str:
     if f.is_empty():
-        return '<p class="miss">未取得</p>'
+        return '<p class="miss">%s</p>' % LBL(doc, "not_obtained")
     if fs.kind == "list":
         return "<ul>%s</ul>" % "".join("<li>%s</li>" % _h(x) for x in f.value)
     if fs.kind == "table":
@@ -375,7 +377,7 @@ def _html_value(fs, f) -> str:
             for row in f.value)
         return "<table><thead><tr>%s</tr></thead><tbody>%s</tbody></table>" % (head, rows)
     if fs.kind == "mermaid":
-        return _html_flow(f.value, fs.label)
+        return _html_flow(f.value, fs.label, doc)
     return "<p>%s</p>" % _h(f.value).replace("\n", "<br>")
 
 
@@ -389,17 +391,17 @@ def _who(doc: URDDocument, ev) -> str:
         return ev.speaker
     sc = doc.source(resolve_source(getattr(ev, "source_id", ""), ev.line_ref))
     if sc is not None and not sc.is_interview:
-        return sc.title or "參考文件"
+        return sc.title or LBL(doc, "reference_doc")
     return ""
 
 
 def _unconfirmed_mark(doc: URDDocument, items) -> str:
     """只有文件佐證的內容必須標出來。匯出的文件會離開這個工具、
     被主管與廠商看到，標示掉了就等於宣稱有人確認過。"""
-    return "（未經訪談確認）" if doc.is_document_only(items) else ""
+    return "（%s）" % LBL(doc, "unconfirmed") if doc.is_document_only(items) else ""
 
 
-def _html_flow(text: str, label: str = "") -> str:
+def _html_flow(text: str, label: str = "", doc=None) -> str:
     """HTML 匯出把流程圖畫成內嵌圖片（data URI），畫不出來才退回原始碼。
 
     內嵌而不是外部檔案：`to_html()` 的定位是「一個可以直接寄出去的單檔」，
@@ -426,7 +428,7 @@ def _html_flow(text: str, label: str = "") -> str:
     if label:
         out.append("<figcaption>%s%s</figcaption>"
                    % (_h(label), ("　·　" + _h(desc)) if desc else ""))
-    out.append("<details><summary>流程圖原始碼（Mermaid）</summary>"
+    out.append("<details><summary>%s</summary>" % LBL(doc, "flow_source") +
                "<pre>%s</pre></details>" % _h(clean))
     out.append("</figure>")
     return "".join(out)
@@ -453,7 +455,7 @@ def _html_notes(doc: URDDocument, target: str) -> str:
         stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
         title = ('<div class="note-title">%s</div>' % _h(nt.title.strip())
                  if (nt.title or "").strip() else "")
-        out.append('<div class="note"><b>補充說明（人工）</b>'
+        out.append('<div class="note"><b>%s</b>' % LBL(doc, "note_human") +
                    '<span class="stamp">%s</span>%s<div>%s</div></div>'
                    % (_h(stamp), title, _h(nt.text or "").replace("\n", "<br>")))
     return "".join(out)
@@ -461,7 +463,7 @@ def _html_notes(doc: URDDocument, target: str) -> str:
 
 def _html_req_list(doc: URDDocument) -> str:
     if not doc.requirements:
-        return '<p class="miss">尚未產生需求</p>'
+        return '<p class="miss">%s</p>' % LBL(doc, "no_requirements")
     rows = "".join(
         "<tr><td><span class='rid'>%s</span></td><td>%s</td><td>%s</td><td>%s</td>"
         "<td>%s</td></tr>" % (_h(r.id), _h(r.item), _h(r.description),
@@ -479,7 +481,7 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
              "<h3><span class='rid'>%s</span>　%s　%s　%s</h3>"
              % (_h(r.id), _h(r.item), _prio_pill(r.priority), _pill(r.source))]
         b.append("<p>%s</p>" % (_h(r.scenario_description) or
-                                "<span class='miss'>未取得</span>"))
+                                "<span class='miss'>%s</span>" % LBL(doc, "not_obtained")))
         for title, items, ordered in (("Role", r.roles, False),
                                       ("Preconditions", r.preconditions, False),
                                       ("Main Flow", r.main_flow, True),
@@ -493,7 +495,7 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
             b.append("<h3>%s</h3><%s>%s</%s>" % (
                 _h(title), tag, "".join("<li>%s</li>" % _h(x) for x in items), tag))
         if r.flow_mermaid:
-            b.append(_html_flow(r.flow_mermaid, "%s 流程" % r.id))
+            b.append(_html_flow(r.flow_mermaid, LBL(doc, "flow_of") % r.id, doc))
         if with_evidence:
             b.append(_html_evidence(doc, r.evidence))
         b.append(_html_notes(doc, "req:%s" % r.id))
@@ -702,7 +704,7 @@ def _qquote(e, doc: URDDocument) -> str:
             % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)))
 
 
-def _qnote(nt) -> str:
+def _qnote(nt, doc) -> str:
     """Qt 預覽版的補充卡片。QTextBrowser 不支援 border-radius 與 flex，
     所以改用 table 畫左側細邊條 —— 與 _qquote 同一套手法。"""
     stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
@@ -710,7 +712,7 @@ def _qnote(nt) -> str:
     return ('<table border="0" cellpadding="6" cellspacing="0" width="100%%">'
             '<tr><td width="3" bgcolor="#80868B"></td>'
             '<td bgcolor="#FAFBFC" style="font-size:12px; color:#1F2328;">'
-            '<font color="#5F6368" size="1"><b>補充說明（人工）</b> %s</font><br>%s%s'
+            '<font color="#5F6368" size="1"><b>' + LBL(doc, "note_human") + '</b> %s</font><br>%s%s'
             '</td></tr></table>'
             % (_h(stamp), title, _h(nt.text or "").replace("\n", "<br>")))
 
@@ -721,14 +723,13 @@ def _qevidence(doc: URDDocument, items) -> str:
     good, bad = evcheck.cited(items), evcheck.unverified(items)
     out = [_qquote(e, doc) for e in good]
     if bad:
-        out.append('<p style="font-size:12px; color:#B06000;">'
-                   '⚠ AI 另外引用了 %d 句話，但在逐字稿裡找不到，已不列為佐證。'
-                   '採用這一欄之前請自行確認。</p>' % len(bad))
+        out.append('<p style="font-size:12px; color:#B06000;">%s</p>'
+                   % (LBL(doc, "evidence_unverified") % len(bad)))
     return "".join(out)
 
 
 def _qnotes_for(doc: URDDocument, target: str) -> str:
-    return "".join(_qnote(nt) for nt in doc.notes_for(target)
+    return "".join(_qnote(nt, doc) for nt in doc.notes_for(target)
                    if not nt.is_empty())
 
 
@@ -788,7 +789,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
         P.append(_qh(2, spec.title))
         if spec.kind == "requirement_list":
             if not doc.requirements:
-                P.append('<p style="color:#9AA0A6;"><i>尚未產生需求</i></p>')
+                P.append('<p style="color:#9AA0A6;"><i>%s</i></p>' % LBL(doc, "no_requirements"))
             else:
                 P.append(_qtable(["ID", "Item", "Description (User Story)", "Priority", "Expected"],
                                  [[r.id, r.item, r.description, r.priority,
@@ -798,7 +799,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                 P.append(_qh(3, "%s — %s" % (r.id, r.item),
                              _qpill(r.priority) + " " + _qpill(r.source)))
                 P.append('<p style="font-size:13px;">%s</p>'
-                         % (_h(r.scenario_description) or "<i>未取得</i>"))
+                         % (_h(r.scenario_description) or "<i>%s</i>" % LBL(doc, "not_obtained")))
                 # 需求層級的流程圖。Markdown / HTML / DOCX 一直都有，
                 # 只有這條路徑漏了 —— 於是 PDF 與 Export 的 inline 預覽
                 # 少掉整整一類內容，而且不會有任何錯誤訊息。
@@ -823,7 +824,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                     P.append(_qevidence(doc, r.evidence))
                 for nt in doc.notes_for("req:%s" % r.id):
                     if not nt.is_empty():
-                        P.append(_qnote(nt))
+                        P.append(_qnote(nt, doc))
         else:
             for fs in spec.fields:
                 f = doc.field(fs.key)
@@ -831,7 +832,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                     continue
                 P.append(_qh(3, fs.label, _qpill(f.source)))
                 if f.is_empty():
-                    P.append('<p style="color:#9AA0A6;"><i>未取得</i></p>')
+                    P.append('<p style="color:#9AA0A6;"><i>%s</i></p>' % LBL(doc, "not_obtained"))
                 elif fs.kind == "list":
                     P.append('<ul style="margin-top:2px;">%s</ul>'
                              % "".join('<li style="font-size:13px;">%s</li>' % _h(x)
