@@ -1112,6 +1112,18 @@ def _drop_layout(lay):
             _drop_layout(it.layout())
 
 
+def _pager_cursor(*buttons):
+    """分頁器按鈕的游標要跟著啟用狀態走。
+
+    `RequirementDetailCard` 自己是 `PointingHandCursor`（「點卡片看佐證」
+    的提示），而**游標會被子 widget 繼承** —— 停用的「下一筆」滑過去仍然
+    是一隻手，那是在說「這裡可以點」。QSS 的顏色已經講了一半，
+    游標是另一半：兩個訊號要一致，不然使用者只會相信比較樂觀的那個。
+    """
+    for b in buttons:
+        b.setCursor(Qt.PointingHandCursor if b.isEnabled() else Qt.ArrowCursor)
+
+
 class RequirementDetailCard(QFrame):
     focused = pyqtSignal(object)
     changed = pyqtSignal()
@@ -1231,6 +1243,7 @@ class RequirementDetailCard(QFrame):
             lambda: self.jump_requested.emit(self.req_ids[max(0, self.index - 1)]))
         nxt_btn.clicked.connect(
             lambda: self.jump_requested.emit(self.req_ids[min(n - 1, self.index + 1)]))
+        _pager_cursor(prev_btn, nxt_btn)
         row.addWidget(pos)
         row.addWidget(prev_btn)
         row.addWidget(nxt_btn)
@@ -2050,6 +2063,7 @@ class URDTab(QWidget):
         nxt.setObjectName("Pill")
         nxt.setEnabled(idx < len(SECTIONS) - 1)
         nxt.clicked.connect(lambda: self.outline.select(SECTIONS[idx + 1].key))
+        _pager_cursor(prev, nxt)
 
         l.addWidget(pos)
         l.addWidget(prev)

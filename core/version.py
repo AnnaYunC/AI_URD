@@ -19,11 +19,12 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-14.1"
+BUILD = "2026-09-14.2"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = ("修：AI 把表格回成物件時 User Roles 那一節打不開"
-              "（Business KPI / Glossary 同一個病），形狀改在本地收斂")
+BUILD_NOTE = ("修：AI 把表格回成物件時 User Roles 那一節打不開；"
+              "停用的「下一筆」現在看得出來不能按；"
+              "追問表改出 Word 版（順帶修好讀不回 Word 表格的老問題）")
 
 
 def git_head() -> str:

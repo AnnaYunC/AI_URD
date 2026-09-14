@@ -469,6 +469,89 @@ def _fill(md: str, answer: str = "一個月大約 30 件，尖峰 50 件",
     return "\n".join(out)
 
 
+def test_qa_sheet_docx():
+    """Word 版追問表：填得下去，而且讀得回來。
+
+    2026-09-14 使用者回報「md 格式不便於 user 操作」。改出 Word 版的時候
+    才發現**讀回來那條路本來就是斷的**：`ACCEPT` 收 `.docx`，但當時走的是
+    逐字稿的 `_parse_docx()`，它把一列併成「第一格：其餘格連在一起」，
+    於是答案與回答人黏成同一串、`_split_row()` 只看得到一格，整份表格
+    讀出來是「0 題有答案」—— 不拋錯，使用者只會覺得追問表沒有用。
+
+    所以這裡驗的是**往返**，不是「檔案產得出來」：在真正的 Word 表格
+    儲存格裡填字，再讀回來看答案、回答人、行號、closure 都對。
+    """
+    print("\n[Word 版追問表]")
+    import tempfile
+
+    from core import qa
+    from export import docx_writer, render
+
+    p, _t = _mock_round1()
+    if p is None:
+        check(False, "pipeline 跑得完")
+        return
+    doc = p.doc
+    path = docx_writer.write_qa_sheet(doc, os.path.join(tempfile.mkdtemp(), "qa.docx"))
+    check(os.path.getsize(path) > 0, "Word 版產得出來")
+
+    try:
+        import docx                                          # type: ignore
+    except ImportError:
+        print("  --  略過（沒有 python-docx）")
+        return
+
+    # 題目必須跟 Markdown 版**同一批**：兩個出口各組一次的話，使用者會在
+    # 兩份檔案之間看到不同的題號，然後不知道該信哪一份。
+    md = render.to_qa_sheet_markdown(doc)
+    wd = docx.Document(path)
+    qids = [r.cells[0].text.strip() for tb in wd.tables for r in tb.rows[1:]
+            if r.cells[0].text.strip().startswith("Q-")]
+    md_qids = [ln.split("|")[1].strip() for ln in md.splitlines()
+               if ln.startswith("| Q-") and not ln.startswith("| Q-ID")]
+    check(qids == md_qids and len(qids) > 1,
+          "Word 與 Markdown 是同一批題目",
+          "word=%s md=%s" % (qids[:3], md_qids[:3]))
+    check(all(r.cells[3].text.strip() == "" for tb in wd.tables
+              for r in tb.rows[1:]), "答案欄留白給人填")
+
+    # 在真的儲存格裡填字（使用者會做的事），再讀回來。
+    want = "一個月六十到八十件，旺季破一百"
+    n = 0
+    for tb in wd.tables:
+        for r in tb.rows[1:]:
+            if n < 3:
+                r.cells[3].text = want
+                r.cells[4].text = "陳總務"
+                n += 1
+    wd.save(path)
+
+    sheet = qa.parse_file(path, field_map=qa.field_map_of(doc))
+    check(len(sheet.items) == len(md_qids), "題目全部讀得回來",
+          "讀到 %d 題，應該有 %d 題" % (len(sheet.items), len(md_qids)))
+    check(len(sheet.answered) == n, "填了幾題就讀回幾題",
+          "讀到 %d 題有答案" % len(sheet.answered))
+    got = sheet.answered[0] if sheet.answered else None
+    check(bool(got) and want in got.answer, "答案欄的文字沒有黏到別欄",
+          "得到 %r" % (got.answer if got else None,))
+    check(bool(got) and got.respondent == "陳總務", "回答人讀得到",
+          "得到 %r" % (got.respondent if got else None,))
+    check(bool(sheet.doc) and sheet.doc.lines
+          and sheet.doc.lines[0].ref.startswith("Q1-"),
+          "答案編得到行號（引文才查得回去）")
+    check(qa.closure(sheet, doc)[0] == n, "closure 算得出這一輪回了幾題")
+
+    # 負向控制：換回舊的讀法，確認上面那幾條真的會叫。
+    from core.transcript import _parse_docx
+    old_rows = [t for _sp, t, _ts in _parse_docx(path)]
+    old_answers = sum(1 for r in old_rows
+                      for c in [qa._split_row(r)]
+                      if len(c) >= 4 and c[3].strip())
+    check(old_answers == 0 and len(sheet.answered) > 0,
+          "負向控制：舊的 docx 讀法確實一題都讀不到",
+          "舊讀法讀到 %d 題" % old_answers)
+
+
 def test_qa_sheet_numbering():
     """追問表的編號必須跟畫面上的大綱**完全一致**。"""
     print("\n[追問表編號]")
@@ -721,6 +804,7 @@ def main() -> int:
     test_terms_sample_is_shared()
     test_upload_page_multi()
     test_qa_sheet_numbering()
+    test_qa_sheet_docx()
     test_qa_roundtrip()
     test_qa_parsing_edge_cases()
     test_qa_is_interview_grade()

@@ -325,8 +325,11 @@ QPushButton {
     background: %(surface)s; color: %(text)s; border: 1px solid %(border)s;
     border-radius: %(r_input)dpx; padding: 7px 16px; font-size: %(fs_md)dpx;
 }
-QPushButton:hover  { background: %(grey_soft)s; }
-QPushButton:pressed{ background: %(divider)s; }
+/* hover / pressed 一律限定 `:enabled`。**Qt 的 `:hover` 對停用的 widget
+   照樣生效**，不加這個限定的話，停用的按鈕滑過去會亮起來 —— 那是在說
+   「我可以按」，而它按了不會有任何反應。 */
+QPushButton:hover:enabled  { background: %(grey_soft)s; }
+QPushButton:pressed:enabled{ background: %(divider)s; }
 QPushButton:disabled { color: %(text3)s; background: %(surface)s; border-color: %(divider)s; }
 
 QPushButton#Primary {
@@ -352,7 +355,14 @@ QPushButton#Ghost:hover { background: %(grey_soft)s; border-color: %(border)s; c
 QPushButton#Pill {
     border-radius: %(r_pill)dpx; padding: 4px 12px; font-size: %(fs_sm)dpx; color: %(text2)s;
 }
-QPushButton#Pill:hover { background: %(grey_soft)s; }
+QPushButton#Pill:hover:enabled { background: %(grey_soft)s; }
+/* **停用的 Pill 必須自己寫一條。** `QPushButton#Pill` 是 ID 選擇器，
+   特異性比上面那條 `QPushButton:disabled`（pseudo-class）高，所以它的
+   `color` 會把停用色蓋回去 —— 停用的按鈕看起來和能按的一模一樣。
+   2026-09-14 使用者回報「最後一筆還是有『下一筆』，點了沒反應」就是這個。 */
+QPushButton#Pill:disabled {
+    color: %(text3)s; background: transparent; border-color: %(divider)s;
+}
 /* 可勾選的 Pill 用來表示「模式開著」（流程圖編輯器的「連線」「原始碼」）。
    模式看不出開關狀態的話，使用者會以為按鈕沒反應。 */
 QPushButton#Pill:checked {

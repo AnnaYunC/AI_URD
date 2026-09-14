@@ -408,3 +408,66 @@ def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
             _evidence(d, r.evidence)
 
         _notes(d, doc_model, "req:%s" % r.id)
+
+
+# --------------------------------------------------------------------------
+# 追問表：要讓人**填**的那一份
+# --------------------------------------------------------------------------
+def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
+    """把追問表寫成一份真的能填的 Word 表格。
+
+    以前只有 Markdown。對我們很方便，對要填的人不是 —— 使用者回報
+    「md 格式不便於操作」（2026-09-14）。實務上這份表會 email 給用人主管
+    或受訪者填，而 `| Q-01 | … |` 這種東西多數人不知道是什麼，更不用說
+    在裡面打字還要小心不要弄壞直線。Word 的表格是他們每天在用的東西。
+
+    **Markdown 不移除**：貼進 Teams、貼進 GitHub 時它仍然是最好的格式。
+    兩者的題目來自 `render.qa_sheet_groups()` 同一份，不會各自漂移。
+
+    往返是閉合的：`core/qa.py` 讀得回 `.docx`（`ACCEPT` 本來就收），
+    答案欄留白就是「這一題還沒問到」。
+    """
+    _require_docx()
+    import docx
+    from docx.shared import Inches, Pt
+
+    from export import render as _render
+
+    d = docx.Document()
+    _styles(d, getattr(doc_model.meta, "output_lang", "zh-TW"))
+    for s in d.sections:
+        s.left_margin = s.right_margin = Inches(0.7)
+        s.top_margin = s.bottom_margin = Inches(0.8)
+
+    m = doc_model.meta
+    _h1(d, "追問表 — %s" % (m.title or m.urd_id))
+    _para(d, _render.QA_SHEET_HINT, size=9, color=C_MUTED)
+    _para(d, "填完存檔，回到 URD Studio 的 Upload 頁，用「加入追問表」把這個"
+             "檔案加進來。沒問到的題目留白就好 —— 空白會被當成「這一題還沒有"
+             "答案」，不會亂猜。", size=9, color=C_MUTED)
+    src = "、".join(s.title for s in doc_model.sources) or m.transcript_file
+    _para(d, "來源：%s　·　%s　·　%s" % (src, m.location, m.date),
+          size=9, color=C_FAINT)
+
+    groups = _render.qa_sheet_groups(doc_model)
+    if not groups:
+        _para(d, "沒有待追問的項目：每個必填欄位都有訪談佐證，AI 也沒有其他建議。",
+              italic=True, color=C_FAINT)
+        d.save(path)
+        return path
+
+    # 答案欄要明顯比其他欄寬 —— 那是唯一要動筆的地方，窄了會讓人以為
+    # 只能寫幾個字。Q-ID 反過來要窄，它只有六個字元。
+    widths = [0.62, 2.75, 1.45, 2.35, 0.78]
+    for aspect, rows in groups:
+        _para(d, "", space_before=6)
+        _h2(d, aspect)
+        _table(d, _render.QA_SHEET_COLUMNS, rows, widths=widths)
+
+    total, gap, ai = _render.qa_sheet_counts(doc_model)
+    _para(d, "", space_before=10)
+    _para(d, "共 %d 題（必問 %d、AI 建議 %d）" % (total, gap, ai),
+          size=9, color=C_MUTED)
+    _para(d, footer_text(doc_model), size=8, color=C_FAINT)
+    d.save(path)
+    return path

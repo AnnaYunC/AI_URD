@@ -418,6 +418,46 @@ def test_field_card(win, app):
               "流程圖欄位的按鈕寫明是編輯流程圖", mm[0].btn_edit.text())
 
 
+def test_disabled_pager(win, app):
+    """走到最後一筆時，「下一筆」必須**看起來**就是不能按的。
+
+    2026-09-14 使用者回報「最後一筆還是有『下一筆』，點了沒反應」。
+    程式其實有 `setEnabled(False)`，壞的是樣式：`QPushButton#Pill` 是
+    ID 選擇器，特異性比 `QPushButton:disabled`（pseudo-class）高，
+    所以停用的 Pill 把啟用時的文字顏色蓋了回去 —— 停用與可按長得一模一樣。
+    Qt 的 `:hover` 對停用的 widget 又照樣生效，滑過去還會亮起來。
+
+    所以這裡量的是**畫出來的顏色**，不是 `isEnabled()`（那個一直都是對的，
+    正因為它是對的，這個 bug 才活了這麼久）。
+    """
+    print("\n[停用的分頁器看得出來是停用的]")
+    from PyQt5.QtWidgets import QPushButton
+    from ui import theme as T
+
+    win.tab_urd.show_section("req_detail")
+    app.processEvents()
+    cards = [c for c in win.tab_urd.findChildren(QPushButton)
+             if c.text().startswith(("下一筆", "◀ 上一筆", "上一節", "下一節"))]
+    check(bool(cards), "找得到分頁器按鈕")
+    dis = [b for b in cards if not b.isEnabled()]
+    en = [b for b in cards if b.isEnabled()]
+    check(bool(dis), "第一筆時「上一筆」是停用的")
+    if not dis or not en:
+        return
+
+    # 量的是樣式表裡的選擇器，因為這個 bug 就是選擇器特異性 —— `isEnabled()`
+    # 一直都是對的，正因為它是對的，這個 bug 才活了這麼久。離屏沒有字型，
+    # 取樣文字像素量不到東西（§9），所以守在合約這一層。
+    qss = T.qss()
+    check("QPushButton#Pill:disabled" in qss,
+          "Pill 有自己的停用樣式（ID 選擇器蓋得過 :disabled）")
+    check("QPushButton#Pill:hover:enabled" in qss and
+          "QPushButton#Pill:hover {" not in qss,
+          "Pill 的 hover 限定 :enabled")
+    check(all(b.cursor().shape() != Qt.PointingHandCursor for b in dis),
+          "停用的按鈕不是手指游標（卡片的游標會被子 widget 繼承）")
+
+
 def test_requirement_card(win, app):
     """需求細節：按鈕真的會做事，流程圖編得動。"""
     print("\n[需求細節卡片]")
@@ -961,6 +1001,7 @@ def main() -> int:
     win = _window(project)
 
     test_no_dead_buttons(win, app)
+    test_disabled_pager(win, app)
     test_field_card(win, app)
     test_table_rows(app)
     test_table_geometry(app)

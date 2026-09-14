@@ -32,7 +32,14 @@ FORMATS = [
     # 追問表是訪談大綱的**可回填版本**，不是第二份大綱：同一批題目、同樣的
     # 編號，差別在它排成表格、留了答案欄。它是第二輪訪談的入口 ——
     # 問完把同一個檔案丟回 Upload 頁，答案就成為這一輪的一份正典來源。
-    ("qa", tr("追問表（可回填）"), tr("帶編號的問答表；問完丟回 Upload 頁就能跑第二輪"), True),
+    # **預設給 Word 版。** 要填這份表的是用人主管與受訪者，不是我們：
+    # `| Q-01 | … |` 多數人不知道是什麼，在裡面打字還要小心不要弄壞直線
+    # （2026-09-14 使用者回報「md 格式不便於操作」）。Markdown 版留著，
+    # 貼進 Teams 或 GitHub 時它仍然是最好的格式。
+    ("qa", tr("追問表（可回填．Word）"),
+     tr("帶編號的問答表，答案欄留白；填完丟回 Upload 頁就能跑第二輪"), True),
+    ("qa_md", tr("追問表（Markdown）"),
+     tr("同一批題目的純文字版，適合貼進 Teams 或 email 內文"), True),
 ]
 
 # **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
@@ -354,6 +361,9 @@ class ExportPage(QWidget):
                 _write(p, render.to_outline_markdown(doc))
                 written.append(p)
             if self.checks["qa"].isChecked():
+                written.append(docx_writer.write_qa_sheet(
+                    doc, os.path.join(d, base + "_追問表.docx")))
+            if self.checks["qa_md"].isChecked():
                 p = os.path.join(d, base + "_追問表.md")
                 _write(p, render.to_qa_sheet_markdown(doc))
                 written.append(p)

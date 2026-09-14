@@ -84,11 +84,32 @@ class QASheet:
 # 解析
 # --------------------------------------------------------------------------
 def _read_rows(path: str) -> List[str]:
-    """把檔案讀成一行一行的純文字。docx 走既有的解析器，不另外寫一套。"""
+    """把檔案讀成一行一行的純文字。
+
+    **Word 的表格要保住格子邊界。** 逐字稿用的 `_parse_docx()` 會把一列
+    併成 `"第一格：其餘幾格連在一起"` —— 那對逐字稿是對的（一列就是一句
+    發言），對追問表卻是災難：答案與回答人被黏進同一串，`_split_row()`
+    只看得到一格，於是整份表格讀出來「0 題有答案」，而且不拋錯
+    （2026-09-14 發現，追問表改出 Word 版時才浮出來）。
+
+    所以表格自己讀，一列還原成 `| 格 | 格 | … |` 交給 `_split_row()`。
+    段落照舊收 —— 使用者可能是把 Markdown 貼進 Word 再存回來的。
+    """
     ext = os.path.splitext(path)[1].lower()
     if ext == ".docx" or sniff_format(path) == "zip":
-        from .transcript import _parse_docx
-        return [t for _sp, t, _ts in _parse_docx(path)]
+        try:
+            import docx                                     # type: ignore
+        except ImportError:
+            raise RuntimeError("需要 python-docx 才能讀取 .docx 的追問表")
+        d = docx.Document(path)
+        rows = [p.text for p in d.paragraphs]
+        for tbl in d.tables:
+            for row in tbl.rows:
+                cells = [" ".join((c.text or "").split()).replace("|", "\\|")
+                         for c in row.cells]
+                if any(cells):
+                    rows.append("| %s |" % " | ".join(cells))
+        return rows
     for enc in ("utf-8-sig", "utf-8", "cp950", "big5", "latin-1"):
         try:
             with open(path, "r", encoding=enc) as f:

@@ -605,6 +605,37 @@ def outline_questions(doc: URDDocument) -> List[dict]:
 
 QA_SHEET_HINT = "只填「答案」欄。不要改動 Q-ID，它是答案對回欄位的唯一依據。"
 
+QA_SHEET_COLUMNS = ["Q-ID", "問題", "會補進", "答案", "回答人"]
+
+
+def qa_sheet_groups(doc: URDDocument) -> List[tuple]:
+    """追問表的內容，依面向分組：`[(面向, [[Q-ID, 問題, 會補進, 答案, 回答人], …]), …]`
+
+    **Markdown 與 Word 共用這一份。** 兩個出口各自組一次的話，遲早一邊多
+    一題、一邊少一題，而那不會拋錯 —— 使用者只會在兩份檔案之間看到不同的
+    題號，然後不知道該信哪一份（§11.6a 對「畫面與匯出」也是這樣決定的）。
+
+    答案與回答人固定留空：那正是要請人填的兩欄。
+    """
+    groups: List[tuple] = []
+    for q in outline_questions(doc):
+        target = (q["section"] if q["kind"] == "ai"
+                  else "%s（%s）" % (q["question"], q["section"]))
+        text = (q["question"] if q["kind"] == "ai"
+                else "請說明「%s」：%s" % (q["question"], q["why"]))
+        if not groups or groups[-1][0] != q["aspect_label"]:
+            groups.append((q["aspect_label"], []))
+        groups[-1][1].append([q["qid"], " ".join(str(text).split()),
+                              " ".join(str(target).split()), "", ""])
+    return groups
+
+
+def qa_sheet_counts(doc: URDDocument) -> tuple:
+    """(總題數, 必問, AI 建議)。三個出口都要印同一組數字。"""
+    qs = outline_questions(doc)
+    gap = sum(1 for q in qs if q["kind"] == "gap")
+    return len(qs), gap, len(qs) - gap
+
 
 def to_qa_sheet_markdown(doc: URDDocument) -> str:
     """可回填的**追問表**：把訪談大綱變成一份帶編號、能填答案的表格。
@@ -636,24 +667,15 @@ def to_qa_sheet_markdown(doc: URDDocument) -> str:
         L += ["_沒有待追問的項目：每個必填欄位都有訪談佐證，AI 也沒有其他建議。_", ""]
         return "\n".join(L).rstrip() + "\n"
 
-    last = None
-    for q in qs:
-        if q["aspect_label"] != last:
-            last = q["aspect_label"]
-            L += ["", "## %s" % last, "",
-                  "| Q-ID | 問題 | 會補進 | 答案 | 回答人 |",
-                  "|---|---|---|---|---|"]
-        target = q["section"] if q["kind"] == "ai" else "%s（%s）" % (
-            q["question"], q["section"])
-        # 必問那一類的「問題」其實是欄位名，要寫成一句真的問得出口的話。
-        text = (q["question"] if q["kind"] == "ai"
-                else "請說明「%s」：%s" % (q["question"], q["why"]))
-        L.append("| %s | %s | %s | | |" % (
-            q["qid"], _cell(text), _cell(target)))
+    for aspect, rows in qa_sheet_groups(doc):
+        L += ["", "## %s" % aspect, "",
+              "| %s |" % " | ".join(QA_SHEET_COLUMNS),
+              "|%s|" % "|".join(["---"] * len(QA_SHEET_COLUMNS))]
+        for r in rows:
+            L.append("| %s |" % " | ".join(_cell(c) for c in r))
+    total, gap, ai = qa_sheet_counts(doc)
     L += ["", "---", "",
-          "共 %d 題（必問 %d、AI 建議 %d）" % (
-              len(qs), sum(1 for q in qs if q["kind"] == "gap"),
-              sum(1 for q in qs if q["kind"] == "ai")), ""]
+          "共 %d 題（必問 %d、AI 建議 %d）" % (total, gap, ai), ""]
     return "\n".join(L).rstrip() + "\n"
 
 
