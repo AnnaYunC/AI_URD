@@ -19,6 +19,18 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # (檔案, 標記字串, 說明)
+# 「代理入口與交接說明」—— 不參與程式行為，缺了就略過相關檢查（見 main()）。
+#
+# **不要把 `.py` 或 `ai/prompts/*.md` 加進來。** 那些是隨程式散佈的資產，
+# 缺一個就是貼漏檔案，而偵測貼漏檔案正是這支腳本存在的理由。
+OPTIONAL_DOCS = {
+    "CLAUDE.md",
+    "CLAUDE_TESTER.md",
+    "AI_CONTEXT_URD_Studio.md",
+    "docs/測試流程.md",
+    "docs/公司環境驗收清單.md",
+}
+
 CHECKS = [
     # --- 檔案必須存在 ---
     ("core/evidence.py", "def verify_list", "引文本地驗證模組"),
@@ -89,6 +101,8 @@ CHECKS = [
     ("export/render.py", "from export.labels import label", "render 走標籤表"),
     ("export/docx_writer.py", "def _qa_columns", "追問表欄位跟著文件語言"),
     ("ai/engine.py", "def prompt_lang", "提示詞語言可切換"),
+    ("tools/selfcheck.py", "OPTIONAL_DOCS",
+     "交接文件缺席時略過而不是報紅"),
     ("ai/prompts/en/p1_extract.md", "never be translated",
      "英文版提示詞保住引文不得翻譯的規則"),
     ("ai/prompts/p3b_narrative.md", "節點文字一律使用",
@@ -101,8 +115,8 @@ CHECKS = [
     ("tools/testkit.py", "REAL_PLATFORM", "測試報告知道哪幾支不能走 offscreen"),
     ("tools/testkit.py", "第一次失敗、重跑通過", "間歇性失敗會被如實標記"),
     ("docs/測試流程.md", "程式碼是單向的", "角色 A／B 的交接流程有寫下來"),
-    ("docs/測試流程.md", "cp CLAUDE_TESTER.md CLAUDE.md",
-     "換入口檔的步驟有寫下來"),
+    ("docs/測試流程.md", "project instructions",
+     "角色 B 指示要放哪裡有寫下來"),
     ("CLAUDE_TESTER.md", "不要修改任何程式碼",
      "角色 B 有自己的入口檔"),
     ("CLAUDE_TESTER.md", "這些不是 bug",
@@ -1146,6 +1160,29 @@ def main() -> int:
             print("（這台是測試機：CLAUDE.md 是角色 B 的入口，"
                   "跳過開發用入口的檢查）\n")
             checks = [c for c in CHECKS if c[0] != "CLAUDE.md"]
+
+    # **交接文件不在，不算缺陷。**
+    #
+    # 2026-09-14 實測：使用者把程式貼到公司時沒有帶 `CLAUDE.md` 與
+    # `CLAUDE_TESTER.md`（那份的文字改貼進 project instructions 了），
+    # 於是這裡報了四項「檔案不存在」。角色 B 被交代「不是全綠就停下來」，
+    # 但它**修不了** —— 那些檔案本來就不該在那台機器上。
+    #
+    # 一個「執行的人無論如何都無法讓它變綠」的檢查不是檢查，是雜訊，
+    # 而雜訊會訓練人忽略紅色。所以缺少這一類檔案改成**跳過並明講**。
+    #
+    # 界線要畫清楚：`.py` 與 `ai/prompts/*.md` 是隨程式散佈的資產，
+    # 缺了就是**貼漏檔案** —— 那正是 selfcheck 存在的理由，一律維持 NG。
+    # 這份清單只收「代理入口與交接說明」，它們不參與程式行為。
+    skipped = [(rel, desc) for rel, marker, desc in checks
+               if rel in OPTIONAL_DOCS and not os.path.exists(os.path.join(ROOT, rel))]
+    if skipped:
+        checks = [c for c in checks if not (c[0] in OPTIONAL_DOCS
+                                            and not os.path.exists(os.path.join(ROOT, c[0])))]
+        print("（以下交接文件不在這台機器上，相關檢查略過 —— 不影響程式行為）")
+        for rel, desc in skipped:
+            print("    略過  %-24s %s" % (rel, desc))
+        print()
 
     ok, bad = 0, []
     for rel, marker, desc in checks:
