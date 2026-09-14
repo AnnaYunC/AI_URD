@@ -26,6 +26,28 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 FAILED = []
 
 
+
+
+def _qa_text(doc) -> str:
+    """匯出的追問表（Word）裡的全部文字 —— 段落與表格儲存格都要收。
+
+    2026-09-14 之前這裡比對的是 `to_outline_markdown()` 的字串。訪談大綱
+    與追問表的題目本來就完全相同，只留一份之後大綱那個函式就沒有了
+    （使用者要求只留 `追問表.docx`）。守的東西不變：**畫面上看到的缺口，
+    匯出的檔案裡一定也要有**。
+    """
+    import tempfile
+    from export import docx_writer
+    p = docx_writer.write_qa_sheet(
+        doc, os.path.join(tempfile.mkdtemp(), "qa.docx"))
+    import docx                                              # type: ignore
+    d = docx.Document(p)
+    parts = [x.text for x in d.paragraphs]
+    for tb in d.tables:
+        for row in tb.rows:
+            parts += [c.text for c in row.cells]
+    return " ".join(parts)
+
 def check(ok: bool, what: str, detail: str = ""):
     if ok:
         print("  OK  %s" % what)
@@ -331,11 +353,10 @@ def test_pipeline_and_export(tmp):
               "算成有填的話一份 SOP 會看起來像完成的 URD")
         check(ds2.unconfirmed > 0, "只有文件時每一項都計入待訪談確認")
 
-        outline = render.to_outline_markdown(d2)
-        check("這不是 URD" in outline, "訪談大綱開宗明義說自己不是 URD")
-        check("必問（本地計算，不是 AI 推測）" in outline, "大綱分成本地缺口與 AI 建議兩層")
-        check("已從文件掌握的現況" in outline, "大綱附上已掌握的現況供逐項核對")
-        check("附錄：本次使用的來源" in outline, "大綱列出本次來源")
+        outline = _qa_text(d2)
+        check("本次沒有訪談逐字稿" in outline, "追問表開宗明義說自己不是 URD")
+        check("已從文件掌握的現況" in outline, "追問表附上已掌握的現況供逐項核對")
+        check("本次使用的來源" in outline, "追問表列出本次來源")
         gaps_a = render.outline_gaps(d2)
         gaps_b = render.outline_gaps(d2)
         check(gaps_a == gaps_b, "缺口清單是決定性的（跑兩次一樣）",
@@ -346,9 +367,9 @@ def test_pipeline_and_export(tmp):
         from ui.w_export import ExportPage
         page = ExportPage()
         page.set_project(box2["p"])
-        check(page.checks["outline"].isChecked(),
-              "只有文件時 Export 預設勾選訪談大綱")
-        check("訪談大綱" in page.status.text(), "Export 頁有講清楚主產物是哪一份")
+        check(page.checks["qa"].isChecked(),
+              "只有文件時 Export 預設勾選追問表")
+        check("追問表" in page.status.text(), "Export 頁有講清楚主產物是哪一份")
         page.deleteLater()
 
 

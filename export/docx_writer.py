@@ -441,6 +441,13 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
 
     m = doc_model.meta
     _h1(d, "追問表 — %s" % (m.title or m.urd_id))
+    if not doc_model.has_interview():
+        # 沒有訪談時這份表就是主產出（§11.6）。「這不是 URD」必須寫在
+        # 最上面 —— 拿著一份標滿「未經訪談確認」的東西去見主管，
+        # 比不給還糟。
+        _para(d, "本次沒有訪談逐字稿：工具只能從參考文件摸清現況，"
+                 "以下每一項都必須向人確認之後，才會成為需求。",
+              size=9, bold=True, color=C_MUTED)
     _para(d, _render.QA_SHEET_HINT, size=9, color=C_MUTED)
     _para(d, "填完存檔，回到 URD Studio 的 Upload 頁，用「加入追問表」把這個"
              "檔案加進來。沒問到的題目留白就好 —— 空白會被當成「這一題還沒有"
@@ -463,6 +470,33 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
         _para(d, "", space_before=6)
         _h2(d, aspect)
         _table(d, _render.QA_SHEET_COLUMNS, rows, widths=widths)
+
+    # 已經從文件讀到的現況要跟著帶去會議室：訪談時是拿著它逐項核對
+    # 「我看到的現況是這樣，對嗎？」—— 只給問題不給現況，受訪者得從零
+    # 講一遍，那場會議會長很多。這一段本來只在訪談大綱裡，2026-09-14
+    # 大綱收掉之後搬過來 —— **收掉一個出口不等於可以少掉內容。**
+    known = []
+    for spec in SECTIONS:
+        if spec.kind in ("requirement_list", "requirement_detail"):
+            continue
+        for fs in spec.fields:
+            f = doc_model.fields.get(fs.key)
+            if f is None or f.is_empty() or not doc_model.is_document_only(f.evidence):
+                continue
+            known.append((fs.label, _render._one_line(f.value)))
+    if known:
+        _para(d, "", space_before=10)
+        _h2(d, "已從文件掌握的現況")
+        _para(d, "以下內容來自參考文件，尚未經任何人確認，訪談時請逐項核對：",
+              size=9, color=C_MUTED)
+        _bullets(d, ["%s：%s" % (lab, val) for lab, val in known])
+
+    if doc_model.sources:
+        _para(d, "", space_before=8)
+        _h2(d, "本次使用的來源")
+        _table(d, ["代號", "種類", "檔名"],
+               [[s.id, s.kind_label, s.title] for s in doc_model.sources],
+               widths=[0.8, 1.2, 4.0])
 
     total, gap, ai = _render.qa_sheet_counts(doc_model)
     _para(d, "", space_before=10)

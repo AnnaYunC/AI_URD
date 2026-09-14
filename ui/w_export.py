@@ -26,20 +26,17 @@ FORMATS = [
     ("pdf", "PDF", tr("列印與歸檔用"), True),
     ("json", "JSON", tr("機器可讀，供下游程式使用"), True),
     ("md", "Markdown", tr("純文字格式，供下游 AI 產出 PRD 使用"), True),
-    # 訪談大綱是**獨立的產出**，不是 URD 的附錄。沒有訪談逐字稿時它才是主產物：
-    # 那種情況下工具產不出 URD，能交付的就是「已從文件摸清什麼 ＋ 還要問什麼」。
-    ("outline", tr("訪談大綱"), tr("必須向使用者確認的缺口清單，可直接帶去訪談"), True),
-    # 追問表是訪談大綱的**可回填版本**，不是第二份大綱：同一批題目、同樣的
-    # 編號，差別在它排成表格、留了答案欄。它是第二輪訪談的入口 ——
-    # 問完把同一個檔案丟回 Upload 頁，答案就成為這一輪的一份正典來源。
-    # **預設給 Word 版。** 要填這份表的是用人主管與受訪者，不是我們：
-    # `| Q-01 | … |` 多數人不知道是什麼，在裡面打字還要小心不要弄壞直線
-    # （2026-09-14 使用者回報「md 格式不便於操作」）。Markdown 版留著，
-    # 貼進 Teams 或 GitHub 時它仍然是最好的格式。
-    ("qa", tr("追問表（可回填．Word）"),
-     tr("帶編號的問答表，答案欄留白；填完丟回 Upload 頁就能跑第二輪"), True),
-    ("qa_md", tr("追問表（Markdown）"),
-     tr("同一批題目的純文字版，適合貼進 Teams 或 email 內文"), True),
+    # **追問表是缺口清單唯一的出口。** 曾經有兩份：訪談大綱（讀的）與
+    # 追問表（填的），而它們的題目與編號本來就完全相同 —— 追問表只是多了
+    # 答案欄。兩個選項並存只是逼使用者在兩份一樣的東西之間挑一個，
+    # 而挑錯的那份收不回來（2026-09-14 使用者要求只留一份）。
+    # 大綱獨有的「已從文件掌握的現況」與「本次使用的來源」搬進 Word 版 ——
+    # 收掉一個出口不等於可以少掉內容。
+    #
+    # 只出 Word：要填這份表的是用人主管與受訪者，不是我們。`| Q-01 | … |`
+    # 多數人不知道是什麼，在裡面打字還要小心不要弄壞直線。
+    ("qa", tr("追問表（可回填）"),
+     tr("Word 表格，答案欄留白；問完丟回 Upload 頁就能跑下一輪"), True),
 ]
 
 # **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
@@ -189,7 +186,7 @@ class ExportPage(QWidget):
         self.project = project
         self._refresh_preview()
         self._refresh_btn()
-        # 只有參考資料的時候，主產物是訪談大綱而不是 URD。這裡不強制改勾選
+        # 只有參考資料的時候，主產物是追問表而不是 URD。這裡不強制改勾選
         # （使用者仍然可能想要那份草稿），但**必須講出來** —— 讓人拿著一份
         # 標滿「未經訪談確認」的檔案去見主管，比不給還糟。
         doc = project.doc if project else None
@@ -197,10 +194,10 @@ class ExportPage(QWidget):
             # 主產物要預先勾好。只講一句話而不勾，等於要使用者自己在
             # 六個格式裡找出哪一個才是他真正該拿的 —— 那是我們的判斷，
             # 不該推給他。其他格式維持原本的預設，他仍然拿得到草稿。
-            self.checks["outline"].setChecked(True)
+            self.checks["qa"].setChecked(True)
             self.status.setText(
                 tr("本次沒有訪談逐字稿：URD 只是草稿，"
-                   "真正可以帶去用的是已勾選的「訪談大綱」。"))
+                   "真正可以帶去用的是已勾選的「追問表」。"))
         else:
             self.status.setText("")
         self.refresh_confirmation()
@@ -356,17 +353,9 @@ class ExportPage(QWidget):
                 _write(p, render.to_markdown(
                     doc, with_handoff=self.opts["handoff"].isChecked(), **self._kw()))
                 written.append(p)
-            if self.checks["outline"].isChecked():
-                p = os.path.join(d, base + "_outline.md")
-                _write(p, render.to_outline_markdown(doc))
-                written.append(p)
             if self.checks["qa"].isChecked():
                 written.append(docx_writer.write_qa_sheet(
                     doc, os.path.join(d, base + "_追問表.docx")))
-            if self.checks["qa_md"].isChecked():
-                p = os.path.join(d, base + "_追問表.md")
-                _write(p, render.to_qa_sheet_markdown(doc))
-                written.append(p)
             if self.checks["json"].isChecked():
                 p = os.path.join(d, base + ".json")
                 _write(p, doc.to_json())
@@ -387,19 +376,19 @@ class ExportPage(QWidget):
         self.status.setText(tr("已輸出 %d 個檔案至 %s") % (len(written), d))
 
     def export_strategy(self):
-        """Analysis 分頁的「匯出訪談大綱」。與 FORMATS 裡的 outline 是**同一份**
-        產物，刻意共用 `to_outline_markdown()` —— 兩個入口產出不同內容的話，
-        使用者會不知道該信哪一份。"""
+        """Analysis 分頁的「匯出追問表」。與 FORMATS 裡那一項是**同一個檔案**，
+        刻意共用 `write_qa_sheet()` —— 兩個入口產出不同內容的話，使用者會
+        不知道該信哪一份（§11.6a）。"""
         if not self.project:
             return
         p, _ = QFileDialog.getSaveFileName(
-            self, tr("匯出訪談大綱"),
+            self, tr("匯出追問表"),
             os.path.join(workspace_dir(),
-                        "%s_outline.md" % readable_stem(self.project.doc.meta)),
-            "Markdown (*.md)")
+                        "%s_追問表.docx" % readable_stem(self.project.doc.meta)),
+            "Word (*.docx)")
         if p:
-            _write(p, render.to_outline_markdown(self.project.doc))
-            self.status.setText(tr("訪談大綱已輸出：%s") % p)
+            docx_writer.write_qa_sheet(self.project.doc, p)
+            self.status.setText(tr("追問表已輸出：%s") % p)
 
 
 def _write(path: str, text: str):

@@ -6,9 +6,10 @@
 1. Coverage 標「本地計算」，其餘三項標「AI 評估」並附上幾則建議在解釋它。
 2. 沒有訪談逐字稿時**整張評分卡片收起來**。「訪談品質 0 分」與「本次沒有
    訪談」是兩件事，前者是誤導（§11.6）。
-3. 下方的「訪談大綱」與 `export/render.to_outline_markdown()` 是同一個結構：
+3. 下方的「追問表」與 `export/docx_writer.write_qa_sheet()` 是同一個結構：
    一、本地算出的必問缺口；二、AI 建議追問。舊版只顯示第二層，使用者在
-   畫面上看到 6 題、按匯出卻拿到 27 項。
+   畫面上看到 6 題、按匯出卻拿到 27 項。畫面與檔案**連名字都要一樣** ——
+   2026-09-14 之前畫面寫「訪談大綱」、匯出的檔案叫「追問表」。
 """
 
 from __future__ import annotations
@@ -95,7 +96,7 @@ class AnalysisTab(QWidget):
         nl.addWidget(body_text(tr(
             "訪談品質沒有東西可以評 —— 參考文件說明的是「流程現在長什麼樣」，"
             "不是「誰需要改成什麼」。\n"
-            "下方的訪談大綱才是本次真正可以帶去用的產物。")))
+            "下方的追問表才是本次真正可以帶去用的產物。")))
         self.no_iv.setVisible(False)
         lay.addWidget(self.no_iv)
 
@@ -137,10 +138,10 @@ class AnalysisTab(QWidget):
 
         # ---- 訪談大綱 ----
         # 名稱與 Export 頁、與 to_outline_markdown() 統一。舊版這裡叫
-        # 「INTERVIEW STRATEGY」、旁邊的按鈕叫「匯出訪談大綱」——
-        # 同一個東西兩個名字，使用者不會知道那是同一份。
+        # 標題、按鈕、匯出的檔名三者一律同一個詞（追問表）——
+        # 同一個東西給兩個名字，使用者不會知道那是同一份。
         head = QHBoxLayout()
-        head.addWidget(label(tr("訪談大綱 · NEXT INTERVIEW"), "Overline"), 1)
+        head.addWidget(label(tr("追問表 · NEXT INTERVIEW"), "Overline"), 1)
         btn = QPushButton(tr("匯出"))
         btn.setObjectName("Pill")
         btn.clicked.connect(self.export_strategy.emit)

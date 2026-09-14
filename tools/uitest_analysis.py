@@ -32,6 +32,28 @@ except Exception:                                          # noqa: BLE001
 FAILED = []
 
 
+
+
+def _qa_text(doc) -> str:
+    """匯出的追問表（Word）裡的全部文字 —— 段落與表格儲存格都要收。
+
+    2026-09-14 之前這裡比對的是 `to_outline_markdown()` 的字串。訪談大綱
+    與追問表的題目本來就完全相同，只留一份之後大綱那個函式就沒有了
+    （使用者要求只留 `追問表.docx`）。守的東西不變：**畫面上看到的缺口，
+    匯出的檔案裡一定也要有**。
+    """
+    import tempfile
+    from export import docx_writer
+    p = docx_writer.write_qa_sheet(
+        doc, os.path.join(tempfile.mkdtemp(), "qa.docx"))
+    import docx                                              # type: ignore
+    d = docx.Document(p)
+    parts = [x.text for x in d.paragraphs]
+    for tb in d.tables:
+        for row in tb.rows:
+            parts += [c.text for c in row.cells]
+    return " ".join(parts)
+
 def check(ok: bool, what: str, detail: str = ""):
     if ok:
         print("  OK  %s" % what)
@@ -141,14 +163,14 @@ def test_screen_equals_export(doc):
     print("\n[畫面上的訪談大綱 == 匯出的訪談大綱]")
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
-    from export.render import outline_gaps, to_outline_markdown
+    from export.render import outline_gaps
     from ui.tab_analysis import AnalysisTab
 
     tab = AnalysisTab()
     tab.set_document(doc)
     texts = " ".join(_labels(tab.outline_holder))
     gaps = outline_gaps(doc)
-    md = to_outline_markdown(doc)
+    md = _qa_text(doc)
 
     check(bool(gaps), "這份測試文件確實有缺口可以驗",
           "沒有缺口的話這個測試等於沒跑")
@@ -156,7 +178,7 @@ def test_screen_equals_export(doc):
     check(not missed, "本地算出的每一項缺口都出現在畫面上",
           "畫面少了 %r —— 螢幕與匯出不一致" % missed[:3])
     check(all(g["field"] in md for g in gaps),
-          "同樣每一項也都出現在匯出的大綱裡")
+          "同樣每一項也都出現在匯出的追問表裡")
 
     qs = [s.question for s in doc.analysis.strategy]
     check(all(q in texts for q in qs), "AI 建議追問也都在畫面上")
@@ -305,7 +327,7 @@ def test_aspects(_doc=None):
     print("\n[訪談大綱依面向分組]")
     from PyQt5.QtWidgets import QApplication, QLabel
     from core import aspect as asp
-    from export.render import outline_gaps, to_outline_markdown
+    from export.render import outline_gaps
     from ui.tab_analysis import AnalysisTab
     app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
 
@@ -344,7 +366,7 @@ def test_aspects(_doc=None):
     tab = AnalysisTab()
     tab.set_document(doc)
     texts = " ".join(_labels(tab.outline_holder))
-    md = to_outline_markdown(doc)
+    md = _qa_text(doc)
     used = {g["aspect"] for g in gaps}
     used |= {asp.normalize(getattr(s, "aspect", "") or "")
              for s in doc.analysis.strategy}

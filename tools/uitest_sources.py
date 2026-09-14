@@ -37,6 +37,28 @@ except Exception:                                          # noqa: BLE001
 FAILED = []
 
 
+
+
+def _qa_text(doc) -> str:
+    """匯出的追問表（Word）裡的全部文字 —— 段落與表格儲存格都要收。
+
+    2026-09-14 之前這裡比對的是 `to_outline_markdown()` 的字串。訪談大綱
+    與追問表的題目本來就完全相同，只留一份之後大綱那個函式就沒有了
+    （使用者要求只留 `追問表.docx`）。守的東西不變：**畫面上看到的缺口，
+    匯出的檔案裡一定也要有**。
+    """
+    import tempfile
+    from export import docx_writer
+    p = docx_writer.write_qa_sheet(
+        doc, os.path.join(tempfile.mkdtemp(), "qa.docx"))
+    import docx                                              # type: ignore
+    d = docx.Document(p)
+    parts = [x.text for x in d.paragraphs]
+    for tb in d.tables:
+        for row in tb.rows:
+            parts += [c.text for c in row.cells]
+    return " ".join(parts)
+
 def check(ok: bool, what: str, detail: str = ""):
     if ok:
         print("  OK  %s" % what)
@@ -452,21 +474,30 @@ def _mock_round1():
     return box.get("p"), t
 
 
-def _fill(md: str, answer: str = "一個月大約 30 件，尖峰 50 件",
-          who: str = "林小美", only_first: int = 0) -> str:
-    """模擬使用者填答案：在表格的「答案」欄寫字。"""
-    out, n = [], 0
-    for ln in md.splitlines():
-        # `| Q-ID |` 是表頭，不是題目 —— 每個面向各有一份。
-        if ln.startswith("| Q-") and not ln.startswith("| Q-ID"):
+def _sheet(doc, path: str, *, answer: str = "一個月大約 30 件，尖峰 50 件",
+           who: str = "林小美", only_first: int = -1) -> str:
+    """做一份追問表（Word），並在答案欄填字。`only_first=0` 就是空白表。
+
+    2026-09-14 之前這裡填的是 Markdown 字串。匯出只剩 Word 之後，測試也
+    跟著走使用者真正拿到的那個檔案 —— 填在 Markdown 裡測不到「Word 表格
+    的格子邊界有沒有保住」，而那正好是當時壞掉的地方。
+    """
+    from export import docx_writer
+    docx_writer.write_qa_sheet(doc, path)
+    import docx                                              # type: ignore
+    wd = docx.Document(path)
+    n = 0
+    for tb in wd.tables:
+        for r in tb.rows[1:]:
+            if not r.cells[0].text.strip().startswith("Q-"):
+                continue
+            if only_first >= 0 and n >= only_first:
+                continue
+            r.cells[3].text = answer
+            r.cells[4].text = who
             n += 1
-            if not only_first or n <= only_first:
-                c = ln.split("|")
-                c[4] = " %s " % answer
-                c[5] = " %s " % who
-                ln = "|".join(c)
-        out.append(ln)
-    return "\n".join(out)
+    wd.save(path)
+    return path
 
 
 def test_qa_sheet_docx():
@@ -501,34 +532,33 @@ def test_qa_sheet_docx():
         print("  --  略過（沒有 python-docx）")
         return
 
-    # 題目必須跟 Markdown 版**同一批**：兩個出口各組一次的話，使用者會在
-    # 兩份檔案之間看到不同的題號，然後不知道該信哪一份。
-    md = render.to_qa_sheet_markdown(doc)
+    # 題號必須就是 `outline_questions()` 排出來的那一批 —— 畫面上的大綱、
+    # 本地的 field_map、以及這份表格三者靠它對齊。
     wd = docx.Document(path)
     qids = [r.cells[0].text.strip() for tb in wd.tables for r in tb.rows[1:]
             if r.cells[0].text.strip().startswith("Q-")]
-    md_qids = [ln.split("|")[1].strip() for ln in md.splitlines()
-               if ln.startswith("| Q-") and not ln.startswith("| Q-ID")]
-    check(qids == md_qids and len(qids) > 1,
-          "Word 與 Markdown 是同一批題目",
-          "word=%s md=%s" % (qids[:3], md_qids[:3]))
-    check(all(r.cells[3].text.strip() == "" for tb in wd.tables
-              for r in tb.rows[1:]), "答案欄留白給人填")
+    want_qids = [q["qid"] for q in render.outline_questions(doc)]
+    check(qids == want_qids and len(qids) > 1, "題號與畫面上的大綱完全一致",
+          "word=%s 應為=%s" % (qids[:3], want_qids[:3]))
+    # 只看題目表格：文件末尾的「本次使用的來源」只有三欄，一起走會越界。
+    qrows = [r for tb in wd.tables for r in tb.rows[1:]
+             if r.cells[0].text.strip().startswith("Q-")]
+    check(bool(qrows) and all(r.cells[3].text.strip() == "" for r in qrows),
+          "答案欄留白給人填")
 
     # 在真的儲存格裡填字（使用者會做的事），再讀回來。
     want = "一個月六十到八十件，旺季破一百"
     n = 0
-    for tb in wd.tables:
-        for r in tb.rows[1:]:
-            if n < 3:
-                r.cells[3].text = want
-                r.cells[4].text = "陳總務"
-                n += 1
+    for r in qrows:
+        if n < 3:
+            r.cells[3].text = want
+            r.cells[4].text = "陳總務"
+            n += 1
     wd.save(path)
 
     sheet = qa.parse_file(path, field_map=qa.field_map_of(doc))
-    check(len(sheet.items) == len(md_qids), "題目全部讀得回來",
-          "讀到 %d 題，應該有 %d 題" % (len(sheet.items), len(md_qids)))
+    check(len(sheet.items) == len(want_qids), "題目全部讀得回來",
+          "讀到 %d 題，應該有 %d 題" % (len(sheet.items), len(want_qids)))
     check(len(sheet.answered) == n, "填了幾題就讀回幾題",
           "讀到 %d 題有答案" % len(sheet.answered))
     got = sheet.answered[0] if sheet.answered else None
@@ -572,17 +602,16 @@ def test_qa_sheet_numbering():
           "同一份 URD 連跑兩次，編號完全一樣",
           "編號會飄的話，使用者手上那份表格就對不回來了")
 
-    outline = render.to_outline_markdown(doc)
-    sheet = render.to_qa_sheet_markdown(doc)
+    sheet = _qa_text(doc)
     for q in qs:
-        if q["qid"] not in outline or q["qid"] not in sheet:
-            check(False, "每一題的編號在大綱與追問表都印得出來", q["qid"])
+        if q["qid"] not in sheet:
+            check(False, "每一題的編號在追問表都印得出來", q["qid"])
             break
     else:
-        check(True, "每一題的編號在大綱與追問表都印得出來")
+        check(True, "每一題的編號在追問表都印得出來")
     check(render.QA_SHEET_HINT in sheet, "追問表寫了填法")
-    check("| Q-ID | 問題 | 會補進 | 答案 | 回答人 |" in sheet,
-          "追問表是可以直接填的表格")
+    check(all(c in sheet for c in render.QA_SHEET_COLUMNS),
+          "追問表是可以直接填的表格（五個欄位標題都在）")
 
 
 def test_qa_roundtrip():
@@ -599,9 +628,7 @@ def test_qa_roundtrip():
     tmp = tempfile.mkdtemp(prefix="urd_qa_")
     try:
         total = len(render.outline_questions(doc))
-        path = os.path.join(tmp, "qa.md")
-        open(path, "w", encoding="utf-8").write(
-            _fill(render.to_qa_sheet_markdown(doc), only_first=2))
+        path = _sheet(doc, os.path.join(tmp, "qa.docx"), only_first=2)
         sheet = qa.parse_file(path, "Q1", field_map=qa.field_map_of(doc))
 
         check(len(sheet.items) == total, "每一題都讀得回來",
@@ -705,9 +732,7 @@ def test_qa_pipeline_round2():
         return
     tmp = tempfile.mkdtemp(prefix="urd_r2_")
     try:
-        path = os.path.join(tmp, "qa.md")
-        open(path, "w", encoding="utf-8").write(
-            _fill(render.to_qa_sheet_markdown(p1.doc)))
+        path = _sheet(p1.doc, os.path.join(tmp, "qa.docx"))
         sheet = qa.parse_file(path, "Q1", field_map=qa.field_map_of(p1.doc))
 
         box = {}
@@ -733,7 +758,7 @@ def test_qa_pipeline_round2():
               "存檔再開啟，追問表的行號查得回原文")
         check(q.doc.source("Q1").kind == "qa",
               "kind 存得住，重開之後仍然標示成追問表")
-        md = render.to_outline_markdown(q.doc)
+        md = _qa_text(q.doc)
         check("追問表" in md, "匯出的來源附錄標明哪一份是追問表")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -757,11 +782,8 @@ def test_upload_page_qa():
         return
     tmp = tempfile.mkdtemp(prefix="urd_up_qa_")
     try:
-        blank = os.path.join(tmp, "blank.md")
-        open(blank, "w", encoding="utf-8").write(render.to_qa_sheet_markdown(p1.doc))
-        filled = os.path.join(tmp, "filled.md")
-        open(filled, "w", encoding="utf-8").write(
-            _fill(render.to_qa_sheet_markdown(p1.doc)))
+        blank = _sheet(p1.doc, os.path.join(tmp, "blank.docx"), only_first=0)
+        filled = _sheet(p1.doc, os.path.join(tmp, "filled.docx"))
 
         page = UploadPage()
         page.prev_doc = p1.doc
