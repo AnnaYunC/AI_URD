@@ -424,6 +424,87 @@ def default_value(spec: FieldSpec) -> Any:
 
 
 # --------------------------------------------------------------------------
+# 形狀收斂：AI 回來的值不一定是 FieldSpec.kind 承諾的那個型別
+# --------------------------------------------------------------------------
+def _cell_text(v: Any) -> str:
+    """把任意一個 JSON 值變成一格看得懂的文字。
+
+    巢狀的 list / dict 不是丟掉，是攤平 —— 掉內容比畫得醜嚴重得多。
+    """
+    if isinstance(v, dict):
+        for k in ("text", "value", "name", "item", "title", "label"):
+            if k in v:
+                return _cell_text(v[k])
+        return "；".join("%s：%s" % (k, _cell_text(x)) for k, x in v.items())
+    if isinstance(v, (list, tuple)):
+        return "、".join(_cell_text(x) for x in v)
+    return "" if v is None else str(v)
+
+
+def _norm_col(s: Any) -> str:
+    return "".join(str(s or "").lower().split()).replace("_", "").replace("-", "")
+
+
+def _table_row(row: Any, columns: List[str]) -> List[str]:
+    """把一列收斂成「欄數固定的字串陣列」，欄序同 `FieldSpec.columns`。"""
+    n = len(columns) or 1
+    if isinstance(row, dict):
+        got = {_norm_col(k): v for k, v in row.items()}
+        cells = [_cell_text(got.pop(_norm_col(c), "")) for c in columns] or [""]
+        if not any(cells) and row:
+            # 一個欄位名都對不上：照物件自己的順序當位置參數，
+            # 至少內容還在，而且順序通常就是提示詞給的那個順序。
+            vals = [_cell_text(v) for v in row.values()]
+            return (vals + [""] * n)[:n]
+        extra = "；".join("%s：%s" % (k, _cell_text(v))
+                         for k, v in got.items() if _cell_text(v).strip())
+        if extra:
+            # 多出來的 key 不可以就這樣消失（降級可以，掉內容不行）。
+            cells[-1] = ("%s　%s" % (cells[-1], extra)).strip() if cells[-1] else extra
+        return cells
+    if isinstance(row, (list, tuple)):
+        cells = [_cell_text(c) for c in row]
+        if len(cells) > n:                       # 欄位多過表頭，尾巴併進最後一欄
+            cells = cells[:n - 1] + ["　".join(cells[n - 1:])]
+        return (cells + [""] * n)[:n]
+    return ([_cell_text(row)] + [""] * n)[:n]
+
+
+def coerce_value(spec: Optional[FieldSpec], value: Any) -> Any:
+    """把 AI 回來的值收斂成 `FieldSpec.kind` 承諾的形狀。
+
+    `p3c_roles_nfr.md` 寫著 `roles` 要回 `[[Role, User Group, …]]`，而
+    2026-09-14 公司實測收到的不是那個形狀 —— `ui/tab_urd.py` 的
+    `row[c]` 當場炸開，User Roles 那一節整個打不開。
+
+    **修的位置是這裡，不是五個消費端。** UI 表格、Markdown、HTML、
+    Qt 預覽、DOCX 全都假設 row 是可索引的序列；在那五個地方各補一次
+    defensive check，遲早會漏掉一個，而漏掉的那個不拋錯，只會靜默畫歪
+    （§4.3 的 `_ev()` / `_norm_source()` 是同一個模式：在 AI 輸出落進
+    文件的那一個點收斂型別）。
+    """
+    kind = spec.kind if spec else "text"
+    if kind == "table":
+        cols = list(spec.columns or []) if spec else []
+        if isinstance(value, dict):
+            value = [value]
+        elif not isinstance(value, (list, tuple)):
+            value = [value] if str(value or "").strip() else []
+        rows = [_table_row(r, cols) for r in value if r not in (None, "")]
+        return [r for r in rows if any(c.strip() for c in r)]
+    if kind == "list":
+        if isinstance(value, (str, bytes)):
+            one = _cell_text(value).strip()
+            return [one] if one else []
+        if isinstance(value, dict):
+            value = [value]
+        elif not isinstance(value, (list, tuple)):
+            value = [value] if value not in (None, "") else []
+        return [t for t in (_cell_text(x).strip() for x in value) if t]
+    return _cell_text(value)
+
+
+# --------------------------------------------------------------------------
 # AI Analysis 區塊
 # --------------------------------------------------------------------------
 QUALITY_SUBSCORES = [
@@ -640,7 +721,12 @@ class URDDocument:
     def from_dict(d: dict) -> "URDDocument":
         doc = URDDocument.blank(Meta(**d.get("meta", {})))
         for k, v in (d.get("fields") or {}).items():
-            doc.fields[k] = Field.from_dict(v)
+            f = Field.from_dict(v)
+            # 載入時也收斂一次形狀。這一行不是多餘的防呆：2026-09-14 之前
+            # 存下來的 `.urdproj` 裡已經有不合約的值（AI 回什麼就存什麼），
+            # 只修 engine 的話那些舊檔一打開還是會在 `row[c]` 炸開。
+            f.value = coerce_value(FIELD_SPEC_BY_KEY.get(k), f.value)
+            doc.fields[k] = f
         doc.requirements = [Requirement.from_dict(r) for r in d.get("requirements", [])]
         doc.notes = [Note.from_dict(nt) for nt in (d.get("notes") or [])]
         doc.sources = [Source.from_dict(sc) for sc in (d.get("sources") or [])]

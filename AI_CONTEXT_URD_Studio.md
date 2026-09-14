@@ -1361,6 +1361,7 @@ UI 與四種匯出都走它 —— 各自過濾遲早會不一致。
 | 把會議寒暄、出席者個人行程擷取成 pain_points | 提示詞加排除規則 |
 | User Story 寫成「身為自助餐系統，我希望…」 | P2 規定角色必須是人或組織 |
 | `as_is_steps` 有時回物件、有時回字串 | `_text_of()` 兩種都吃 |
+| **表格欄位回成「每列一個物件」而不是提示詞寫的 `[[…]]`** | `schema.coerce_value()` 在本地收斂成 `list[list[str]]`。**2026-09-14 公司實測踩到，User Roles 那一節直接打不開**（`row[c]` -> `KeyError: 0`），Business KPI 與 Glossary 是同一個病 |
 | `source` 填成行號（"L0014, L0015"）或 "transcript" | `_norm_source()` 收斂列舉值。**未修前 completeness 會把它算成 missing，統計數字全錯** |
 | 禁了刪節號就改用無縫拼接跨行 | 提示詞加三個錯誤示範 + `split_across_lines()` 自動拆解 |
 | 詞表提案 `point → pain point`（wrong 是 correct 的子字串） | 守門駁回 + 冪等性實測。**這類規則每跑一次疊加一層**，且詞表會持久化，會持續惡化 |
@@ -2253,6 +2254,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 分頁列右半邊沒有分隔線，白色看起來「凸出一塊」 | `documentMode` 下 Fusion 的 QTabBar 會自己畫一條 `#c8c8c8` 基線，而它**只畫到分頁列的寬度為止**（統計條是 corner widget，在它右邊）。實測 y=52 的線只到 x=1272 | `QTabBar { background: transparent; border: none; }` 關掉那條基線，唯一的分隔線是 TopBar 自己的滿版下邊框。順帶：示範模式的琥珀標籤會蓋掉那條線一段，要限高不讓它貼到下緣 |
 | 需求清單的 ID 欄被截成 `RE…` | 表格改成與其他章節同寬之後把固定欄收窄，ID 欄 70px 放不下 `REQ-01` ＋ QSS 的 item padding（左右各 12px） | ID 欄下限 86px。**識別碼截不得** —— 它是這份文件對外溝通的鍵 |
 | 需求清單的描述被列高裁掉（縮放愈大愈明顯） | 兩層原因：`setRowHeight(sp(96))` 是寫死的，而 REQUIREMENT 欄是 Stretch、固定欄會跟著縮放變寬；更關鍵的是**全域 QSS 的 `QTableWidget::item { padding: 9px 12px }` 會把 cell widget 的矩形縮掉上下各 9px** —— 列高 76 時 widget 只有 56，裡面的標籤直接被壓扁 | 清單改成「標題一行 ＋ 摘要兩行」（`ClampedLabel`，超過截斷加 `…`，全文在 tooltip 與需求細節）；列高從 cell widget 的 `sizeHint()` 來並**把量到的 padding 差額加回去**（不要寫死 9px，QSS 一改就不同步）；行高一律用 `QLabel.heightForWidth()` 當量尺 —— `lineSpacing()*n`、`boundingRect("中\n中")`、`QTextLayout` 的行高加總**三種推算法實測都偏小**，症狀都是最後一行被切掉 |
+| **公司實測：URD 的 User Roles 那一節點下去就是一段 traceback**（pipeline 明明跑完了） | 提示詞寫著 `roles` 要回 `[[Role, User Group, …]]`，真實模型回的是**每列一個物件**，`ui/tab_urd.py` 的 `row[c]` 當場 `KeyError: 0`。**同一個假設有五個消費端**（UI 表格、Markdown、HTML、Qt 預覽／PDF、DOCX），負向控制證實五個會一起倒，而其中四個是靜默畫歪不是拋錯 | 收斂在 `schema.coerce_value()` **這一個點**，不是五個消費端各補一次 defensive check（漏掉的那個不會拋錯）。`URDDocument.from_dict()` 也走一次 —— 那天之前存下的 `.urdproj` 裡已經是壞形狀，只修 engine 的話舊檔一打開還是炸。收斂**不掉內容**：表頭外的 key 併進最後一欄、巢狀陣列攤平。engine 留一則 warn，那是唯一會發現「模型換方言」的管道 |
 | 需求清單點 Priority 之後跑版、選不了下拉 | 三件事疊在一起：`QComboBox` 寫死 `setMinimumWidth(120)` 而容器只有 107px，右邊 21px（正好是箭頭）被裁掉；就算按得到，22px 的箭頭在觸控板上很難點準；`editingFinished` 在清單彈出時觸發（清單是另一個視窗、lineEdit 失焦），把編輯器收掉 —— 清單閃一下就不見 | 下拉改成跟著可用寬度伸縮（最小 76）、**點一下就 `showPopup()`**、`_commit_if_editing` 加上「清單開著就不 commit」的守門。`tools/uitest_priority.py` 三項各做過負向控制 |
 | 點欄位會跳出佐證，但**點到文字就失效** | `TextSelectableByMouse` 的 QLabel 會接受滑鼠事件並停止冒泡，卡片的 `mouseReleaseEvent` 收不到。而文字正是使用者會點的地方，所以這個功能實際上有一大半是壞的 | `common.forward_text_clicks()`：在可選取的標籤上掛 event filter，**一律回 False 不攔截**，只是順便通知卡片；按下與放開超過 `CLICK_SLOP` 就不算點擊，選字不會誤觸發（§6.6） |
  
@@ -2274,6 +2276,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | `tools/uitest_analysis.py` | **分數是誰算的** / 扣分有沒有人解釋 / 畫面等不等於匯出 | 動到 P4、`completeness` 或 Analysis 分頁後 |
 | `tools/uitest_priority.py` | **表格儲存格裡的下拉點不點得到**（幾何：箭頭有沒有被裁）/ 一次點擊有沒有打開清單 / 選了有沒有生效、rank 對不對 / Esc 退不退得回 / 自訂詞彙 / 唯讀模式。走真實平台 | 動到 `PriorityEditor`、需求清單欄寬、或任何放進表格儲存格的控制項後 |
 | `tools/uitest_readability.py` | **行距是不是真的存在** / 行寬有沒有上限 / 內文有沒有被自己的高度裁掉 / **點在文字上有沒有反應**（並驗拖曳選字不會誤觸發）/ **換章節時版面不位移**（標題、分頁器、卡片三者切齊，且無水平捲軸）。走真實平台、1920 寬 | 動到內文字級、行距、行寬、`reading_column`、章節版面、或任何可選取標籤後 |
+| `tools/uitest_shapes.py` | **AI 回的形狀不合約時，畫面與四種匯出都不炸、而且不掉內容**。七種方言 × 五個消費端；`--negative` 把收斂拿掉驗它真的會叫 | 動到 `coerce_value` / `_apply_fields` / 任何表格欄位之後 |
 | `tools/uitest_cleanup.py` | **對話清理的落點計算**（純函式，不需要連 t-Genie）。用公司現場量到的座標當測資，並證明舊的固定位移必然落空 | 動到 `pick_hotspots` / `_delete_one` / `--cleanup` 之後 |
 | `tools/uitest_sources.py` | **`.urdproj` 打得開就查得回每一則引文的原文**（鐵則 13 的後半句）/ 多份逐字稿的來源分流不撞號 / 輪次不影響任何判定 / 追問表的編號往返與「答案是人回答的」 | 動到 `core/project.py`、`core/qa.py`、`Source`、`TranscriptDoc` 的存讀、或 Upload 頁的來源清單之後 |
 | `tools/uitest_editing.py` | **按鈕有沒有接線**（通則：`receivers(clicked) > 0`）/ 確認退不退得回 / 需求細節編不編得動 / 補充的標題有沒有進到四種匯出 / Export 預設 / 檔名 | 動到 FieldCard、RequirementDetailCard、Note、匯出選項或檔名之後 |

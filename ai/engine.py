@@ -266,6 +266,34 @@ def _text_of(item) -> str:
     return str(item or "")
 
 
+def _shape_note(spec, raw) -> str:
+    """描述「會讓消費端炸掉」的形狀，其餘一律沉默。
+
+    只在真的不合約時出聲：Headcount 回 22（數字）這種收斂掉就好，
+    每次都 warn 只會讓真正的訊號被雜訊蓋掉。
+    """
+    if spec is None:
+        return ""
+    if spec.kind == "table":
+        if isinstance(raw, dict):
+            return "整個欄位是物件，不是列的陣列"
+        if not isinstance(raw, (list, tuple)):
+            return "不是陣列（%s）" % type(raw).__name__
+        bad = sorted({type(r).__name__ for r in raw
+                      if not isinstance(r, (list, tuple))})
+        if bad:
+            return "%d/%d 列不是陣列（%s）" % (
+                sum(1 for r in raw if not isinstance(r, (list, tuple))),
+                len(raw), "、".join(bad[:3]))
+        return ""
+    if spec.kind == "list" and raw not in (None, "") \
+            and not isinstance(raw, (list, tuple)):
+        return "不是陣列（%s）" % type(raw).__name__
+    if spec.kind in ("text", "mermaid") and isinstance(raw, (list, tuple, dict)):
+        return "不是字串（%s）" % type(raw).__name__
+    return ""
+
+
 class PipelineWorker(QObject):
     step_started = pyqtSignal(int, str)
     step_progress = pyqtSignal(int, int, int)      # step, done, total
@@ -1009,7 +1037,16 @@ class PipelineWorker(QObject):
             if not isinstance(item, dict):
                 continue
             f = doc.field(k)
-            f.value = item.get("value", f.value)
+            raw_val = item.get("value", f.value)
+            spec = schema.FIELD_SPEC_BY_KEY.get(k)
+            f.value = schema.coerce_value(spec, raw_val)
+            note = _shape_note(spec, raw_val)
+            if note:
+                # 提示詞寫得再清楚，模型還是會回別的形狀（§4.3）。本地收斂
+                # 之後畫面不會炸，但**一定要留一則 warn** —— 那是我們唯一
+                # 會發現「公司那個模型開始回別的方言」的管道。
+                self.log.emit("warn", "%s 的值形狀不合約：%s，已在本地收斂"
+                              % (k, note))
             raw_src = item.get("source")
             f.source = _norm_source(raw_src)
             if raw_src is not None and str(raw_src).strip().lower() not in schema.SOURCES:

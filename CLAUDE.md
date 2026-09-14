@@ -61,6 +61,7 @@ python tools/uitest_readability.py                       # 動到內文字級／
 python tools/uitest_priority.py                          # 動到優先級控制項／需求清單
 QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py # 動到編輯／確認控制項、Note、匯出選項
 python tools/uitest_cleanup.py                           # 動到對話清理的落點計算
+QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／AI 輸出形狀收斂
 ```
 
 第三行不能省：`compileall` 抓不到 NameError 與漏掉的 import。
