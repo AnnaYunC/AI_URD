@@ -502,6 +502,72 @@ def test_appendix_guidance():
           "**負向控制**：素材本來就沒有時，不誣賴模型（只說空，不說沒照做）")
 
 
+def test_extracted_needs_evidence():
+    """宣稱 `extracted` 就必須拿得出通過驗證的佐證，否則本地降級為 inferred。
+
+    2026-09-15 Emma 的第 17 項：同一份逐字稿，中文版的 In Scope 是 Missing，
+    英文版卻產出六條並標成 **Extracted**。掛著綠色標籤的幻覺內容比留白危險
+    得多 —— 使用者看到 Extracted 就不會再去查證。這是鐵則 5 的直接違反。
+
+    這一條守的是「本地算得出來的事實不要交給 AI 自述」（鐵則 6）：引文驗證
+    在前一行就跑完了，有沒有佐證是這一刻就確定的事。
+    """
+    print("\n[extracted 必須有佐證]")
+    from ai.engine import _demote_unbacked
+    from core.schema import (Evidence, Field, Requirement, SRC_EXTRACTED,
+                             SRC_INFERRED)
+
+    f = Field(value="x", source=SRC_EXTRACTED,
+              evidence=[Evidence(line_ref="L0001", quote="q", verified=False)])
+    check(_demote_unbacked(f, "k") == SRC_INFERRED,
+          "宣稱 extracted 但佐證全部未通過驗證 -> 降級為 inferred",
+          "不降級的話，那一欄會掛著綠色標籤，而它背後什麼都沒有")
+
+    f2 = Field(value="x", source=SRC_EXTRACTED,
+               evidence=[Evidence(line_ref="L0001", quote="q", verified=True)])
+    check(_demote_unbacked(f2, "k") == SRC_EXTRACTED,
+          "有通過驗證的佐證就維持 extracted",
+          "守門不可以把真的有佐證的欄位一起降級")
+
+    f3 = Field(value="x", source=SRC_INFERRED, evidence=[])
+    check(_demote_unbacked(f3, "k") == SRC_INFERRED,
+          "本來就是 inferred 的不受影響")
+
+    r = Requirement(id="REQ-01", item="i", source=SRC_EXTRACTED, evidence=[])
+    check(_demote_unbacked(r, "REQ-01") == SRC_INFERRED,
+          "需求層級同一道守門",
+          "需求的 source 預設就是 extracted，不守這裡等於整份清單都是漏洞")
+
+
+def test_detail_needs_main_flow():
+    """需求細節要「情境＋主流程＋驗收條件」三者齊全才算填好。
+
+    2026-09-15 Emma 的第 22 項：英文版顯示 4/6 Sections Filled，而
+    Requirement Detail 底下大片「未取得」—— 舊判準只看情境與驗收條件，
+    一條沒有任何主流程的需求照樣算完整，使用者因此高估了那份文件。
+    """
+    print("\n[需求細節要三者齊全]")
+    from core import completeness as C
+    from core.schema import Meta, Requirement, URDDocument
+
+    def detail_stat(**kw):
+        d = URDDocument.blank(Meta(title="Y"))
+        d.requirements = [Requirement(id="REQ-01", item="A", description="d",
+                                      source="extracted", **kw)]
+        st = C.compute(d)
+        return [s for s in st.sections if s.key == "req_detail"][0]
+
+    full = dict(scenario_description="S", main_flow=["step"],
+                acceptance_criteria=["Given..."])
+    check(detail_stat(**full).filled == 1, "三者齊全 -> 算填好")
+    for drop in ("scenario_description", "main_flow", "acceptance_criteria"):
+        kw = dict(full)
+        kw[drop] = "" if drop == "scenario_description" else []
+        check(detail_stat(**kw).filled == 0,
+              "缺 %s -> 不算填好" % drop,
+              "少一項就算完整的話，n/n Sections Filled 會高估這份文件")
+
+
 def main() -> int:
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
@@ -523,6 +589,8 @@ def main() -> int:
     test_progress()
     test_digest()
     test_appendix_guidance()
+    test_extracted_needs_evidence()
+    test_detail_needs_main_flow()
 
     print()
     if FAILED:

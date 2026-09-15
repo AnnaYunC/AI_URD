@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-15.7"
+BUILD = "2026-09-15.8"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "修：英文 URD 的 Priority 印成「必要／重要」，四種匯出改成跟著文件語言"
+BUILD_NOTE = "Emma 回報的三類：Gap 與 As-Is 矛盾、沒佐證卻標 extracted、完整度高估"
 
 
 def git_head() -> str:

@@ -863,7 +863,12 @@ def test_source_bar(win, app):
                     check(False, "extracted 的色條是綠的", "%s / %s"
                           % (spec.key, c.spec.key))
                     return
-            if src == SRC_INFERRED and T.AMBER_ACCENT not in css:
+            # 只有文件佐證的欄位畫的是靛色（§6.4），那是另一個類別 ——
+            # extracted 分支本來就排除了它，inferred 分支漏了。
+            # 2026-09-15 加上「宣稱 extracted 就要拿得出佐證」的守門之後，
+            # nfr_availability 從 extracted 降級成 inferred，這個漏洞才浮出來。
+            if (src == SRC_INFERRED and not c.doc.is_document_only(c.fld.evidence)
+                    and T.AMBER_ACCENT not in css):
                 check(False, "inferred 的色條是琥珀", "%s / %s"
                       % (spec.key, c.spec.key))
                 return

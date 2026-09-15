@@ -39,6 +39,24 @@ Produce two sections: Background & Objective, and Overview.
     wording for the same thing, and genuinely leave out the steps that disappear.
     Readers see the improvement by noticing *which boxes are gone*.
 - `gap_summary`: name the key gap in 3 sentences or fewer.
+  **Derive it from the `as_is_narrative` and `to_be_narrative` you just wrote.
+  Do not go back to the raw facts and judge again from scratch.** A gap is by
+  definition "present in to-be, absent in as-is", so every sentence in
+  `gap_summary` must point to a sentence in those two paragraphs.
+- **`as_is_flow` and `gap_summary` must not contradict `as_is_narrative`.**
+  Check yourself before you answer: today, does the system *block* the action,
+  or does it merely *show a warning* and still let it through? All three fields
+  must give the same answer.
+  (Observed 2026-09-15: `as_is_narrative` said the button was still clickable
+  and the request still went into the normal approval flow, while
+  `gap_summary` said the system hard-blocks it, and the diagram drew a block.
+  One inverted fact spreads through the whole document, and the reader has no
+  way to notice.)
+  **Be especially careful with state descriptions**: "shows a not-qualified
+  label" and "disables the button" are different things, and so are "can be
+  submitted but will be rejected" and "cannot be submitted". Write whichever
+  one the source actually says — do not switch to the other because it sounds
+  more sensible.
 - Every field needs `source` / `confidence` / `evidence`. Anything you derived
   must be marked `inferred`.
 - **`source` must be exactly one of `extracted` / `inferred` / `missing`.**

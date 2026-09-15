@@ -100,7 +100,20 @@ def _section_stat(doc: URDDocument, spec: SectionSpec) -> SectionStat:
             return st
         for r in reqs:
             if spec.kind == "requirement_detail":
-                ok = bool(r.scenario_description.strip()) and bool(r.acceptance_criteria)
+                # **三者缺一就不算完整**：情境（在講什麼）、主流程（怎麼做）、
+                # 驗收條件（怎麼知道做完了）。
+                #
+                # 2026-09-15 Emma 的第 22 項：英文版顯示 4/6 Sections Filled
+                # 而 Requirement Detail 底下大片「未取得」，使用者因此高估了
+                # 那份文件的完整度。舊的判準只看情境與驗收條件兩項，一條沒有
+                # 任何主流程的需求照樣算填好了 —— 那不是需求細節，那是標題。
+                #
+                # `data_fields` / `exception_flow` / `dependencies` **刻意不列入**：
+                # 它們依需求型態而定（一條講權限的需求本來就可能沒有資料欄位），
+                # 硬性要求會把「這類需求本來就沒有」誤判成「漏了」。
+                ok = (bool(r.scenario_description.strip())
+                      and bool(r.main_flow)
+                      and bool(r.acceptance_criteria))
                 src = r.source if ok else SRC_MISSING
             else:
                 src = r.source if r.item.strip() else SRC_MISSING

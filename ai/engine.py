@@ -239,6 +239,32 @@ def _norm_subscore(v) -> str:
     return s if s in _SUBSCORE_KEYS else ""
 
 
+def _demote_unbacked(obj, key: str, log=None) -> str:
+    """宣稱 `extracted` 就必須拿得出**通過驗證**的佐證，否則降級為 `inferred`。
+
+    2026-09-15 Emma 的第 17 項：同一份逐字稿，中文版的 In Scope 是 Missing，
+    英文版卻產出六條並標成 **Extracted**。掛著綠色標籤的幻覺內容比留白危險
+    得多 —— 使用者看到 Extracted 就不會再去查證，而那正是鐵則 5 要防的事。
+    同一類還有 User Roles（#16）與 NFR（#18）。
+
+    **這件事必須在本地做，不能只寫進提示詞。** 引文驗證已經在前一行跑完，
+    所以「有沒有站得住腳的佐證」是這一刻就算得出來的事實（鐵則 6）——
+    而 `source` 是 AI 自述的，§4.3 整張表都在講不要採信它。
+
+    降級到 `inferred` 不是丟掉內容：內容留著，只是改成琥珀色要求過目。
+    `missing` 由呼叫端依 `is_empty()` 另外處理，這裡不碰。
+    """
+    src = getattr(obj, "source", "")
+    if src != schema.SRC_EXTRACTED:
+        return src
+    if any(getattr(e, "verified", False) for e in (getattr(obj, "evidence", None) or [])):
+        return src
+    if log is not None:
+        log.emit("warn", "%s 宣稱 extracted 但沒有任何通過驗證的佐證，"
+                         "已降級為 inferred" % key)
+    return schema.SRC_INFERRED
+
+
 def _norm_source(v, default: str = schema.SRC_INFERRED) -> str:
     """把 AI 回的 source 收斂成合法列舉值。
 
@@ -697,6 +723,10 @@ class PipelineWorker(QObject):
                 doc.requirements.append(req)
             for r in doc.requirements:
                 r.evidence, _ = evcheck.verify_all(r.evidence, self.docs)
+                # 需求的 source 預設就是 extracted（見上面的 _norm_source），
+                # 所以沒填 source 的需求會一路掛著綠標籤 —— 同一道守門要在
+                # 這裡再做一次，否則整份需求清單是這條規則的漏洞。
+                r.source = _demote_unbacked(r, r.id or "需求", self.log)
             self._counts["requirements"] = len(doc.requirements)
             self.counters.emit(dict(self._counts))
             self.step_finished.emit(ST_CONSOLIDATE, bool(doc.requirements), "%d 條需求" % len(doc.requirements))
@@ -1123,6 +1153,7 @@ class PipelineWorker(QObject):
                               % (k, str(raw_src)[:40], f.source))
             f.confidence = _norm_conf(item.get("confidence"))
             f.evidence, _ = evcheck.verify_all(_ev(item.get("evidence")), self.docs)
+            f.source = _demote_unbacked(f, k, self.log)
             f.status = schema.ST_AI_DRAFT
             if not f.is_empty():
                 n += 1
