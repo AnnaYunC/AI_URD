@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-15.4"
+BUILD = "2026-09-15.5"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "新增 tools/testrun.py（一個指令跑完整套回歸）；代理入口寫下測試涵蓋邊界"
+BUILD_NOTE = "selfcheck 現在抓得出「貼到舊檔案」：引用了已經不存在的函式會直接指名檔案"
 
 
 def git_head() -> str:

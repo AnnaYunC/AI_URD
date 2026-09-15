@@ -1118,7 +1118,132 @@ def _contract_no_qss_line_height():
     return out
 
 
+def _contract_no_stale_api_refs():
+    """不可以有人引用一個已經不存在的函式。
+
+    **這一條是「貼到舊檔案」專用的偵測器。** 公司環境是一個檔案一個檔案
+    手動貼的，於是會出現「render.py 是新的、呼叫它的那支測試是舊的」——
+    程式碼本身沒有任何一行是錯的，兩邊各自都對，錯的是版本組合。
+
+    2026-09-15 實際發生：`to_outline_markdown()` 在 2026-09-14 隨著「缺口
+    清單只留一個出口」被移除，但公司那台的 `uitest_attachment.py` 與
+    `uitest_analysis.py` 還是舊版，於是整整一輪 85 秒的測試跑到一半才炸，
+    而且錯誤訊息（AttributeError）看起來像程式壞了，不像檔案貼錯。
+
+    這裡用 AST 靜態檢查，**不 import** —— selfcheck 不該因為缺 Qt 或缺
+    python-docx 就變紅。只檢查白名單裡那幾個「純資料／純函式」的模組：
+    它們的公開介面完全靜態，不會有動態掛上去的屬性，所以不會誤判。
+    """
+    import ast
+
+    # 只收公開介面完全靜態的模組。ui/ 那些有 Qt 的不收 —— 它們的屬性會在
+    # 執行期被掛上去，靜態看不全，誤判會讓紅色失去意義。
+    TARGETS = {
+        "export.render": "export/render.py",
+        "export.labels": "export/labels.py",
+        "core.evidence": "core/evidence.py",
+        "core.completeness": "core/completeness.py",
+        "core.qa": "core/qa.py",
+        "core.priority": "core/priority.py",
+        "core.aspect": "core/aspect.py",
+        "core.mermaid": "core/mermaid.py",
+    }
+
+    def top_level_names(path):
+        try:
+            with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+        except (OSError, SyntaxError):
+            return None
+        names = set()
+
+        def bind(target):
+            # `NODE_W, NODE_H = 168, 56` 是元組指派 —— 只認單一 Name 的話
+            # 這兩個常數會被判定成「不存在」，而它們在畫布與測試裡到處都是。
+            if isinstance(target, ast.Name):
+                names.add(target.id)
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                for el in target.elts:
+                    bind(el)
+            elif isinstance(target, ast.Starred):
+                bind(target.value)
+
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    bind(t)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                for a in node.names:
+                    names.add(a.asname or a.name.split(".")[0])
+        return names
+
+    api = {}
+    for mod, path in TARGETS.items():
+        got = top_level_names(path)
+        if got is None:
+            return ["讀不到 %s" % path]
+        api[mod] = got
+
+    problems = []
+    for dirpath, _dirs, files in os.walk(ROOT):
+        rel_dir = os.path.relpath(dirpath, ROOT).replace("\\", "/")
+        if rel_dir.split("/")[0] in (".git", ".venv", "snapshots", "build",
+                                     "dist", "__pycache__", "runs", "workspace"):
+            continue
+        for fn in files:
+            if not fn.endswith(".py"):
+                continue
+            rel = os.path.join(rel_dir, fn).replace("\\", "/").lstrip("./")
+            try:
+                with open(os.path.join(dirpath, fn), encoding="utf-8") as f:
+                    tree = ast.parse(f.read())
+            except (OSError, SyntaxError):
+                continue
+
+            # alias -> 模組名。兩種寫法都要認：
+            #   from export import render        /  from export.render import X
+            #   import export.render as render
+            alias = {}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    if node.module in api:            # from export.render import X
+                        for a in node.names:
+                            if a.name != "*" and a.name not in api[node.module]:
+                                problems.append("%s 引用了 %s.%s，但它不存在"
+                                                % (rel, node.module, a.name))
+                    else:                             # from export import render
+                        for a in node.names:
+                            full = "%s.%s" % (node.module, a.name)
+                            if full in api:
+                                alias[a.asname or a.name] = full
+                elif isinstance(node, ast.Import):
+                    for a in node.names:
+                        if a.name in api and a.asname:
+                            alias[a.asname] = a.name
+
+            # 別名被重新指派過就整支跳過：那時候 `render.x` 指的可能是別的東西，
+            # 靜態分不出來，而誤判比漏判更糟（紅色一旦變成雜訊就沒人看了）。
+            reassigned = {t.id for node in ast.walk(tree)
+                          if isinstance(node, ast.Assign)
+                          for t in node.targets if isinstance(t, ast.Name)}
+            for node in ast.walk(tree):
+                if (isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Name)
+                        and node.value.id in alias
+                        and node.value.id not in reassigned):
+                    mod = alias[node.value.id]
+                    if node.attr not in api[mod] and not node.attr.startswith("__"):
+                        problems.append("%s 引用了 %s.%s，但它不存在"
+                                        % (rel, mod, node.attr))
+    return sorted(set(problems))
+
+
 CONTRACTS = [
+    ("引用的函式必須存在（抓貼到舊檔案）", _contract_no_stale_api_refs),
     ("分頁順序與索引", _contract_tab_order),
     ("模型選擇必須維持移除", _contract_no_model_switch),
     ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
