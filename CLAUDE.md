@@ -67,6 +67,8 @@ python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
 QT_QPA_PLATFORM=offscreen python tools/uitest_sources.py # 動到來源／輪次／追問表／專案檔存讀
+QT_QPA_PLATFORM=offscreen python tools/uitest_translate.py # 動到翻譯視圖／英文匯出的標籤
+QT_QPA_PLATFORM=offscreen python tools/uitest_paths.py   # 動到檔案位置／設定搬遷
 python tools/uitest_scale.py                             # 動到版面／間距／字級
 QT_QPA_PLATFORM=offscreen python tools/uitest_notes.py   # 動到人工補充（Note）
 python tools/uitest_flow.py                              # 動到 core/mermaid.py 或流程圖
