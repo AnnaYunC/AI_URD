@@ -197,6 +197,22 @@ _LEGACY_DEFAULTS = {
         # 個人檔裡是 false 就一定是繼承來的，不可能是使用者設的。
         "auto_delete_conversations": False,
     },
+    "priority_scheme.json": {
+        # 2026-09-15 之前的 labels 完全沒有 `label_en`，於是英文 URD 的
+        # Priority 欄印的是「必要／重要」（公司實測四次執行全中）。
+        #
+        # 為什麼確定使用者沒改過：這三筆連 aliases 的順序都要一模一樣才算
+        # 相符，而詞彙表存在的理由就是讓各部門換成自己的用語 —— 真的改過
+        # 的人不可能剛好逐字等於這一份。不相符就原樣保留他的版本。
+        "labels": [
+            {"label": "必要", "rank": 1,
+             "aliases": ["Must Have", "Must", "M", "必須", "一定要", "高"]},
+            {"label": "重要", "rank": 2,
+             "aliases": ["Should Have", "Should", "S", "應該", "中"]},
+            {"label": "加分", "rank": 3,
+             "aliases": ["Nice to Have", "Nice", "N", "可有可無", "低"]},
+        ],
+    },
 }
 
 

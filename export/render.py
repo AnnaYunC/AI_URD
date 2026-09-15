@@ -175,7 +175,7 @@ def _md_req_list(doc: URDDocument) -> List[str]:
     for r in doc.requirements:
         out.append("| %s | %s | %s | %s | %s |" % (
             r.id, r.item, r.description.replace("|", "\\|"),
-            r.priority, r.expected_completion_date or "—"))
+            _prio(doc, r), r.expected_completion_date or "—"))
     out.append("")
     return out
 
@@ -186,7 +186,7 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
         out.append("### %s — %s" % (r.id, r.item))
         out.append("")
         out.append("**Priority**: %s　|　**Source**: %s　|　**Confidence**: %s"
-                   % (r.priority, BADGE.get(r.source, "—"), r.confidence))
+                   % (_prio(doc, r), BADGE.get(r.source, "—"), r.confidence))
         out.append("")
         out.append(r.scenario_description or "_%s_" % LBL(doc, "not_obtained"))
         out.append("")
@@ -310,6 +310,17 @@ def _h(s) -> str:
 
 def _pill(src: str) -> str:
     return '<span class="pill p-%s">%s</span>' % (src, BADGE.get(src, src))
+
+
+def _prio(doc: URDDocument, req: Requirement) -> str:
+    """優先級的顯示文字，跟著文件語言走。
+
+    儲存的值是正規化後的正式 label（中文），英文文件要印英文說法 ——
+    2026-09-15 公司實測四次全中，英文 URD 的 Priority 欄都是「必要」。
+    四種匯出一律走這裡，各自取 `r.priority` 會再分岔一次。
+    """
+    from core import priority as _p
+    return _p.display(req.priority, doc.meta.output_lang)
 
 
 def _prio_pill(p: str, rank: int = 0) -> str:
@@ -467,7 +478,7 @@ def _html_req_list(doc: URDDocument) -> str:
     rows = "".join(
         "<tr><td><span class='rid'>%s</span></td><td>%s</td><td>%s</td><td>%s</td>"
         "<td>%s</td></tr>" % (_h(r.id), _h(r.item), _h(r.description),
-                              _prio_pill(r.priority, r.priority_rank),
+                              _prio_pill(_prio(doc, r), r.priority_rank),
                               _h(r.expected_completion_date or "—"))
         for r in doc.requirements)
     return ("<table><thead><tr><th>ID</th><th>Item</th><th>Description (User Story)</th>"
@@ -479,7 +490,7 @@ def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
     for r in doc.requirements:
         b = ["<div class='req'>",
              "<h3><span class='rid'>%s</span>　%s　%s　%s</h3>"
-             % (_h(r.id), _h(r.item), _prio_pill(r.priority), _pill(r.source))]
+             % (_h(r.id), _h(r.item), _prio_pill(_prio(doc, r)), _pill(r.source))]
         b.append("<p>%s</p>" % (_h(r.scenario_description) or
                                 "<span class='miss'>%s</span>" % LBL(doc, "not_obtained")))
         for title, items, ordered in (("Role", r.roles, False),
@@ -792,12 +803,12 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                 P.append('<p style="color:#9AA0A6;"><i>%s</i></p>' % LBL(doc, "no_requirements"))
             else:
                 P.append(_qtable(["ID", "Item", "Description (User Story)", "Priority", "Expected"],
-                                 [[r.id, r.item, r.description, r.priority,
+                                 [[r.id, r.item, r.description, _prio(doc, r),
                                    r.expected_completion_date or "—"] for r in doc.requirements]))
         elif spec.kind == "requirement_detail":
             for r in doc.requirements:
                 P.append(_qh(3, "%s — %s" % (r.id, r.item),
-                             _qpill(r.priority) + " " + _qpill(r.source)))
+                             _qpill(_prio(doc, r)) + " " + _qpill(r.source)))
                 P.append('<p style="font-size:13px;">%s</p>'
                          % (_h(r.scenario_description) or "<i>%s</i>" % LBL(doc, "not_obtained")))
                 # 需求層級的流程圖。Markdown / HTML / DOCX 一直都有，

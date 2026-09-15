@@ -17,7 +17,7 @@ from core import mermaid
 from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
 from export.labels import label as LBL
-from export.render import footer_text
+from export.render import _prio, footer_text
 
 BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
 
@@ -366,7 +366,7 @@ def _req_list(d, doc_model: URDDocument):
     if not doc_model.requirements:
         _para(d, LBL(doc_model, "no_requirements"), italic=True, color=C_FAINT)
         return
-    rows = [[r.id, r.item, r.description, r.priority,
+    rows = [[r.id, r.item, r.description, _prio(doc_model, r),
              r.expected_completion_date or "—"] for r in doc_model.requirements]
     _table(d, ["ID", "Item", "Description (User Story)", "Priority", "Expected"],
            rows, widths=[0.7, 1.3, 3.0, 0.9, 0.8])
@@ -377,7 +377,7 @@ def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
         p = _para(d, "", space_before=12, space_after=2)
         _run(p, r.id, size=9, bold=True, color="1A73E8", mono=True)
         _run(p, "　%s" % r.item, size=12, bold=True)
-        _run(p, "　%s" % r.priority, size=8, bold=True,
+        _run(p, "　%s" % _prio(doc_model, r), size=8, bold=True,
              color=_prio_color(r))
         _run(p, "　%s" % BADGE.get(r.source, ""), size=8, bold=True,
              color=SRC_COLOR.get(r.source, C_GREY))

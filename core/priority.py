@@ -33,11 +33,11 @@ DEFAULT_SCHEME: dict = {
     "allow_custom": True,
     "custom_rank": 9,
     "labels": [
-        {"label": "必要", "rank": 1,
+        {"label": "必要", "label_en": "Must Have", "rank": 1,
          "aliases": ["Must Have", "Must", "M", "必須", "一定要", "高"]},
-        {"label": "重要", "rank": 2,
+        {"label": "重要", "label_en": "Should Have", "rank": 2,
          "aliases": ["Should Have", "Should", "S", "應該", "中"]},
-        {"label": "加分", "rank": 3,
+        {"label": "加分", "label_en": "Nice to Have", "rank": 3,
          "aliases": ["Nice to Have", "Nice", "N", "可有可無", "低"]},
     ],
 }
@@ -99,6 +99,34 @@ class PriorityScheme:
     def choices(self) -> List[str]:
         """給 UI 下拉選單用，依 rank 排序。"""
         return [l["label"] for l in sorted(self.labels, key=lambda x: x.get("rank", 99))]
+
+    def display(self, value, lang: str = "") -> str:
+        """顯示與匯出用的文字，跟著**文件語言**走。
+
+        2026-09-15 公司實測，四次執行全中：模型回 `Must Have`，
+        `normalize()` 把它收斂成正式 label「必要」，於是一份要寄給 ESMC 的
+        英文 URD，每一條需求的 Priority 都印著兩個中文字。這跟 Emma 回報的
+        EN-06／EN-07 是同一類 —— 不是模型翻譯失敗，是我們自己把中文印進去的。
+
+        **儲存的值不動**（仍然是正規化後的 label），只有顯示跟著語言變：
+        兩者一綁在一起，舊的 `.urdproj` 就讀不回來了，而 `priority` 是使用者
+        可以自由填寫的欄位（§3.4）。
+
+        認不出來的自訂值**原樣保留**。使用者打「法規要求」就該看到
+        「法規要求」，翻譯它等於竄改他寫的東西。
+        """
+        raw = str(value or "").strip()
+        if not raw:
+            return raw
+        label, rank = self.normalize(raw)
+        if rank >= self.custom_rank:        # 自訂值：不翻譯
+            return raw
+        if not str(lang or "").lower().startswith("en"):
+            return label
+        for l in self.labels:
+            if str(l.get("label", "")).strip() == label:
+                return str(l.get("label_en") or label).strip() or label
+        return label
 
     def _index(self) -> Dict[str, Tuple[str, int]]:
         """所有可辨識的說法 -> (正式 label, rank)。全部轉小寫比對。"""
@@ -209,3 +237,8 @@ def choices() -> List[str]:
 
 def rank_of(value) -> int:
     return normalize(value)[1]
+
+
+def display(value, lang: str = "") -> str:
+    """顯示／匯出用的優先級文字，跟著文件語言走。見 PriorityScheme.display。"""
+    return scheme().display(value, lang)

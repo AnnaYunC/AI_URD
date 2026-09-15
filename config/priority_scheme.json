@@ -1,10 +1,11 @@
 {
   "_comment": "優先級詞彙表。label 是使用者看到與匯出的文字，rank 決定排序與統計分組，aliases 用來把 AI 產出的說法正規化回 label。改這個檔就能換成貴部門的用語，不必動程式。",
+  "_comment_label_en": "label_en 是輸出語言為英文時顯示與匯出的文字。2026-09-15 公司實測四次全中：模型回 Must Have，被正規化成「必要」，於是一份要寄給 ESMC 的英文 URD 每一條需求的 Priority 都是中文。儲存的值仍然是 label（正規化後的正式說法），只有顯示與匯出跟著文件語言走 —— 兩者分開才不會讓舊的 .urdproj 讀不回來。",
   "allow_custom": true,
   "custom_rank": 9,
   "labels": [
-    { "label": "必要", "rank": 1, "aliases": ["Must Have", "Must", "M", "必須", "一定要", "高"] },
-    { "label": "重要", "rank": 2, "aliases": ["Should Have", "Should", "S", "應該", "中"] },
-    { "label": "加分", "rank": 3, "aliases": ["Nice to Have", "Nice", "N", "可有可無", "低"] }
+    { "label": "必要", "label_en": "Must Have", "rank": 1, "aliases": ["Must Have", "Must", "M", "必須", "一定要", "高"] },
+    { "label": "重要", "label_en": "Should Have", "rank": 2, "aliases": ["Should Have", "Should", "S", "應該", "中"] },
+    { "label": "加分", "label_en": "Nice to Have", "rank": 3, "aliases": ["Nice to Have", "Nice", "N", "可有可無", "低"] }
   ]
 }
