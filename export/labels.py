@@ -44,6 +44,7 @@ LABELS: Dict[str, Dict[str, str]] = {
     "evidence":          {ZH: "佐證", EN: "Evidence"},
     "reference_doc":     {ZH: "參考文件", EN: "Reference document"},
     "unconfirmed":       {ZH: "未經訪談確認", EN: "Not confirmed in an interview"},
+    "pending_interview": {ZH: "待訪談確認", EN: "pending interview"},
     "confirmed":         {ZH: "已確認", EN: "Confirmed"},
     "flow_source":       {ZH: "流程圖原始碼（Mermaid）", EN: "Flow diagram source (Mermaid)"},
     "flow_of":           {ZH: "%s 流程", EN: "%s flow"},
@@ -56,6 +57,10 @@ LABELS: Dict[str, Dict[str, str]] = {
             "transcript. They are not listed as evidence. Please verify this "
             "field before relying on it.",
     },
+    "gap_no_content":    {ZH: "目前完全沒有內容", EN: "No content at all yet"},
+    "gap_req_doc_only":  {ZH: "這條需求只有參考文件佐證，沒有任何人提出過",
+                          EN: "This requirement is supported only by reference "
+                              "documents; nobody has actually asked for it"},
     "doc_only_hint": {
         ZH: "只有參考文件佐證。文件寫的是現行規定，不代表這是使用者想要的",
         EN: "Supported only by reference documents. A document states current "

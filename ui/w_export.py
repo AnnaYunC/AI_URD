@@ -6,15 +6,16 @@ import os
 from typing import Optional
 
 from core.i18n import tr
-from PyQt5.QtCore import Qt, QUrl
+from PyQt5.QtCore import Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices
-from PyQt5.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                              QScrollArea,
                              QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
                              QWidget)
 
 from core.completeness import confirmation_needed_stats
 from core.project import Project, readable_stem, workspace_dir
+from core import translate as tr_mod
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
@@ -51,9 +52,14 @@ OPTIONS = [
 
 
 class ExportPage(QWidget):
+    # 翻譯要開瀏覽器呼叫 AI，必須跑在自己的 QThread 上（鐵則 2），
+    # 而執行緒是 MainWindow 在管的 —— 這裡只發出請求。
+    translate_requested = pyqtSignal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.project: Optional[Project] = None
+        self.lang = ""                  # "" = canonical，其餘是語言代碼
         self.checks = {}
         self.opts = {}
         self._pending = []          # 還沒複核的項目名稱，見 refresh_confirmation()
@@ -123,6 +129,24 @@ class ExportPage(QWidget):
             ol.addWidget(chk)
         ll.addWidget(oc)
 
+        # --- 語言 ---------------------------------------------------------
+        # **翻譯是這份 URD 的視圖，不是另一份文件**（docs/設計_翻譯視圖.md）。
+        # 所以它放在匯出這裡，而不是做成「再跑一次分析」。
+        lc, lcl = card()
+        lcl.addWidget(label("LANGUAGE", "Overline"))
+        self.lang_combo = QComboBox()
+        self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
+        lcl.addWidget(self.lang_combo)
+        self.lb_lang = label("", "Faint")
+        self.lb_lang.setWordWrap(True)
+        lcl.addWidget(self.lb_lang)
+        self.btn_translate = QPushButton(tr("翻譯成英文"))
+        self.btn_translate.setObjectName("Pill")
+        self.btn_translate.clicked.connect(
+            lambda: self.translate_requested.emit("en"))
+        lcl.addWidget(self.btn_translate, 0, Qt.AlignLeft)
+        ll.addWidget(lc)
+
         ll.addStretch(1)
         self.btn = QPushButton("Export")
         self.btn.setObjectName("Primary")
@@ -184,6 +208,7 @@ class ExportPage(QWidget):
     # ------------------------------------------------------------------
     def set_project(self, project: Project):
         self.project = project
+        self.refresh_languages()
         self._refresh_preview()
         self._refresh_btn()
         # 只有參考資料的時候，主產物是追問表而不是 URD。這裡不強制改勾選
@@ -266,6 +291,61 @@ class ExportPage(QWidget):
                      "兩個數字本來就不會相等。")]
         QMessageBox.information(self, tr("待複核清單"), "\n".join(lines))
 
+    # -- 語言 --------------------------------------------------------------
+    def _doc(self) -> Optional[URDDocument]:
+        """要拿去匯出／預覽的那一份。**所有出口都走這裡。**
+
+        各自去取 `project.doc` 的話，遲早會有一個出口漏掉語言選擇，
+        而那個出口會安靜地吐出另一個語言的檔案（§4.2a 對 `cited()` 的教訓）。
+        """
+        if not self.project:
+            return None
+        if not self.lang:
+            return self.project.doc
+        return tr_mod.apply_view(self.project.doc, self.lang)
+
+    def refresh_languages(self):
+        """語言下拉與狀態文字。canonical 永遠在第一個。"""
+        if not self.project:
+            return
+        doc = self.project.doc
+        keep = self.lang
+        self.lang_combo.blockSignals(True)
+        self.lang_combo.clear()
+        self.lang_combo.addItem(tr("原文（%s）") % (doc.meta.output_lang or "—"), "")
+        for code in sorted(doc.translations):
+            self.lang_combo.addItem(tr("%s（翻譯）") % code, code)
+        idx = max(0, self.lang_combo.findData(keep))
+        self.lang_combo.setCurrentIndex(idx)
+        self.lang = self.lang_combo.currentData() or ""
+        self.lang_combo.blockSignals(False)
+
+        has_en = "en" in doc.translations
+        self.btn_translate.setText(tr("重新翻譯成英文") if has_en
+                                   else tr("翻譯成英文"))
+        self.lb_lang.setText(self._lang_note())
+
+    def _lang_note(self) -> str:
+        if not self.project:
+            return ""
+        doc = self.project.doc
+        if not self.lang:
+            if not doc.translations:
+                return tr("要給 ESMC 的英文版請按下面的按鈕。翻譯的就是這一份"
+                          "文件，需求條數與佐證完全相同，不是重新跑一次分析。")
+            return tr("目前匯出的是原文。")
+        st = tr_mod.status(doc, self.lang)
+        if st["missing"] or st["stale"]:
+            return tr("這個語言還不完整：%d 段沒有翻到、%d 段在翻譯後被改過。"
+                      "這些段落會保留原文。") % (len(st["missing"]), len(st["stale"]))
+        return tr("引文保留受訪者的原話，未翻譯 —— 翻過的引文對不回逐字稿，"
+                  "就不能當佐證。")
+
+    def _on_lang_changed(self):
+        self.lang = self.lang_combo.currentData() or ""
+        self.lb_lang.setText(self._lang_note())
+        self._refresh_preview()
+
     def _kw(self) -> dict:
         return {"with_evidence": self.opts["evidence"].isChecked(),
                 "with_appendix": self.opts["appendix"].isChecked()}
@@ -277,7 +357,7 @@ class ExportPage(QWidget):
     def _refresh_preview(self):
         if not self.project:
             return
-        self.preview.setHtml(render.to_qt_preview(self.project.doc, **self._kw()))
+        self.preview.setHtml(render.to_qt_preview(self._doc(), **self._kw()))
 
     def _open_in_browser(self):
         """inline 預覽只有 Qt rich-text 子集的樣式；要看真正的輸出就交給瀏覽器。
@@ -290,7 +370,7 @@ class ExportPage(QWidget):
         path = os.path.join(workspace_dir(),
                             "preview_%s.html" % self.project.doc.meta.urd_id)
         try:
-            _write(path, render.to_html(self.project.doc, **self._kw()))
+            _write(path, render.to_html(self._doc(), **self._kw()))
         except OSError as e:
             QMessageBox.warning(self, tr("無法產生預覽"), str(e))
             return
@@ -332,10 +412,26 @@ class ExportPage(QWidget):
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if r != QMessageBox.Yes:
                 return
+        # **翻譯不完整時要擋一次。** 過期的段落在視圖裡是保留原文的，所以
+        # 匯出的英文版會夾著幾段中文，而檔案本身看起來一切正常 —— 收到的人
+        # 沒有辦法知道那幾段是舊的還是沒翻到。這是可以本地判斷的事，
+        # 不該讓它靜默發生。
+        if self.lang:
+            st_tr = tr_mod.status(self.project.doc, self.lang)
+            bad = len(st_tr["missing"]) + len(st_tr["stale"])
+            if bad:
+                r = QMessageBox.question(
+                    self, tr("翻譯不完整"),
+                    tr("這個語言有 %d 段沒有翻到、%d 段在翻譯後被改過，"
+                       "它們會以原文輸出。確定要匯出嗎？")
+                    % (len(st_tr["missing"]), len(st_tr["stale"])),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if r != QMessageBox.Yes:
+                    return
         d = QFileDialog.getExistingDirectory(self, tr("選擇輸出資料夾"), workspace_dir())
         if not d:
             return
-        doc: URDDocument = self.project.doc
+        doc: URDDocument = self._doc()
         # 易讀檔名，跟 `.urdproj` 同一套規則（`URD_20260902_專案名稱`）——
         # 以前這裡直接用 `doc.meta.urd_id`，匯出的檔案叫
         # `URD-101454A5.html` 這種內部識別碼，跟 2026-09-02 早就修過的
@@ -387,7 +483,7 @@ class ExportPage(QWidget):
                         "%s_追問表.docx" % readable_stem(self.project.doc.meta)),
             "Word (*.docx)")
         if p:
-            docx_writer.write_qa_sheet(self.project.doc, p)
+            docx_writer.write_qa_sheet(self._doc(), p)
             self.status.setText(tr("追問表已輸出：%s") % p)
 
 

@@ -130,6 +130,19 @@ def iter_paths(doc: URDDocument) -> List[Tuple[str, str]]:
 
     if (doc.analysis.summary or "").strip():
         out.append(("analysis.summary", doc.analysis.summary))
+    # **追問表的題目一定要翻。** 它是拿去給受訪者填的那一份，也是這一輪
+    # 唯一真正會離開我們手上的東西。2026-09-15 實測漏了這一段：英文視圖
+    # 匯出的追問表，欄位標題是英文、題目卻還是中文。
+    for i, sg in enumerate(doc.analysis.suggestions):
+        for a in ("title", "detail"):
+            v = getattr(sg, a, "") or ""
+            if v.strip():
+                out.append(("analysis.suggestions[%d].%s" % (i, a), v))
+    for i, si in enumerate(doc.analysis.strategy):
+        for a in ("question", "rationale"):
+            v = getattr(si, a, "") or ""
+            if v.strip():
+                out.append(("analysis.strategy[%d].%s" % (i, a), v))
     return out
 
 
@@ -243,6 +256,15 @@ def apply_view(doc: URDDocument, lang: str) -> URDDocument:
 def _write_path(doc: URDDocument, path: str, value: str) -> None:
     if path == "analysis.summary":
         doc.analysis.summary = value
+        return
+    if path.startswith("analysis."):
+        rest = path[len("analysis."):]
+        holder, _, attr = rest.rpartition(".")
+        name, idx, _flow = _split_suffix(holder)
+        seq = getattr(doc.analysis, name, None)
+        if isinstance(seq, list) and idx and 0 <= idx[0] < len(seq):
+            if hasattr(seq[idx[0]], attr):
+                setattr(seq[idx[0]], attr, value)
         return
     if path.startswith("req:"):
         rid, _, rest = path[4:].partition(".")

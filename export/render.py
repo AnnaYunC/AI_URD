@@ -66,7 +66,7 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
     for k, v in rows:
         L.append("| %s | %s |" % (k, v or "—"))
     L.append("")
-    L.append("> %s" % completeness.summary_line(ds))
+    L.append("> %s" % completeness.summary_line(ds, doc))
     L.append("")
 
     for spec in SECTIONS:
@@ -222,7 +222,7 @@ def _handoff_block(doc: URDDocument, ds) -> str:
     lines = [
         "<!-- PRD_HANDOFF_CONTEXT",
         LBL(doc, "handoff_warning"),
-        "completeness: %s" % completeness.summary_line(ds),
+        "completeness: %s" % completeness.summary_line(ds, doc),
         "inferred_fields: %s" % ("; ".join(inferred) or _none),
         "open_questions:",
     ]
@@ -344,7 +344,7 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
                  ("Version", m.version), ("Source Transcript", m.transcript_file)):
         P.append("<div><span>%s</span>%s</div>" % (_h(k), _h(v or "—")))
     P.append("</div>")
-    P.append('<div class="summary">%s</div>' % _h(completeness.summary_line(ds)))
+    P.append('<div class="summary">%s</div>' % _h(completeness.summary_line(ds, doc)))
 
     for spec in SECTIONS:
         if spec.key == "appendix" and not with_appendix:
@@ -539,7 +539,7 @@ def outline_gaps(doc: URDDocument) -> List[dict]:
                         "section": spec.title, "field": "%s %s" % (req.id, req.item),
                         "field_key": "", "aspect": asp.of_field("", spec.key),
                         "kind": "unconfirmed",
-                        "why": "這條需求只有參考文件佐證，沒有任何人提出過"})
+                        "why": LBL(doc, "gap_req_doc_only")})
             continue
         for fs in spec.fields:
             f = doc.fields.get(fs.key)
@@ -548,14 +548,13 @@ def outline_gaps(doc: URDDocument) -> List[dict]:
                     out.append({"section": spec.title, "field": fs.label,
                                 "field_key": fs.key,
                                 "aspect": asp.of_field(fs.key, spec.key),
-                                "kind": "missing", "why": "目前完全沒有內容"})
+                                "kind": "missing", "why": LBL(doc, "gap_no_content")})
             elif doc.is_document_only(f.evidence):
                 out.append({"section": spec.title, "field": fs.label,
                             "field_key": fs.key,
                             "aspect": asp.of_field(fs.key, spec.key),
                             "kind": "unconfirmed",
-                            "why": "只有參考文件佐證。文件寫的是現行規定，"
-                                   "不代表這是使用者想要的"})
+                            "why": LBL(doc, "doc_only_hint")})
     return out
 
 
@@ -791,7 +790,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                   ("Version", m.version), ("Source Transcript", m.transcript_file))]
     P.append(_qtable(["Field", "Value"], meta_rows))
     P.append('<p style="font-size:12px; color:#5F6368;">%s</p>'
-             % _h(completeness.summary_line(ds)))
+             % _h(completeness.summary_line(ds, doc)))
 
     for spec in SECTIONS:
         if spec.key == "appendix" and not with_appendix:

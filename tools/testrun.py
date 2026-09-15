@@ -27,6 +27,16 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# **這一段不能省。** 失敗細節是子行程的輸出，裡面可能有 cp950 編不出來的
+# 字元（例如解碼失敗留下的 �）。不設 errors="replace" 的話，
+# 這支腳本會在**印出壞消息的那一刻**自己崩潰 —— 一個只有在有問題時才會
+# 壞掉的報告工具，等於在最需要它的時候消失。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
+
 # **這幾支絕對不能設 QT_QPA_PLATFORM=offscreen。**
 # 它們量的是字型度量（放不放得下、一行幾個字、下拉的箭頭有沒有被裁），
 # 而 offscreen 沒有字型，量到的每一個數字都是假的。

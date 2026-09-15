@@ -1250,3 +1250,145 @@ class PipelineWorker(QObject):
                 "warn", "但擷取階段其實收到 %d 則待確認事項 —— "
                         "素材有、Review 沒收斂進去，是模型沒照做，不是逐字稿沒東西"
                         % harvested)
+
+
+# --------------------------------------------------------------------------
+# P5 Translate —— 一次生成，兩個語言
+#
+# **這不是重跑一次 pipeline。** 它對「已經完成的 URD」逐段換字，需求條數、
+# REQ-ID、source / confidence / evidence 四個追溯屬性天然一致，因為它們
+# 根本沒有被重新生成（設計見 docs/設計_翻譯視圖.md）。
+#
+# 2026-09-15 Emma 對英文版提了 25 項，其中 13 項的根因是同一件事：
+# 兩次獨立生成必然不對齊（實測同一套提示詞跑兩次，需求條數就是 6↔5）。
+# --------------------------------------------------------------------------
+class TranslateWorker(QObject):
+    """把一份 URD 翻成另一個語言。與 PipelineWorker 一樣跑在自己的 QThread 上。
+
+    鐵則 2：provider 的 start / send / close 全部發生在 `run()` 裡，
+    不跨執行緒共用。
+    """
+
+    log = pyqtSignal(str, str)
+    progress = pyqtSignal(int, int)                # (已完成批次, 總批次)
+    finished = pyqtSignal(object)                  # {path: 譯文}
+    failed = pyqtSignal(str)
+
+    # 一次塞多少段。翻譯要的是**全域一致**（同一個詞在每個章節翻成同一個
+    # 說法），所以刻意與 P1「每個 chunk 開新對話」相反 —— 塞得下就一次翻完。
+    # 實測一份 6 條需求的 URD 只有 5,093 字元，一次呼叫就夠。
+    BATCH_CHARS = 11000
+
+    def __init__(self, doc: URDDocument, lang: str, provider: AIProvider):
+        super().__init__()
+        self.doc = doc
+        self.lang = lang
+        self.provider = provider
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        from core import translate as tr_mod
+        try:
+            items = tr_mod.iter_paths(self.doc)
+        except Exception as e:                            # noqa: BLE001
+            self.failed.emit("讀不出可翻譯的內容：%s" % e)
+            return
+        if not items:
+            self.failed.emit("這份文件沒有可以翻譯的內容。")
+            return
+
+        batches = self._split(items)
+        out: Dict[str, str] = {}
+        try:
+            self.provider.start()
+        except Exception as e:                            # noqa: BLE001
+            self.failed.emit("AI 供應者啟動失敗：%s" % e)
+            return
+        try:
+            terms = tr_mod.protected_terms(self.doc)
+            for bi, batch in enumerate(batches, 1):
+                if self._cancel:
+                    self.failed.emit("已取消。")
+                    return
+                got = self._translate_batch(batch, terms, bi, len(batches))
+                # **單批失敗不中斷**（鐵則 3）：那一段留原文並標示未翻譯，
+                # 由 core.translate.status() 回報給使用者。
+                if got:
+                    out.update(got)
+                else:
+                    self.log.emit("warn", "第 %d 批翻譯失敗，這 %d 段保留原文"
+                                  % (bi, len(batch)))
+                self.progress.emit(bi, len(batches))
+        finally:
+            try:
+                self.provider.close()
+            except Exception:                             # noqa: BLE001
+                pass
+        self.finished.emit(out)
+
+    def _split(self, items):
+        batches, cur, n = [], [], 0
+        for path, text in items:
+            if cur and n + len(text) > self.BATCH_CHARS:
+                batches.append(cur)
+                cur, n = [], 0
+            cur.append((path, text))
+            n += len(text) + 8
+        if cur:
+            batches.append(cur)
+        return batches
+
+    def _translate_batch(self, batch, terms, bi, total):
+        # **用數字索引，不要把 path 送給模型。** path 裡有 `:` `[` `]`，
+        # 模型回傳時很容易改寫或漏字，對不回來就整段掉了。索引對照留在本地。
+        lines = "\n".join("%d | %s" % (i, t) for i, (_p, t) in enumerate(batch, 1))
+        prompt = load_prompt("p5_translate",
+                             items=lines,
+                             terms="、".join(terms) or "（無）",
+                             output_lang=lang.get(self.lang).prompt_name)
+        prompt, over = _fit(prompt)
+        if over:
+            self.log.emit("warn", "第 %d 批超過提示詞預算，已截斷 %d 字" % (bi, over))
+        raw = ""
+        for attempt in range(2):
+            try:
+                raw = self.provider.send(prompt, tag="p5_translate_%02d" % bi,
+                                         new_conversation=(attempt == 0))
+            except Exception as e:                        # noqa: BLE001
+                self.log.emit("warn", "第 %d 批呼叫失敗（第 %d 次）：%s"
+                              % (bi, attempt + 1, e))
+                continue
+            data, err = contract.parse(raw)
+            if err is None:
+                return self._collect(data, batch, bi)
+            self.log.emit("warn", "第 %d 批回應格式不合約：%s，進行修補回合"
+                          % (bi, err))
+            prompt = contract.repair_prompt(err)
+        return {}
+
+    def _collect(self, data, batch, bi):
+        rows = data.get("items") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            self.log.emit("warn", "第 %d 批的 items 不是清單，整批放棄" % bi)
+            return {}
+        out = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                idx = int(row.get("id"))
+            except (TypeError, ValueError):
+                continue
+            txt = str(row.get("text") or "").strip()
+            if txt and 1 <= idx <= len(batch):
+                out[batch[idx - 1][0]] = txt
+        miss = len(batch) - len(out)
+        if miss:
+            # 漏掉的段落**不是錯誤**，只是沒翻到：status() 會把它列成缺漏，
+            # 視圖也會保留原文。但要 log，否則沒有人會發現模型開始偷懶。
+            self.log.emit("warn", "第 %d 批有 %d 段沒有回傳，這些會保留原文"
+                          % (bi, miss))
+        return out

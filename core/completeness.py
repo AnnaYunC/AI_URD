@@ -242,10 +242,23 @@ def confirmation_needed_stats(doc: URDDocument) -> ConfirmStat:
     return st
 
 
-def summary_line(ds: DocStat) -> str:
+def summary_line(ds: DocStat, doc=None) -> str:
+    """統計摘要。**「待訪談確認」那四個字要跟著文件語言走。**
+
+    2026-09-15 實測：把一份 URD 翻成英文之後，不含佐證的匯出裡唯一殘留的
+    中文就是這一行 —— 因為它是我們自己印的版面標籤，不是 AI 產的內容，
+    所以翻譯視圖碰不到它。跟 Emma 回報的 EN-06／EN-07 完全同一類。
+    """
     n_total = sum(1 for s in ds.sections if s.total > 0)
     line = "%d/%d Sections Filled     %d Extracted · %d Inferred · %d Missing" % (
         ds.sections_filled, n_total, ds.extracted, ds.inferred, ds.missing)
     if ds.unconfirmed:
-        line += " · %d 待訪談確認" % ds.unconfirmed
+        word = "待訪談確認"
+        if doc is not None:
+            try:
+                from export.labels import label as _LBL
+                word = _LBL(doc, "pending_interview")
+            except Exception:                              # noqa: BLE001
+                pass
+        line += " · %d %s" % (ds.unconfirmed, word)
     return line

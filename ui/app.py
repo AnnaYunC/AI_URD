@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (QAction, QFileDialog, QFrame, QHBoxLayout, QLabel,
                              QShortcut, QStackedWidget, QTabWidget, QVBoxLayout,
                              QWidget)
 
-from ai.engine import PipelineWorker
+from ai.engine import PipelineWorker, TranslateWorker
 from ai.provider import build as build_provider
 from core import i18n, settings
 from core import intake as intake_mod
@@ -146,6 +146,8 @@ class MainWindow(QMainWindow):
         self.active_kind = ""
         self.thread: Optional[QThread] = None
         self.worker: Optional[PipelineWorker] = None
+        self.tr_thread: Optional[QThread] = None
+        self.tr_worker = None
         # **版本要在視窗標題上看得到。**
         #
         # 2026-09-04：使用者回報「複核數字按了不動」，我在開發機上怎麼測都
@@ -226,6 +228,7 @@ class MainWindow(QMainWindow):
         self.tab_urd = URDTab()
         self.tab_transcript = TranscriptTab()
         self.tab_export = ExportPage()
+        self.tab_export.translate_requested.connect(self.start_translate)
         # URD 放第一格。分頁順序是一種宣告：第一格放什麼，等於告訴使用者
         # 這個工具是做什麼的。AI Analysis 在第一格，它讀起來像評分器；
         # URD 在第一格，才是這個工具真正在賣的東西 —— 一份可追溯的文件（§11.1）。
@@ -281,6 +284,80 @@ class MainWindow(QMainWindow):
         self.worker.finished.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
         self.thread.start()
+
+    def start_translate(self, lang: str):
+        """把目前這份 URD 翻成另一個語言。**不是重跑 pipeline。**
+
+        翻譯是 canonical 的視圖（docs/設計_翻譯視圖.md）：需求條數、REQ-ID、
+        source / confidence / evidence 全部是複製來的，翻譯動不到它們。
+
+        跟 pipeline 一樣跑在自己的 QThread 上（鐵則 2）—— provider 的
+        start / send / close 都必須在建立它的那個執行緒裡發生。
+        """
+        if not self.project or self.tr_thread is not None:
+            return
+        from core import translate as tr_mod
+        n = len(tr_mod.iter_paths(self.project.doc))
+        if not n:
+            QMessageBox.information(self, tr("翻譯"),
+                                    tr("這份文件沒有可以翻譯的內容。"))
+            return
+
+        self.tab_export.btn_translate.setEnabled(False)
+        self.tab_export.status.setText(tr("翻譯中…共 %d 段，請不要關閉視窗。") % n)
+
+        provider = build_provider(self.provider_kind)
+        self.tr_thread = QThread(self)
+        self.tr_worker = TranslateWorker(self.project.doc, lang, provider)
+        self.tr_worker.moveToThread(self.tr_thread)
+        self.tr_thread.started.connect(self.tr_worker.run)
+        self.tr_worker.progress.connect(
+            lambda i, t: self.tab_export.status.setText(
+                tr("翻譯中… 第 %d / %d 批") % (i, t)))
+        self.tr_worker.finished.connect(lambda m: self._on_translated(lang, m))
+        self.tr_worker.failed.connect(self._on_translate_failed)
+        self.tr_thread.start()
+
+    def _on_translated(self, lang: str, texts):
+        from core import translate as tr_mod
+        from datetime import datetime
+        self._end_translate()
+        if not texts:
+            self.tab_export.status.setText(tr("翻譯沒有回傳任何內容。"))
+            return
+        tr_mod.record(self.project.doc, lang, texts,
+                      when=datetime.now().isoformat(timespec="seconds"))
+        self.project.dirty = True
+        st = tr_mod.status(self.project.doc, lang)
+        bad = tr_mod.verify(self.project.doc, lang)
+        n_bad = sum(len(v) for v in bad.values())
+        self.tab_export.refresh_languages()
+        # 翻完自動切過去：使用者按這顆按鈕就是為了看那個版本。
+        idx = self.tab_export.lang_combo.findData(lang)
+        if idx >= 0:
+            self.tab_export.lang_combo.setCurrentIndex(idx)
+        msg = tr("翻譯完成：%d 段。") % len(st["ok"])
+        if st["missing"]:
+            msg += tr("　%d 段沒有翻到，會以原文輸出。") % len(st["missing"])
+        if n_bad:
+            # **檢查沒過要講出來，而且要講是哪一類。** 數字或術語在翻譯中
+            # 蒸發是這份文件將來對不回原文的主因（Emma #10 #19 #20 #25）。
+            parts = [k for k, v in bad.items() if v]
+            msg += tr("　有 %d 項本地檢查沒過（%s），請在預覽裡確認。") % (
+                n_bad, "、".join(parts))
+        self.tab_export.status.setText(msg)
+
+    def _on_translate_failed(self, err: str):
+        self._end_translate()
+        self.tab_export.status.setText(tr("翻譯失敗：%s") % err)
+
+    def _end_translate(self):
+        self.tab_export.btn_translate.setEnabled(True)
+        if self.tr_thread is not None:
+            self.tr_thread.quit()
+            self.tr_thread.wait(3000)
+            self.tr_thread = None
+            self.tr_worker = None
 
     def _on_terms_proposed(self, candidates):
         """worker 在等這個回覆，無論使用者按什麼都必須呼叫 set_terms 喚醒它。
