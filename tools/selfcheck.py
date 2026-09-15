@@ -155,6 +155,12 @@ CHECKS = [
     ("core/transcript.py", "_BRACKET_SPEAKER_RE", "英文發言者格式"),
     ("CLAUDE.md", "沒推上 GitHub 等於沒做",
      "「做完要 commit 並 push」寫在代理入口裡"),
+    ("CLAUDE.md", "全綠不等於沒問題",
+     "套件涵蓋不到什麼、以及這台機器測不到什麼，寫在代理入口裡"),
+    ("tools/testrun.py", "REAL_PLATFORM",
+     "一個指令跑完整套，平台規則寫在程式裡"),
+    ("docs/公司環境驗收清單.md", "模型回的是 Must/Should/Nice",
+     "英文版 Priority 的實測值要帶回來"),
     ("samples/sample_transcript_en.txt", "contractor onboarding", "英文範例逐字稿"),
     # 英文三輪：跟 round_test_r1..r3 是同一個情境的英文版，用來測
     # 「英文 ＋ 多輪」這個組合（單獨測任一個都碰不到它）。
