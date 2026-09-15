@@ -184,11 +184,84 @@ def _setting(key: str, default):
         return default
 
 
+# 可寫設定的資料夾名稱。**刻意不叫 `config`** —— 那個名字已經被
+# 「隨程式散佈的預設」用掉了（`resource_dir()/config`），同名會在開發環境
+# 直接撞在一起。
+USER_CONFIG_DIRNAME = "settings"
+
+_CONFIG_MIGRATED = False
+
+
 def user_config_dir() -> str:
-    return _sub(user_dir(), "config")
+    """設定與詞彙表。**跟產出放在一起，也就是 exe 旁邊。**
+
+    2026-09-15 使用者問「為什麼放這麼多地方」，而他是對的。原本的分類是
+    「這台機器這個人的東西」，但那條界線太寬：`priority_scheme.json` 自己
+    就寫著「改這個檔就能換成貴部門的用語」—— 部門用語本來就該跟著工具走，
+    glossary 也是團隊共用比各自累積有價值。真正需要隔離的只有憑證。
+
+    所以規則收斂成一句話：**所有東西都在 exe 旁邊，只有登入狀態例外。**
+    一個記不住的規則遲早會被繞過。
+    """
+    d = _sub(outputs_root(), USER_CONFIG_DIRNAME)
+    # **絕對不可以跟隨程式散佈的預設是同一個資料夾。** 開發時
+    # `outputs_root()` 與 `resource_dir()` 都是 repo 根目錄，所以如果這裡
+    # 也叫 `config`，個人設定就會直接寫進版控裡那一份預設 ——
+    # 而 `seeded_user_config()` 的 src 與 dst 會變成同一個檔案，
+    # 三方合併當場失效（那正是踩過四次的那個坑）。實測 2026-09-15 發生過。
+    if os.path.abspath(d) == os.path.abspath(os.path.join(resource_dir(), "config")):
+        d = _sub(user_dir(), "config")
+    _migrate_config_once(d)
+    return d
+
+
+def _migrate_config_once(new_dir: str) -> None:
+    """把舊位置（個人目錄底下的 config）的設定搬過來。
+
+    **不搬的話就是靜默資料遺失**：使用者改過的 selector、累積了半年的
+    glossary、還有三方合併賴以判斷「使用者動過沒有」的 `.shipped` 快照，
+    全部會被留在一個他不會再打開的資料夾裡，而程式看起來一切正常 ——
+    正是這個專案踩過四次的那一種失效。
+
+    只在新位置還沒有那個檔案時複製，所以是冪等的；**舊檔案不刪**，
+    萬一搬錯了使用者還找得回來。每個行程只掃一次。
+    """
+    global _CONFIG_MIGRATED
+    if _CONFIG_MIGRATED:
+        return
+    _CONFIG_MIGRATED = True
+    old_dir = os.path.join(user_dir(), "config")
+    if os.path.abspath(old_dir) == os.path.abspath(new_dir):
+        return                      # exe 旁邊寫不進去，退回來的就是同一個位置
+    if not os.path.isdir(old_dir):
+        return
+    try:
+        for name in os.listdir(old_dir):
+            src = os.path.join(old_dir, name)
+            dst = os.path.join(new_dir, name)
+            if os.path.isfile(src) and not os.path.exists(dst):
+                shutil.copy2(src, dst)      # `.shipped` 快照也要一起搬
+    except OSError:
+        pass                        # 搬不動就用新位置的預設，不要讓程式起不來
+
+
+def debug_dir(stamp: str = "") -> str:
+    """除錯截圖（`--cleanup` 失敗時的現場）。**跟產出放在一起。**
+
+    它存在的理由就是要給人看 —— 刪不掉時程式會直接打開這個資料夾。
+    放進個人目錄等於埋起來。
+    """
+    d = _sub(outputs_root(), "cleanup_debug")
+    return _sub(d, stamp) if stamp else d
 
 
 def browser_profile_dir() -> str:
+    """SSO 登入狀態。**唯一留在個人目錄的東西，而且不跟著任何設定走。**
+
+    它等於憑證。exe 常被放在共用磁碟或多人共用的機器上，憑證跟過去就是
+    多人共用同一個登入 —— 那不會拋錯，只會在某天變成沒有人查得出來的
+    資安事件（鐵則 8）。
+    """
     return _sub(user_dir(), ".browser_profile")
 
 

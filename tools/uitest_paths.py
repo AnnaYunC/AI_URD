@@ -65,9 +65,13 @@ def test_credentials_never_move():
               "exe 放在共用磁碟時，那等於把憑證放在大家都拿得到的地方")
         check(P.browser_profile_dir().startswith(P.user_dir()),
               "憑證留在個人目錄")
-        check(P.user_config_dir().startswith(P.user_dir()),
-              "個人設定留在個人目錄",
-              "設定裡有 selector 與詞表，那是「這台機器這個人」的東西")
+        # 設定 2026-09-15 起跟著產出放在 exe 旁邊（詞彙表本來就該跟著工具走），
+        # 但它**不跟著使用者選的專案資料夾跑** —— 那是兩件事。
+        check(not P.user_config_dir().startswith(tmp),
+              "設定不跟著「專案檔位置」的設定跑",
+              "跟著跑的話，換一次專案資料夾就等於換掉整份 selector 與詞表")
+        check(P.user_config_dir().startswith(P.outputs_root()),
+              "設定跟產出放在一起（exe 旁邊）", P.user_config_dir())
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
     finally:
@@ -101,6 +105,64 @@ def test_fallback():
         settings.set_value("workspace_dir", keep)
 
 
+def test_config_next_to_exe():
+    """設定與詞彙表也在 exe 旁邊 —— 但**不可以和隨程式散佈的預設同名**。
+
+    2026-09-15 實測踩過：一開始把可寫設定也叫 `config`，於是開發環境下
+    `outputs_root()/config` 就是 repo 裡那份進了版控的預設 ——
+    個人設定直接寫進版控，而且 `seeded_user_config()` 的來源與目的地變成
+    同一個檔案，三方合併當場失效（那正是「改了預設卻沒生效」踩過四次的坑）。
+    """
+    print("\n[設定在 exe 旁邊，但不跟預設同名]")
+    from core import project as P
+    cfg = P.user_config_dir()
+    shipped = os.path.join(P.resource_dir(), "config")
+    check(cfg.startswith(P.outputs_root()), "設定在產出根底下", cfg)
+    check(os.path.abspath(cfg) != os.path.abspath(shipped),
+          "**可寫設定與隨程式散佈的預設不是同一個資料夾**",
+          "同名的話個人設定會寫進版控，而三方合併會靜默失效")
+    check(os.path.isdir(shipped), "隨程式散佈的預設還在原地", shipped)
+
+
+def test_migration():
+    """舊位置的設定要搬過來。**不搬就是靜默資料遺失。**
+
+    使用者改過的 selector、累積的 glossary、還有三方合併賴以判斷
+    「使用者動過沒有」的 `.shipped` 快照，全部會被留在一個他不會再打開的
+    資料夾裡，而程式看起來一切正常。
+    """
+    print("\n[舊設定會搬過來]")
+    import shutil
+    import tempfile
+    from core import project as P
+
+    old_dir = os.path.join(P.user_dir(), "config")
+    os.makedirs(old_dir, exist_ok=True)
+    probe = "__migrate_probe__.json"
+    src = os.path.join(old_dir, probe)
+    with open(src, "w", encoding="utf-8") as f:
+        f.write('{"x": 1}')
+    try:
+        P._CONFIG_MIGRATED = False              # 重新跑一次搬遷
+        dst = os.path.join(P.user_config_dir(), probe)
+        check(os.path.exists(dst), "舊位置的檔案被複製過來", dst)
+        check(os.path.exists(src), "**舊檔案不刪**（搬錯了還找得回來）")
+        # 冪等：再跑一次不該出錯，也不該覆蓋
+        with open(dst, "w", encoding="utf-8") as f:
+            f.write('{"x": 2}')
+        P._CONFIG_MIGRATED = False
+        P.user_config_dir()
+        with open(dst, encoding="utf-8") as f:
+            check('"x": 2' in f.read(),
+                  "已經存在的檔案不會被舊版蓋回去（冪等）")
+    finally:
+        for f in (src, dst):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
 def test_readonly_resources():
     print("\n[唯讀資源]")
     from core import project as P
@@ -113,6 +175,8 @@ def main() -> int:
     test_defaults()
     test_credentials_never_move()
     test_fallback()
+    test_config_next_to_exe()
+    test_migration()
     test_readonly_resources()
     print()
     if FAILED:

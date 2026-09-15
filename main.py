@@ -65,8 +65,8 @@ def _cleanup_shots(prov) -> str:
     stamp = getattr(prov, "_debug_stamp", "")
     if not stamp:
         return ""
-    from core.project import user_dir
-    d = os.path.join(user_dir(), "cleanup_debug", stamp)
+    from core.project import debug_dir
+    d = debug_dir(stamp)
     return d if os.path.isdir(d) else ""
 
 

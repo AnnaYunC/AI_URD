@@ -14,6 +14,10 @@ __pycache__/
 # 正常情況下這些會落在 %LOCALAPPDATA%\URD Studio\，但開發時可能出現在專案內。
 workspace/
 runs/
+# 可寫設定與詞彙表（隨程式散佈的預設在 config/，那一份要進版控）。
+# **兩個資料夾刻意不同名**：同名的話個人設定會直接寫進版控裡那一份預設。
+settings/
+cleanup_debug/
 shots/
 *.urdproj
 *.urdproj.bak

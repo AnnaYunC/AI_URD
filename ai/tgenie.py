@@ -749,16 +749,17 @@ class TGenieProvider(AIProvider):
                              row_w=box["width"] if box else None)
 
     def _shoot(self, tag: str) -> str:
-        """存一張整頁截圖到 `user_dir()/cleanup_debug/<ts>/`，回傳路徑。
+        """存一張整頁截圖到 `cleanup_debug/<ts>/`（產出資料夾裡），回傳路徑。
 
         **這是刪除失敗時最有價值的一件事。** 座標偏移是網站與視窗尺寸的
         函數，開發機連不到 t-Genie，靠文字描述來回猜要好幾趟；
         一張圖直接看得出 ⋮ 與 ✓ 在哪裡，一次就能定案。
         """
         try:
-            from core.project import user_dir
-            base = os.path.join(user_dir(), "cleanup_debug", self._debug_stamp)
-            os.makedirs(base, exist_ok=True)
+            # 截圖是要給人看的（刪不掉時程式會直接打開那個資料夾），
+            # 所以跟產出放在一起，不要埋進個人目錄。
+            from core.project import debug_dir
+            base = debug_dir(self._debug_stamp)
             path = os.path.join(base, "%s.png" % tag)
             self._page.screenshot(path=path)
             return path

@@ -387,10 +387,10 @@ class ExportPage(QWidget):
         「剛剛那一次跑的 prompt 與 response」，不是整個資料夾。
         沒有的話退回上層。
         """
-        from core.project import runs_dir, user_dir
+        from core.project import outputs_root, runs_dir
         target = (self.project.run_dir if self.project else "") or ""
         if not target or not os.path.isdir(target):
-            target = runs_dir() if os.path.isdir(runs_dir()) else user_dir()
+            target = runs_dir() if os.path.isdir(runs_dir()) else outputs_root()
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(target)):
             QMessageBox.information(self, tr("請手動開啟"),
                                     tr("無法開啟檔案總管，路徑是：\n%s") % target)
