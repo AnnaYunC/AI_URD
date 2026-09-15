@@ -284,7 +284,16 @@ def test_evidence_panel_resolves_all_sources():
 
 
 def test_assign_source():
-    """行號的來源前綴：T1 保持裸行號，T2 以後才加前綴。"""
+    """行號的來源前綴：**每一份都帶**，而舊的裸行號仍然查得回去。
+
+    2026-09-15 之前 T1 刻意是裸行號 `L0001`，理由是加前綴會把舊的
+    `.urdproj`、mockdata 與提示詞範例一次切斷。使用者回報「一份是 L 開頭、
+    第二份是 T2 開頭」很難理解 —— 一份文件裡兩種行號格式確實沒有道理。
+
+    切斷追溯鏈的風險改用 `TranscriptDoc.line()` 的查找容錯解決，所以這裡
+    **兩件事都要驗**：新格式統一了，舊格式也還查得到。少驗後者的話，
+    一整份舊專案的佐證會集體變成「查無此句」，而且不拋錯。
+    """
     print("\n[來源代號與行號]")
     from core import transcript as tr
     from core.schema import source_of_ref
@@ -295,10 +304,17 @@ def test_assign_source():
     tr.assign_source(t1, "T1")
     tr.assign_source(t2, "T2")
 
-    check(t1.lines[0].ref == "L0001",
-          "T1 保持裸行號 L0001",
-          "加前綴會把所有既有的 .urdproj、mockdata 與提示詞範例一次切斷")
+    check(t1.lines[0].ref == "T1-0001",
+          "**T1 的行號也帶前綴**（不再是裸的 L0001）", t1.lines[0].ref)
     check(t2.lines[0].ref == "T2-0001", "T2 的行號帶前綴", t2.lines[0].ref)
+    # **舊格式的容錯**：2026-09-15 之前存的專案檔、以及模型照舊習慣回的
+    # `L0042`，都必須還查得回去。
+    check(t1.line("L0001") is t1.lines[0],
+          "**舊的裸行號 L0001 仍然查得回同一行**",
+          "查不到的話，舊專案的佐證會集體變成「查無此句」")
+    check(t1.line("D1-0001") is None,
+          "**帶別的來源前綴就不可以查到**",
+          "容錯只能對裸行號做，否則 D1 的引文會在 T1 裡找到「第 1 行」")
     check(source_of_ref(t1.lines[5].ref) == "T1"
           and source_of_ref(t2.lines[5].ref) == "T2",
           "兩種行號都還原得回正確的來源")

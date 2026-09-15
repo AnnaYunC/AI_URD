@@ -158,6 +158,8 @@ CHECKS = [
      "套件涵蓋不到什麼、以及這台機器測不到什麼，寫在代理入口裡"),
     ("tools/testrun.py", "REAL_PLATFORM",
      "一個指令跑完整套，平台規則寫在程式裡"),
+    ("tools/testrun.py", "第一次失敗、重跑通過",
+     "間歇性失敗會被重跑並如實標記，不是直接報紅也不是悄悄吞掉"),
     ("tools/urd_diff.py", "def measure",
      "兩份 URD 的客觀差異由本地計算，不問 AI"),
     ("tools/urd_diff.py", "cjk_total",
@@ -798,7 +800,10 @@ CHECKS = [
     # 輪次刻意只是標籤 —— 它一旦參與任何判定，`n/n Sections Filled`
     # 就會變成一個沒有人算得出來的數字（§11.6）。
     ("core/transcript.py", "def assign_source", "逐字稿掛來源代號並重編行號"),
-    ("core/transcript.py", "T1 保持裸行號", "T1 不加前綴的理由有寫下來"),
+    ("core/transcript.py", '"%s-%04d" % (sid, i)',
+     "每一份來源的行號都帶前綴，沒有例外"),
+    ("core/transcript.py", "容錯：裸行號按編號對",
+     "舊的裸行號還查得回去（舊專案檔與模型回舊格式）"),
     ("core/schema.py", "round_no: int = 1", "來源記得住是第幾輪訪談"),
     ("ai/engine.py", "def all_chunks", "Extract 吃得下多份逐字稿"),
     ("ai/engine.py", "def _terms_sample", "詞表樣本的額度分給每一份逐字稿"),

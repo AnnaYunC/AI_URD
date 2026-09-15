@@ -8,10 +8,10 @@ TERMS = {
     "terms": [
         {"correct": "SFSF", "wrong": ["S F S F", "SF SF"], "confidence": "high",
          "reason": "上下文在談人資核心系統，為 SuccessFactors 的縮寫",
-         "line_ref": "L0005", "quote": "職缺跟候選人資料本來就在 SFSF 裡面"},
+         "line_ref": "T1-0005", "quote": "職缺跟候選人資料本來就在 SFSF 裡面"},
         {"correct": "級距", "wrong": ["及距"], "confidence": "high",
          "reason": "談論薪資上下限區間，應為級距",
-         "line_ref": "L0032", "quote": "主要看有沒有超出該職等的級距"},
+         "line_ref": "T1-0032", "quote": "主要看有沒有超出該職等的級距"},
     ]
 }
 
@@ -20,15 +20,15 @@ FACTS = [
     {
         "pain_points": [
             {"text": "Offer 核准全程走 email，主管漏信或出差就整個卡住",
-             "evidence": [{"line_ref": "L0012", "speaker": "陳專員", "quote": "核准信一發出去就沒下文，我要一直追"}]},
+             "evidence": [{"line_ref": "T1-0012", "speaker": "陳專員", "quote": "核准信一發出去就沒下文，我要一直追"}]},
             {"text": "海外廠與 HQ 時差造成核准往返被拉長",
-             "evidence": [{"line_ref": "L0019", "speaker": "陳專員", "quote": "ESMC 那邊回信我們已經下班了"}]},
+             "evidence": [{"line_ref": "T1-0019", "speaker": "陳專員", "quote": "ESMC 那邊回信我們已經下班了"}]},
         ],
         "as_is_steps": ["招募專員在 SFSF 建立候選人 offer 資料",
                         "另開 Excel 試算薪資與加給",
                         "把試算表附在 email 寄給用人主管核准"],
         "quant": [{"text": "Offer 從送出到核准平均 5.2 天",
-                   "evidence": [{"line_ref": "L0024", "speaker": "林PM", "quote": "我們統計過平均是 5.2 天"}]}],
+                   "evidence": [{"line_ref": "T1-0024", "speaker": "林PM", "quote": "我們統計過平均是 5.2 天"}]}],
         "roles": [{"role": "招募專員", "note": "HQ 與四廠共 22 人"}],
         "open_questions": [],
     },
@@ -36,28 +36,28 @@ FACTS = [
     {
         "pain_points": [
             {"text": "薪資試算靠人工查職等表，曾發生超出薪資範圍才被退回",
-             "evidence": [{"line_ref": "L0038", "speaker": "王薪酬", "quote": "上個月就有兩件超出級距才被我們擋下來"}]},
+             "evidence": [{"line_ref": "T1-0038", "speaker": "王薪酬", "quote": "上個月就有兩件超出級距才被我們擋下來"}]},
             {"text": "候選人回覆結果需人工回寫 SFSF，常延遲",
-             "evidence": [{"line_ref": "L0052", "speaker": "陳專員", "quote": "候選人回覆完我還要自己回去改狀態"}]},
+             "evidence": [{"line_ref": "T1-0052", "speaker": "陳專員", "quote": "候選人回覆完我還要自己回去改狀態"}]},
         ],
         "as_is_steps": ["用人主管 email 回覆核准", "HR 薪酬複核級距", "人工回寫 SFSF 狀態"],
         "to_be_wants": ["一頁式線上申請單", "職等薪資範圍自動帶入並即時警示"],
         "quant": [{"text": "每月約 60–80 件 offer，旺季破百",
-                   "evidence": [{"line_ref": "L0044", "speaker": "林PM", "quote": "平常一個月六十到八十件"}]}],
+                   "evidence": [{"line_ref": "T1-0044", "speaker": "林PM", "quote": "平常一個月六十到八十件"}]}],
         "open_questions": [{"text": "超出薪資範圍的例外核准層級由誰決定？"}],
     },
     # chunk 2
     {
         "pain_points": [
             {"text": "沒有集中的狀態看板，主管與招募專員都不知道案子卡在誰身上",
-             "evidence": [{"line_ref": "L0061", "speaker": "林PM", "quote": "沒有人知道現在卡在哪一關"}]},
+             "evidence": [{"line_ref": "T1-0061", "speaker": "林PM", "quote": "沒有人知道現在卡在哪一關"}]},
         ],
         "to_be_wants": ["手機可核准", "狀態看板可看到卡關節點", "多語系 offer letter"],
         "nfr_signals": [
             {"category": "access", "text": "需與公司 SSO 整合，不另建帳號",
-             "evidence": [{"line_ref": "L0070", "speaker": "IT 張", "quote": "一定要走公司 SSO"}]},
+             "evidence": [{"line_ref": "T1-0070", "speaker": "IT 張", "quote": "一定要走公司 SSO"}]},
             {"category": "security", "text": "薪資屬敏感資料，僅授權角色可見",
-             "evidence": [{"line_ref": "L0074", "speaker": "王薪酬", "quote": "薪資欄位不能讓用人主管以外的人看到"}]},
+             "evidence": [{"line_ref": "T1-0074", "speaker": "王薪酬", "quote": "薪資欄位不能讓用人主管以外的人看到"}]},
             {"category": "performance", "text": "查詢與送出應在 5 秒內完成"},
             {"category": "availability", "text": "四廠上班時段需可用，維護排在台灣時間週末"},
         ],
@@ -75,35 +75,35 @@ CONSOLIDATE = {
                         "以便縮短送件時間並避免版本錯亂。",
          "priority": "Must Have", "expected_completion_date": "",
          "source": "extracted", "confidence": "high",
-         "evidence": [{"line_ref": "L0012", "speaker": "陳專員", "quote": "核准信一發出去就沒下文，我要一直追"}]},
+         "evidence": [{"line_ref": "T1-0012", "speaker": "陳專員", "quote": "核准信一發出去就沒下文，我要一直追"}]},
         {"id": "REQ-02", "item": "職等薪資範圍自動帶入與超範圍警示",
          "description": "身為招募專員，我希望系統依職缺職等自動帶出薪資範圍並在超出時即時警示，"
                         "以便在送出前就修正，不必等薪酬端退件。",
          "priority": "Must Have", "expected_completion_date": "",
          "source": "extracted", "confidence": "high",
-         "evidence": [{"line_ref": "L0038", "speaker": "王薪酬", "quote": "上個月就有兩件超出級距才被我們擋下來"}]},
+         "evidence": [{"line_ref": "T1-0038", "speaker": "王薪酬", "quote": "上個月就有兩件超出級距才被我們擋下來"}]},
         {"id": "REQ-03", "item": "多層級行動裝置核准",
          "description": "身為用人主管，我希望能在手機上完成 offer 核准，以便出差或跨時差時不會成為流程瓶頸。",
          "priority": "Must Have", "expected_completion_date": "",
          "source": "extracted", "confidence": "high",
-         "evidence": [{"line_ref": "L0019", "speaker": "陳專員", "quote": "ESMC 那邊回信我們已經下班了"}]},
+         "evidence": [{"line_ref": "T1-0019", "speaker": "陳專員", "quote": "ESMC 那邊回信我們已經下班了"}]},
         {"id": "REQ-04", "item": "Offer 狀態追蹤看板",
          "description": "身為招募專員與用人主管，我希望有一個集中看板顯示每筆 offer 目前卡在哪一關與已等待天數，"
                         "以便主動催辦而不是逐一詢問。",
          "priority": "Should Have", "expected_completion_date": "",
          "source": "extracted", "confidence": "high",
-         "evidence": [{"line_ref": "L0061", "speaker": "林PM", "quote": "沒有人知道現在卡在哪一關"}]},
+         "evidence": [{"line_ref": "T1-0061", "speaker": "林PM", "quote": "沒有人知道現在卡在哪一關"}]},
         {"id": "REQ-05", "item": "候選人回覆自動回寫 SFSF",
          "description": "身為招募專員，我希望候選人接受或婉拒後系統自動更新 SFSF 狀態，以便消除人工回寫的遺漏與延遲。",
          "priority": "Should Have", "expected_completion_date": "",
          "source": "extracted", "confidence": "medium",
-         "evidence": [{"line_ref": "L0052", "speaker": "陳專員", "quote": "候選人回覆完我還要自己回去改狀態"}]},
+         "evidence": [{"line_ref": "T1-0052", "speaker": "陳專員", "quote": "候選人回覆完我還要自己回去改狀態"}]},
         {"id": "REQ-06", "item": "多語系 Offer Letter 範本",
          "description": "身為海外廠招募專員，我希望系統依廠區自動套用當地語言的 offer letter 範本，"
                         "以便減少人工翻譯與格式調整。",
          "priority": "Nice to Have", "expected_completion_date": "",
          "source": "inferred", "confidence": "medium",
-         "evidence": [{"line_ref": "L0066", "speaker": "林PM", "quote": "日本那邊還要日文版"}]},
+         "evidence": [{"line_ref": "T1-0066", "speaker": "林PM", "quote": "日本那邊還要日文版"}]},
     ]
 }
 
@@ -240,22 +240,22 @@ NARRATIVE = {
                  "整體 offer 從送出到完成核准平均需要 5.2 天。旺季每月案件量超過一百件時，招募專員有相當比例的"
                  "工時消耗在追蹤核准進度而非招募本身。",
         "source": "extracted", "confidence": "high",
-        "evidence": [{"line_ref": "L0024", "speaker": "林PM", "quote": "我們統計過平均是 5.2 天"},
-                     {"line_ref": "L0019", "speaker": "陳專員", "quote": "ESMC 那邊回信我們已經下班了"}],
+        "evidence": [{"line_ref": "T1-0024", "speaker": "林PM", "quote": "我們統計過平均是 5.2 天"},
+                     {"line_ref": "T1-0019", "speaker": "陳專員", "quote": "ESMC 那邊回信我們已經下班了"}],
     },
     "purpose_objective": {
         "value": "將 Offer 申請與核准流程整合為單一線上作業，消除跨工具的人工搬運與 email 往返，"
                  "縮短核准週期並降低薪資超出級距造成的重工。同時建立可量測的流程資料，"
                  "讓 HRDS 能持續追蹤各關卡耗時並針對瓶頸改善。",
         "source": "extracted", "confidence": "high",
-        "evidence": [{"line_ref": "L0028", "speaker": "林PM", "quote": "目標是把 5.2 天壓到兩天以內"}],
+        "evidence": [{"line_ref": "T1-0028", "speaker": "林PM", "quote": "目標是把 5.2 天壓到兩天以內"}],
     },
     "business_kpi": {
         "value": [["Offer 核准平均天數", "5.2 天", "≤ 2 天"],
                   ["薪資超範圍退件率", "約 3%", "< 0.5%"],
                   ["人工回寫 SFSF 件數", "100%", "0%"]],
         "source": "extracted", "confidence": "medium",
-        "evidence": [{"line_ref": "L0028", "speaker": "林PM", "quote": "目標是把 5.2 天壓到兩天以內"}],
+        "evidence": [{"line_ref": "T1-0028", "speaker": "林PM", "quote": "目標是把 5.2 天壓到兩天以內"}],
     },
     "as_is_narrative": {
         "value": "招募專員完成面談後，先於 SFSF 建立候選人 offer 資料，再另開 Excel 依職等表人工試算薪資與加給，"
@@ -263,8 +263,8 @@ NARRATIVE = {
                  "若發現超出範圍則整輪退回重來。核准完成後，招募專員手動製作 offer letter 寄給候選人，"
                  "並在候選人回覆後人工回到 SFSF 更新狀態。全程沒有集中的狀態視圖，卡關時只能逐一詢問。",
         "source": "extracted", "confidence": "high",
-        "evidence": [{"line_ref": "L0008", "speaker": "陳專員", "quote": "我先在 SFSF 建好，再開 Excel 算薪"},
-                     {"line_ref": "L0052", "speaker": "陳專員", "quote": "候選人回覆完我還要自己回去改狀態"}],
+        "evidence": [{"line_ref": "T1-0008", "speaker": "陳專員", "quote": "我先在 SFSF 建好，再開 Excel 算薪"},
+                     {"line_ref": "T1-0052", "speaker": "陳專員", "quote": "候選人回覆完我還要自己回去改狀態"}],
     },
     "as_is_flow": {
         "value": "flowchart LR\n  A[SFSF 建立候選人] --> B[Excel 人工試算薪資]\n  B --> C[Email 寄給用人主管]\n"
@@ -280,7 +280,7 @@ NARRATIVE = {
                  "所有案件狀態集中呈現於看板，卡關超過門檻自動標示。候選人回覆結果經由回覆連結自動回寫 SFSF，"
                  "全程不再有人工搬運資料的環節。",
         "source": "extracted", "confidence": "high",
-        "evidence": [{"line_ref": "L0057", "speaker": "林PM", "quote": "理想是一頁填完、手機就能核"}],
+        "evidence": [{"line_ref": "T1-0057", "speaker": "林PM", "quote": "理想是一頁填完、手機就能核"}],
     },
     "to_be_flow": {
         "value": "flowchart LR\n  A[線上 Offer 申請單] --> B[自動帶入 SFSF 資料]\n  B --> C[薪資級距即時檢核]\n"
@@ -305,7 +305,7 @@ ROLES_NFR = {
             ["HRDS", "HR Digital Solutions", "4", "HQ", "Admin"],
         ],
         "source": "extracted", "confidence": "high",
-        "evidence": [{"line_ref": "L0046", "speaker": "林PM", "quote": "招募這邊加起來二十二個人"}],
+        "evidence": [{"line_ref": "T1-0046", "speaker": "林PM", "quote": "招募這邊加起來二十二個人"}],
     },
     "in_scope": {
         "value": ["正職人員之 Offer 申請、核准與發出",
@@ -317,17 +317,17 @@ ROLES_NFR = {
                   "薪資級距主檔本身的維護作業",
                   "報到後的到職手續"],
         "source": "extracted", "confidence": "medium",
-        "evidence": [{"line_ref": "L0079", "speaker": "林PM", "quote": "派遣先不要放進來"}]},
+        "evidence": [{"line_ref": "T1-0079", "speaker": "林PM", "quote": "派遣先不要放進來"}]},
     "nfr_access": {
         "value": "使用者以公司 SSO 登入，不另建帳號密碼。權限依角色與廠區決定可視範圍，"
                  "廠區 HR 僅能看到所屬廠區案件。",
         "source": "extracted", "confidence": "high",
-        "evidence": [{"line_ref": "L0070", "speaker": "IT 張", "quote": "一定要走公司 SSO"}]},
+        "evidence": [{"line_ref": "T1-0070", "speaker": "IT 張", "quote": "一定要走公司 SSO"}]},
     "nfr_security": {
         "value": "薪資與候選人個資屬敏感資料，僅授權角色可見，且需留存存取紀錄。"
                  "資料處理須符合各廠區當地個資法規，歐洲廠區需符合 GDPR。",
         "source": "extracted", "confidence": "medium",
-        "evidence": [{"line_ref": "L0074", "speaker": "王薪酬", "quote": "薪資欄位不能讓用人主管以外的人看到"}]},
+        "evidence": [{"line_ref": "T1-0074", "speaker": "王薪酬", "quote": "薪資欄位不能讓用人主管以外的人看到"}]},
     "nfr_performance": {
         "value": "一般查詢與表單送出應於 5 秒內完成；看板於 200 筆進行中案件下載入時間不超過 3 秒。",
         "source": "inferred", "confidence": "low", "evidence": []},

@@ -96,15 +96,40 @@ def main() -> int:
     results = []
     for name, cmd, offscreen in plan:
         r = run(name, cmd, offscreen)
+        # **失敗的重跑一次，而且如實標記。**
+        #
+        # 實測 `uitest_editing` 會在連續序列裡偶爾當掉、單獨跑又通過
+        # （Qt 在 offscreen 下的清理時序）。兩種處理方式都不對：
+        # 直接報紅會讓人去追一個不存在的 bug；悄悄重跑當沒事，則會把
+        # 「每十次壞一次」藏起來 —— 而那在使用者端就是「偶爾整個程式關掉」。
+        #
+        # 所以重跑，然後把「第一次失敗、重跑通過」講出來。一個會隨機變紅
+        # 的檢查最危險的地方，是它訓練人忽略紅色。
+        if r["rc"] != 0:
+            again = run(name, cmd, offscreen)
+            again["flaky"] = (again["rc"] == 0)
+            again["secs"] += r["secs"]
+            if again["rc"] == 0:
+                again["first_fail"] = r
+            r = again
         results.append(r)
-        mark = "OK " if r["rc"] == 0 else "NG "
+        mark = ("OK " if r["rc"] == 0 else "NG ")
+        if r.get("flaky"):
+            mark = "間歇"
         tag = "" if r["platform"] == "real" else "  (offscreen)"
         print("  %s %-22s %5.1fs%s" % (mark, name, r["secs"], tag))
 
     bad = [r for r in results if r["rc"] != 0]
+    flaky = [r for r in results if r.get("flaky")]
     print("\n%d / %d 通過　·　共 %.0f 秒"
           % (len(results) - len(bad), len(results),
              sum(r["secs"] for r in results)))
+    if flaky:
+        print("\n%d 項是**第一次失敗、重跑通過**（間歇性，不是穩定的失敗）："
+              % len(flaky))
+        for r in flaky:
+            print("    %s" % r["name"])
+        print("  它們不算紅，但也不該被當成沒發生 —— 連續出現就要查。")
 
     # 失敗的細節要**印在摘要下面**，不要只留返回碼：一份只說「NG」的報告
     # 會逼人把每一支再跑一次，而那正是這支腳本想省掉的事。

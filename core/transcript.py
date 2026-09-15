@@ -53,6 +53,12 @@ class Chunk:
         return "\n".join("[%s] %s" % (l.ref, l.display()) for l in self.lines)
 
 
+def _ref_no(ref: str) -> Optional[int]:
+    """行號尾端的數字。`T1-0042` / `L0042` / `0042` 都回 42。"""
+    m = re.search(r"(\d+)\s*$", str(ref or ""))
+    return int(m.group(1)) if m else None
+
+
 @dataclass
 class TranscriptDoc:
     filename: str = ""
@@ -73,7 +79,25 @@ class TranscriptDoc:
     round_no: int = 1
 
     def line(self, ref: str) -> Optional[Line]:
-        return next((l for l in self.lines if l.ref == ref), None)
+        hit = next((l for l in self.lines if l.ref == ref), None)
+        if hit is not None:
+            return hit
+        # **容錯：裸行號按編號對。**
+        #
+        # 2026-09-15 起 T1 的行號也帶前綴（`T1-0042`），但兩種東西還會送進
+        # 舊格式的 `L0042`：一是 2026-09-15 之前存的 `.urdproj`，二是模型
+        # 偶爾照舊習慣回（§4.3：不要假設它會遵守提示詞）。兩者指的是同一行，
+        # 不該因為前綴不同就判成「查無此句」—— 那會讓一整份舊專案的佐證
+        # 集體變成未驗證。
+        #
+        # **只對沒有前綴的行號做這件事。** 帶了前綴就是明確指定來源，
+        # `D1-0042` 不可以在 T1 的逐字稿裡找到「第 42 行」。
+        if "-" in str(ref or ""):
+            return None
+        n = _ref_no(ref)
+        if n is None:
+            return None
+        return next((l for l in self.lines if _ref_no(l.ref) == n), None)
 
     def as_text(self) -> str:
         return "\n".join("[%s] %s" % (l.ref, l.display()) for l in self.lines)
@@ -231,7 +255,8 @@ def parse_file(path: str, mask_pii: bool = True, glossary=None) -> TranscriptDoc
         text = _normalize(text)
         if not text:
             continue
-        doc.lines.append(Line(ref="L%04d" % (len(doc.lines) + 1), speaker=speaker, text=text, ts=ts))
+        doc.lines.append(Line(ref="T1-%04d" % (len(doc.lines) + 1),
+                              speaker=speaker, text=text, ts=ts))
         if speaker and speaker not in seen:
             seen.append(speaker)
     doc.speakers = seen
@@ -253,14 +278,16 @@ def parse_file(path: str, mask_pii: bool = True, glossary=None) -> TranscriptDoc
 def assign_source(doc: TranscriptDoc, source_id: str) -> TranscriptDoc:
     """把一份逐字稿掛到指定的來源代號，並重編行號。就地修改並回傳同一個物件。
 
-    **T1 保持裸行號 `L0001`，T2 以後才加前綴 `T2-0001`。**
-    看起來不一致，但這是刻意的：`source_of_ref()` 對沒有 `-` 的行號一律回
-    `T1`，而所有既有的 `.urdproj`、`ai/mockdata.py`、提示詞裡的引文範例、
-    以及 `samples/` 都是裸行號。替 T1 加上前綴等於把那一整批東西的追溯鏈
-    一次切斷，而症狀會是「引文全部查無此句」—— 換來的只是格式好看。
+    **每一份來源都帶前綴**：`T1-0001`、`T2-0001`、`D1-0001`。
 
-    T2 以後與附件的 `D1-0042` 同一套規則，所以 `source_of_ref()`、
-    `resolve_source()`、evidence 驗證的分流一行都不用改。
+    2026-09-15 之前 T1 刻意保持裸行號 `L0001`，理由是舊的 `.urdproj`、
+    mock 資料與提示詞範例全都是那個格式，加前綴會把追溯鏈一次切斷。
+    使用者回報那樣「一份逐字稿是 L 開頭、第二份是 T2 開頭」很難理解 ——
+    他是對的，一份文件裡兩種行號格式沒有道理。
+
+    切斷追溯鏈的風險改用**查找容錯**解決（見 `TranscriptDoc.line()`）：
+    裸行號按編號對得回來，所以舊專案檔與「模型照舊習慣回 L0042」都還是
+    查得到。`source_of_ref()` 對沒有 `-` 的行號仍然回 `T1`，那條退路留著。
 
     只在**還沒有任何 evidence 指向它**的時候呼叫（也就是上傳當下、
     進 pipeline 之前）。之後再改行號會讓已經產生的引文全部對不回去。
@@ -268,9 +295,8 @@ def assign_source(doc: TranscriptDoc, source_id: str) -> TranscriptDoc:
     sid = (source_id or "T1").strip() or "T1"
     doc.source_id = sid
     doc.kind = doc.kind or "interview"
-    bare = (sid == "T1")
     for i, ln in enumerate(doc.lines, 1):
-        ln.ref = ("L%04d" % i) if bare else ("%s-%04d" % (sid, i))
+        ln.ref = "%s-%04d" % (sid, i)
     return doc
 
 
