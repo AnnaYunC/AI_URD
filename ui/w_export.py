@@ -140,10 +140,10 @@ class ExportPage(QWidget):
         self.lb_lang = label("", "Faint")
         self.lb_lang.setWordWrap(True)
         lcl.addWidget(self.lb_lang)
-        self.btn_translate = QPushButton(tr("翻譯成英文"))
+        self.btn_translate = QPushButton(tr("翻譯"))
         self.btn_translate.setObjectName("Pill")
         self.btn_translate.clicked.connect(
-            lambda: self.translate_requested.emit("en"))
+            lambda: self.translate_requested.emit(self._target_lang()))
         lcl.addWidget(self.btn_translate, 0, Qt.AlignLeft)
         ll.addWidget(lc)
 
@@ -304,6 +304,17 @@ class ExportPage(QWidget):
             return self.project.doc
         return tr_mod.apply_view(self.project.doc, self.lang)
 
+    def _target_lang(self) -> str:
+        """要翻成哪個語言：**這份文件還沒有的那一個。**
+
+        中文訪談要英文版給 ESMC，ESMC 的英文訪談要中文版給台灣 —— 兩邊
+        是同一件事，所以方向由 canonical 的語言決定，不寫死。
+
+        工具目前收斂成中英兩版（2026-09-15），所以這裡就是二選一。
+        """
+        cur = str(getattr(self.project.doc.meta, "output_lang", "") or "")
+        return "zh-TW" if cur.lower().startswith("en") else "en"
+
     def refresh_languages(self):
         """語言下拉與狀態文字。canonical 永遠在第一個。"""
         if not self.project:
@@ -320,9 +331,13 @@ class ExportPage(QWidget):
         self.lang = self.lang_combo.currentData() or ""
         self.lang_combo.blockSignals(False)
 
-        has_en = "en" in doc.translations
-        self.btn_translate.setText(tr("重新翻譯成英文") if has_en
-                                   else tr("翻譯成英文"))
+        # **方向由 canonical 決定。** 中文訪談要英文版、ESMC 的英文訪談要
+        # 中文版，兩邊都是同一件事 —— 翻成「這份文件還沒有的那個語言」。
+        tgt = self._target_lang()
+        done = tgt in doc.translations
+        name = tr("繁體中文") if str(tgt).startswith("zh") else tr("英文")
+        self.btn_translate.setText(
+            (tr("重新翻譯成%s") if done else tr("翻譯成%s")) % name)
         self.lb_lang.setText(self._lang_note())
 
     def _lang_note(self) -> str:
@@ -330,9 +345,6 @@ class ExportPage(QWidget):
             return ""
         doc = self.project.doc
         if not self.lang:
-            if not doc.translations:
-                return tr("要給 ESMC 的英文版請按下面的按鈕。翻譯的就是這一份"
-                          "文件，需求條數與佐證完全相同，不是重新跑一次分析。")
             return tr("目前匯出的是原文。")
         st = tr_mod.status(doc, self.lang)
         if st["missing"] or st["stale"]:

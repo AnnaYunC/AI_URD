@@ -296,6 +296,44 @@ def test_no_chinese_left_in_english():
           "負向控制：中文版照樣有中文（檢查不是把所有中文都當錯）")
 
 
+def test_both_directions():
+    """翻譯是雙向的：中文訪談要英文版、ESMC 的英文訪談要中文版。
+
+    方向由 canonical 的語言決定，不寫死。寫死成「翻成英文」的話，一份
+    英文 canonical 的 URD 就永遠拿不到中文版，而那是台灣這邊要讀的。
+    """
+    print("\n[中翻英與英翻中]")
+    # **這一支其餘的檢查都是純邏輯，沒有 QApplication。** 建 widget 之前
+    # 一定要先有一個，否則不是測試失敗而是整個行程當掉
+    # （rc=0xC0000409，看起來像程式壞了而不像少了一行 setup）。
+    from PyQt5.QtWidgets import QApplication
+    from core.project import Project
+    from core.schema import Meta, Requirement, URDDocument
+    from ui import theme as T
+    from ui.w_export import ExportPage
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setPalette(T.palette())         # 每個建立 QApplication 的地方都要設
+
+    def page_for(lang):
+        d = URDDocument.blank(Meta(title="T", output_lang=lang))
+        d.requirements = [Requirement(id="REQ-01", item="X", description="d")]
+        p = ExportPage()
+        p.set_project(Project(doc=d))
+        return p
+
+    zh = page_for("zh-TW")
+    en = page_for("en")
+    check(zh._target_lang() == "en", "中文 canonical -> 翻成英文",
+          zh._target_lang())
+    check(en._target_lang() == "zh-TW", "**英文 canonical -> 翻成中文**",
+          "寫死成英文的話，ESMC 的訪談就永遠拿不到中文版")
+    check("英文" in zh.btn_translate.text()
+          and "中文" in en.btn_translate.text(),
+          "按鈕文字跟著方向",
+          "%r / %r" % (zh.btn_translate.text(), en.btn_translate.text()))
+
+
 def main() -> int:
     test_paths()
     test_view_preserves_structure()
@@ -304,6 +342,7 @@ def main() -> int:
     test_verify_numbers_terms_residual()
     test_roundtrip()
     test_no_chinese_left_in_english()
+    test_both_directions()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

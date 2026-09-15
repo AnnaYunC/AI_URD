@@ -179,6 +179,8 @@ CHECKS = [
      "翻譯提示詞明文要求保住數字"),
     ("ui/w_export.py", "def refresh_languages",
      "Export 頁有語言選擇"),
+    ("ui/w_export.py", "def _target_lang",
+     "翻譯是雙向的，方向由 canonical 的語言決定"),
     ("ui/app.py", "def start_translate",
      "翻譯有接線到主視窗"),
     ("config/aspect_scheme.json", "label_en", "面向名稱帶英文說法"),
