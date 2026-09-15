@@ -474,14 +474,13 @@ class PipelineWorker(QObject):
     def _persist_log(self, level: str, text: str):
         """把 ACTIVITY 的每一行寫進 `runs/<ts>/ACTIVITY.log`。
 
-        **測試流程沒有這個就跑不起來。** 開發機連不到 t-Genie，所以真實
-        執行的線索只有公司那邊帶得回來；而最有價值的那些線索全部是 warn
-        （「形狀不合約」「流程圖補上 N 個起訖節點」「模型選擇 selector 失效」），
-        它們以前只活在 Processing 頁的畫面上 —— 要嘛截圖、要嘛手抄，
-        兩種都會掉字，而且不會有人發現掉了哪一行。
+        最有價值的線索全部是 warn（「形狀不合約」「流程圖補上 N 個起訖節點」
+        「模型選擇 selector 失效」），它們以前只活在 Processing 頁的畫面上 ——
+        要嘛截圖、要嘛手抄，兩種都會掉字，而且不會有人發現掉了哪一行。
 
         prompt 與 response 早就落盤了，唯獨**我們自己對這次執行的判讀**
-        沒有。這一行補上它，`tools/testkit.py` 直接讀這個檔。
+        沒有。這一行補上它，跑完之後直接看檔案就有完整記錄，不必回頭翻
+        Processing 頁的畫面。
 
         寫檔失敗一律吞掉：這是診斷用的附帶產物，不值得讓它中斷一條已經
         跑到一半的 pipeline。

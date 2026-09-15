@@ -1,10 +1,5 @@
 # URD Studio — 給 AI 代理的入口
 
-> **這份是給角色 A（架構與開發）的。**
-> 如果這台機器連得到 t-Genie（公司內網），你拿錯檔案了 —— 你是角色 B，
-> 請改讀 `CLAUDE_TESTER.md`，並告訴使用者這台的 `CLAUDE.md` 該換成那一份。
-> 分工見 [`docs/測試流程.md`](docs/測試流程.md)。
-
 **動任何程式之前，先完整讀 [`AI_CONTEXT_URD_Studio.md`](AI_CONTEXT_URD_Studio.md)。**
 那份是這個專案的權威文件：架構鐵則、資料模型、AI pipeline、t-Genie driver、
 UI 規格、已修的坑、以及待辦。
@@ -50,9 +45,9 @@ UI 規格、已修的坑、以及待辦。
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py                                # 應該 551 / 551、返回碼 0
-                                                           # （「文件同步」契約已退役，
-                                                           #   永遠紅的檢查比沒有檢查更危險）
+python tools/selfcheck.py                                # 應該全過、返回碼 0
+                                                           # （通過數不寫死，項目數會一直加；
+                                                           #   看 rc，不要看記在文件裡的舊數字）
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
@@ -67,10 +62,6 @@ python tools/uitest_priority.py                          # 動到優先級控制
 QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py # 動到編輯／確認控制項、Note、匯出選項
 python tools/uitest_cleanup.py                           # 動到對話清理的落點計算
 QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／AI 輸出形狀收斂
-
-python tools/testkit.py                                  # 上面全部跑一遍並產出報告
-                                                         # （公司環境加 --tgenie）
-                                                         # 角色分工見 docs/測試流程.md
 ```
 
 第三行不能省：`compileall` 抓不到 NameError 與漏掉的 import。

@@ -38,7 +38,3 @@ URD_Studio_bundle.md
 Thumbs.db
 desktop.ini
 .DS_Store
-
-# 測試報告：由 tools/testkit.py 產生，內容含機器名稱與實際會議內容的檔名。
-# 要交給角色 A 的那一份用貼的，不要整個資料夾進版控。
-reports/

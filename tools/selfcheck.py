@@ -25,9 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 缺一個就是貼漏檔案，而偵測貼漏檔案正是這支腳本存在的理由。
 OPTIONAL_DOCS = {
     "CLAUDE.md",
-    "CLAUDE_TESTER.md",
     "AI_CONTEXT_URD_Studio.md",
-    "docs/測試流程.md",
     "docs/公司環境驗收清單.md",
 }
 
@@ -111,17 +109,6 @@ CHECKS = [
     ("tools/uitest_shapes.py", "def test_export_language",
      "英文版匯出不得殘留中文標籤有驗"),
     ("ai/engine.py", "self.log.connect(self._persist_log)", "log 落盤有真的接線"),
-    ("tools/testkit.py", "def collect_runs", "測試報告收得到執行紀錄的 warn"),
-    ("tools/testkit.py", "REAL_PLATFORM", "測試報告知道哪幾支不能走 offscreen"),
-    ("tools/testkit.py", "第一次失敗、重跑通過", "間歇性失敗會被如實標記"),
-    ("docs/測試流程.md", "程式碼是單向的", "角色 A／B 的交接流程有寫下來"),
-    ("docs/測試流程.md", "project instructions",
-     "角色 B 指示要放哪裡有寫下來"),
-    ("CLAUDE_TESTER.md", "不要修改任何程式碼",
-     "角色 B 有自己的入口檔"),
-    ("CLAUDE_TESTER.md", "這些不是 bug",
-     "先擋掉最常見的誤報，省下來回"),
-    ("CLAUDE.md", "你拿錯檔案了", "開發入口會提醒測試員拿錯了"),
     ("ai/engine.py", "schema.coerce_value(spec, raw_val)",
      "_apply_fields 走形狀收斂"),
     ("core/schema.py", "coerce_value(FIELD_SPEC_BY_KEY.get(k), f.value)",
@@ -1142,38 +1129,17 @@ def main() -> int:
         print("（找不到 core/version.py —— 這個檔案本身就是漏貼的）")
         print()
 
-    # **這台機器是開發機還是測試機？**
-    #
-    # 兩個角色各有自己的入口檔，而它們**都叫 `CLAUDE.md`**：開發機放的是
-    # 給角色 A 的那份，公司的測試機放的是 `CLAUDE_TESTER.md` 的複本。
-    # 不分辨的話，測試機一開工就會看到三項「找不到標記」——而角色 B 被
-    # 交代「不是全綠就停下來」，於是它會卡在一個不是缺陷的缺陷上。
-    #
-    # 判準是檔案內容，不是機器名稱或環境變數：那兩者都可能騙人，
-    # 而「這份 CLAUDE.md 是哪一份」是看一眼就確定的事實。
-    checks = CHECKS
-    entry = os.path.join(ROOT, "CLAUDE.md")
-    if os.path.exists(entry):
-        with open(entry, encoding="utf-8") as f:
-            head = f.read(400)
-        if "角色 B" in head and "測試工程師" in head:
-            print("（這台是測試機：CLAUDE.md 是角色 B 的入口，"
-                  "跳過開發用入口的檢查）\n")
-            checks = [c for c in CHECKS if c[0] != "CLAUDE.md"]
-
     # **交接文件不在，不算缺陷。**
     #
-    # 2026-09-14 實測：使用者把程式貼到公司時沒有帶 `CLAUDE.md` 與
-    # `CLAUDE_TESTER.md`（那份的文字改貼進 project instructions 了），
-    # 於是這裡報了四項「檔案不存在」。角色 B 被交代「不是全綠就停下來」，
-    # 但它**修不了** —— 那些檔案本來就不該在那台機器上。
-    #
-    # 一個「執行的人無論如何都無法讓它變綠」的檢查不是檢查，是雜訊，
-    # 而雜訊會訓練人忽略紅色。所以缺少這一類檔案改成**跳過並明講**。
+    # 2026-09-14 實測：使用者把程式貼到公司時沒有帶 `CLAUDE.md`，
+    # 於是這裡報了「檔案不存在」。一個「執行的人無論如何都無法讓它變綠」
+    # 的檢查不是檢查，是雜訊，而雜訊會訓練人忽略紅色。所以缺少這一類
+    # 檔案改成**跳過並明講**。
     #
     # 界線要畫清楚：`.py` 與 `ai/prompts/*.md` 是隨程式散佈的資產，
     # 缺了就是**貼漏檔案** —— 那正是 selfcheck 存在的理由，一律維持 NG。
     # 這份清單只收「代理入口與交接說明」，它們不參與程式行為。
+    checks = CHECKS
     skipped = [(rel, desc) for rel, marker, desc in checks
                if rel in OPTIONAL_DOCS and not os.path.exists(os.path.join(ROOT, rel))]
     if skipped:
