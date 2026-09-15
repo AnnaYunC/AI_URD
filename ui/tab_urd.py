@@ -1000,7 +1000,9 @@ class RequirementTable(QFrame):
         改完就地寫回 requirement 並標記為人工編輯 —— 使用者動過的欄位不該
         再顯示成 AI 草稿，否則下次審核時分不出哪些已經確認過。
         """
-        ed = PriorityEditor(req.priority)
+        ed = PriorityEditor(req.priority,
+                            lang=getattr(getattr(self.doc, "meta", None),
+                                         "output_lang", "") or "")
         # **只補 rank，不要動 label。** rank 是純衍生值，補它沒有語意變化；
         # 但把 "Must Have" 就地改寫成「必要」是在改使用者的資料，而且發生在
         # 繪製路徑上、沒有 emit changed —— 使用者只是「看」一眼需求清單，
@@ -1124,6 +1126,17 @@ def _pager_cursor(*buttons):
         b.setCursor(Qt.PointingHandCursor if b.isEnabled() else Qt.ArrowCursor)
 
 
+def _pri_display(value: str, doc) -> str:
+    """優先級的顯示文字，跟著**文件語言**走（與匯出同一個規則）。
+
+    `doc` 可以是 None —— 需求卡片有「不帶 doc」的建構路徑（驗收工具就這樣用），
+    那時候退回正式 label 即可，不要讓一顆 pill 把整張卡片炸掉。
+    """
+    from core import priority as _pri
+    lang = getattr(getattr(doc, "meta", None), "output_lang", "") or ""
+    return _pri.display(value, lang)
+
+
 class RequirementDetailCard(QFrame):
     focused = pyqtSignal(object)
     changed = pyqtSignal()
@@ -1185,7 +1198,8 @@ class RequirementDetailCard(QFrame):
         title.setWordWrap(True)
         title.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_LG, T.TEXT))
         head.addWidget(rid); head.addWidget(title, 1)
-        head.addWidget(Pill.priority(req.priority))
+        head.addWidget(Pill.priority(
+            _pri_display(req.priority, self.doc)))
         head.addWidget(Pill.source(req.source))
         # 同 FieldCard（§11.5）：這條需求的佐證若全部來自參考文件、沒有任何
         # 訪談佐證，必須在畫面上講出來——文件記載的是現況，不代表有人

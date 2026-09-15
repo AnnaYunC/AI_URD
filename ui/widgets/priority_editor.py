@@ -46,10 +46,22 @@ class PriorityEditor(QWidget):
 
     changed = pyqtSignal(str, int)
 
-    def __init__(self, value: str = "", parent=None, editable: bool = True):
+    def __init__(self, value: str = "", parent=None, editable: bool = True,
+                 lang: str = ""):
+        """`lang` 是**文件的語言**（`doc.meta.output_lang`），不是介面語系。
+
+        優先級是文件內容 —— 它會被匯出、會被寄出去，所以它跟著文件走才會
+        與匯出一致（這個專案的「畫面＝匯出」原則）。2026-09-15 使用者回報
+        英文版的 Priority 還是「必要／重要／加分」，匯出那一側當天稍早已經
+        修好，畫面這一側漏了。
+
+        **儲存的值不動。** `value()` 回傳的永遠是正規化後的正式 label，
+        顯示才跟著語言變 —— 兩者一綁在一起，換個語言檢視就會改掉文件內容。
+        """
         super().__init__(parent)
         self.setStyleSheet("background: transparent;")
         self._editable = editable
+        self._lang = lang
         self._label, self._rank = pri.normalize(value)
 
         lay = QHBoxLayout(self)
@@ -57,7 +69,7 @@ class PriorityEditor(QWidget):
         lay.setContentsMargins(T.S2, 0, T.S1, 0)
         lay.setSpacing(T.S1)
 
-        self._pill = Pill.priority(self._label, self._rank)
+        self._pill = Pill.priority(self._shown(self._label), self._rank)
         self._custom = Pill.plain("自訂")
         self._combo: QComboBox = self._build_combo()
 
@@ -72,8 +84,13 @@ class PriorityEditor(QWidget):
             self._pill.setToolTip("點一下修改優先級")
         self._show_read_only()
 
+    def _shown(self, label: str) -> str:
+        """顯示用的文字。自訂值原樣保留（翻譯它等於竄改使用者寫的東西）。"""
+        return pri.display(label, self._lang)
+
     # -- 對外 ------------------------------------------------------------
     def value(self) -> str:
+        """**儲存用的值，永遠是正式 label。** 顯示語言不影響它。"""
         return self._label
 
     def rank(self) -> int:
@@ -90,7 +107,9 @@ class PriorityEditor(QWidget):
         cb.setEditable(True)
         # 每次建立時重讀詞彙表：那是使用者可以隨時編輯的設定檔，
         # 快取會讓「改了 JSON 卻沒生效」變成難查的問題。
-        cb.addItems(pri.choices())
+        # 下拉也跟著語言。選到之後 normalize() 會用 aliases 對回正式
+        # label（`Must Have` -> 必要），所以儲存的值仍然是 canonical。
+        cb.addItems([self._shown(x) for x in pri.choices()])
         # **最後一項是「自訂…」。** 這一格只有 107px，點一下就把清單打開
         # （不然那顆 22px 的箭頭在觸控板上點不準），但清單一開，鍵盤就歸
         # 清單管 —— 使用者於是打不出詞彙表以外的值（2026-09-02 回報
@@ -125,7 +144,7 @@ class PriorityEditor(QWidget):
             % (T.SURFACE, T.TEXT, T.BORDER, T.R_INPUT, T.S1,
                T.sp(26), T.S1, T.S2, T.TEXT, T.PRIMARY_SOFT, T.TEXT))
         cb.setView(view)
-        cb.setCurrentText(self._label)
+        cb.setCurrentText(self._shown(self._label))
         cb.installEventFilter(self)
         cb.lineEdit().installEventFilter(self)
         cb.hide()
@@ -161,7 +180,7 @@ class PriorityEditor(QWidget):
         """關掉清單、把游標放進輸入框、全選目前的值。"""
         cb = self._combo
         cb.hidePopup()
-        cb.setCurrentText(self._label)
+        cb.setCurrentText(self._shown(self._label))
         le = cb.lineEdit()
         le.setFocus()
         le.selectAll()
@@ -191,7 +210,7 @@ class PriorityEditor(QWidget):
 
     def _refresh_pill(self):
         fg, bg = T.priority_colors(self._rank)
-        self._pill.setText(self._label)
+        self._pill.setText(self._shown(self._label))
         self._pill.set_colors(fg, bg)
         self._custom.setVisible(pri.scheme().is_custom(self._label))
 
