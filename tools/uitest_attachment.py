@@ -255,9 +255,15 @@ def test_doc_cannot_want():
           "違規時有留下 warn",
           "沒有 log 的話我們永遠不會知道模型開始不聽話")
 
-    prompt = open(os.path.join(ROOT, "ai", "prompts", "p1_extract_doc.md"),
-                  encoding="utf-8").read()
-    check("一律留空陣列" in prompt, "提示詞也有寫（兩層防護，缺一不可）")
+    # 那條規則 2026-09-15 搬進片段檔（`ai/prompts/rules/`），因為
+    # 「現況記載」與「有人提出的需求」只差這一條。兩層防護仍然成立：
+    # 提示詞寫了，本地 `_strip_doc_wants()` 也照樣把關。
+    from ai.engine import load_rule
+    check("一律留空陣列" in load_rule("note_document"),
+          "提示詞也有寫（兩層防護，缺一不可）")
+    check("照實擷取" in load_rule("wants_reqdoc"),
+          "**另一種文件的規則是相反的**",
+          "兩種規則若是同一份，標示種類就只是裝飾")
 
 
 def test_downgrade():
@@ -449,6 +455,104 @@ def test_requirement_doc_only_pill():
           "沒傳 doc 時不畫這個警示（沒有 doc 就沒辦法判斷來源，寧可不畫不要誤判）")
 
 
+def test_reference_kinds(tmp):
+    """參考資料分兩種，而且**只有一種該被剝掉痛點與需求**。
+
+    2026-09-15：§11.5 那條「文件不得產出痛點與需求」的論證用的是 SOP 的
+    語意 —— 「SOP 告訴你流程現在長什麼樣，不告訴你誰需要改成什麼」。
+    那對 SOP、欄位清單、法規成立，對一封主管寫著「我希望能線上訂會議室」
+    的 email **完全不成立**。
+
+    不分開的後果是靜默掉資料：模型正確地把那封信擷取成需求，
+    `_strip_doc_wants()` 把它刪掉，還 log 一則「AI 違規」——
+    模型做對了，我們記成它不聽話，而使用者什麼都看不到。
+    """
+    import json
+    import os
+    print("\n[參考資料的兩種認知範疇]")
+    from ai import engine as E
+    from ai.provider import AIProvider
+    from core import attachment as att
+    from core.schema import Meta, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC
+
+    PAYLOAD = {
+        "as_is_steps": ["群組喊一聲"],
+        "pain_points": [{"text": "訂了沒來浪費", "evidence": [
+            {"line_ref": "D1-0003", "quote": "訂了沒來的比例大概三成",
+             "source_id": "D1"}]}],
+        "to_be_wants": [{"text": "線上看空檔直接訂", "evidence": [
+            {"line_ref": "D1-0004", "quote": "我希望能有一個系統",
+             "source_id": "D1"}]}],
+        "constraints": [], "roles": [], "quant": [],
+        "nfr_signals": [], "open_questions": [],
+    }
+
+    class Spy(AIProvider):
+        def __init__(self):
+            self.doc_prompts = []
+
+        def start(self):
+            pass
+
+        def close(self):
+            pass
+
+        def send(self, prompt, tag="", new_conversation=True):
+            if tag.startswith("p1_extract_doc"):
+                self.doc_prompts.append(prompt)
+                return ("<<<URD_JSON>>>"
+                        + json.dumps(PAYLOAD, ensure_ascii=False) + "<<<END>>>")
+            return "<<<URD_JSON>>>{}<<<END>>>"
+
+    src = os.path.join(tmp, "req_email.md")
+    with open(src, "w", encoding="utf-8") as f:
+        f.write("# 需求討論串\n現在借會議室都是在群組喊一聲。\n"
+                "訂了沒來的比例大概三成，浪費最多。\n"
+                "我希望能有一個系統，線上看到哪間空著就直接訂。\n")
+
+    got = {}
+    for kind in (SRC_KIND_DOCUMENT, SRC_KIND_REQDOC):
+        a, _info = att.parse_file(src, "D1")
+        a.kind = kind
+        spy = Spy()
+        w = E.PipelineWorker(Meta(title="X"), None, spy, attachments=[a])
+        seen = {}
+        real = w._verify_facts
+
+        def grab(facts, _r=real, _s=seen):
+            _s["facts"] = [dict(x) for x in facts]
+            return _r(facts)
+
+        w._verify_facts = grab
+        box = {}
+        w.terms_proposed.connect(w.set_terms)
+        w.finished.connect(lambda p: box.__setitem__("p", p))
+        w.run()
+        fact = (seen.get("facts") or [{}])[0]
+        got[kind] = (len(fact.get("pain_points") or []),
+                     len(fact.get("to_be_wants") or []),
+                     spy.doc_prompts[0] if spy.doc_prompts else "")
+        if "p" in box:
+            try:
+                os.remove(box["p"].path)
+            except OSError:
+                pass
+
+    d_pain, d_want, d_prompt = got[SRC_KIND_DOCUMENT]
+    r_pain, r_want, r_prompt = got[SRC_KIND_REQDOC]
+
+    check(d_pain == 0 and d_want == 0,
+          "現況記載：痛點與需求照樣被剝掉",
+          "實際 %d / %d —— SOP 產出的需求沒有人要求過" % (d_pain, d_want))
+    check(r_pain == 1 and r_want == 1,
+          "**有人提出的需求：痛點與需求照實留下**",
+          "實際 %d / %d —— 剝掉的話等於靜默丟掉使用者明確標示過的訊號"
+          % (r_pain, r_want))
+    check("照實擷取" in r_prompt and "照實擷取" not in d_prompt,
+          "兩種送出的提示詞規則不同",
+          "同一條規則的話，標示種類就只是裝飾")
+
+
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="urd_att_")
     try:
@@ -457,6 +561,7 @@ def main() -> int:
         test_doc_cannot_want()
         test_downgrade()
         test_pipeline_and_export(tmp)
+        test_reference_kinds(tmp)
         test_export_evidence()
         test_requirement_doc_only_pill()
     finally:

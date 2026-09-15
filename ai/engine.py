@@ -20,7 +20,7 @@ from PyQt5.QtCore import QObject, pyqtSignal
 
 from core import (aspect, completeness, evidence as evcheck, glossary as gloss,
                   lang, priority, project as proj, schema, transcript as tr)
-from core.schema import (FIELD_SPEC_BY_KEY, SRC_KIND_DOCUMENT,
+from core.schema import (FIELD_SPEC_BY_KEY, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC,
                          SRC_KIND_INTERVIEW, SRC_KIND_QA, Source,
                          Analysis, Evidence, Field, Meta, Requirement,
                          StrategyItem, Suggestion, URDDocument)
@@ -83,6 +83,29 @@ def prompt_lang() -> str:
         return proj.settings_prompt_lang()
     except Exception:                                      # noqa: BLE001
         return "zh"
+
+
+def load_rule(name: str) -> str:
+    """讀一段提示詞片段（`ai/prompts/rules/*.md`）。
+
+    **為什麼是片段而不是第二份提示詞。** 「這份文件記載的是現況」與
+    「這份文件記載的是有人提出的需求」，差別只有一條規則；擷取項目、
+    引文規則、JSON 形狀完全相同。複製成兩份提示詞的話，引文規則
+    （最脆弱的那一段）遲早會有一邊改到、另一邊沒改。
+
+    片段放 `.md` 而不是寫進 Python：提示詞文字要能單獨改版、單獨 review，
+    這是 §2 檔案地圖對 `ai/prompts/` 的一貫做法。
+    """
+    path = os.path.join(PROMPT_DIR, "rules", name + ".md")
+    if prompt_lang() == "en":
+        en_path = os.path.join(PROMPT_DIR, "en", "rules", name + ".md")
+        if os.path.exists(en_path):
+            path = en_path
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 def load_prompt(name: str, **kw) -> str:
@@ -571,7 +594,7 @@ class PipelineWorker(QObject):
                                           title=q.filename,
                                           round_no=max(1, int(q.round_no or 1))))
             for att in self.attachments:
-                doc.sources.append(Source(id=att.source_id, kind=SRC_KIND_DOCUMENT,
+                doc.sources.append(Source(id=att.source_id, kind=att.kind or SRC_KIND_DOCUMENT,
                                           title=att.filename))
 
             # ---- 0 Preprocess ----
@@ -675,14 +698,25 @@ class PipelineWorker(QObject):
             for j, (att, ck) in enumerate(doc_chunks):
                 self.step_progress.emit(ST_EXTRACT, len(chunks) + j,
                                         len(chunks) + len(doc_chunks))
-                p = load_prompt("p1_extract_doc", chunk=ck.as_text(),
+                # 現況記載 vs 有人提出的需求 —— 只有這一條規則不同。
+                variant = ("reqdoc" if att.kind == SRC_KIND_REQDOC
+                           else "document")
+                p = load_prompt("p1_extract_doc",
+                                wants_rule=load_rule("wants_" + variant),
+                                wants_note=load_rule("note_" + variant),
+                                chunk=ck.as_text(),
                                 chunk_no=j + 1, chunk_total=len(doc_chunks),
                                 first_ref=ck.first_ref, last_ref=ck.last_ref,
                                 source_id=att.source_id, doc_title=att.filename,
                                 output_lang=self.output_lang.prompt_name)
                 d = self._call(p, "p1_extract_doc_%s_%02d" % (att.source_id, j))
                 if d:
-                    facts.append(self._strip_doc_wants(d, att.filename))
+                    # **只對「現況記載」剝掉痛點與需求。** 使用者標成
+                    # 「有人提出的需求」的檔案，那兩項正是我們要的東西 ——
+                    # 照舊剝掉的話，模型做對了卻被我們刪掉，而且會 log 成
+                    # 「AI 違規」（2026-09-15 改掉的就是這個反過來的訊號）。
+                    facts.append(d if att.kind == SRC_KIND_REQDOC
+                                 else self._strip_doc_wants(d, att.filename))
                 else:
                     self.log.emit("warn", "附件 %s 第 %d 段擷取失敗，已略過"
                                   % (att.filename, j + 1))

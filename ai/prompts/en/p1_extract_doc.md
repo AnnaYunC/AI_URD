@@ -9,15 +9,9 @@ Document: {doc_title}
 looks like today and what the rules are. It does **not** tell you who finds
 something painful, or what anyone wants changed. Therefore:
 
-- **Do not** infer pain points from a document. "Requires three levels of
-  approval" does not mean anyone complained that approval is slow.
-- **Do not** infer requirements from a document. "Currently sent by email" does
-  not mean anyone asked for a system.
-- **Do not** treat "shall", "must" or "may not" as a user requirement — those are
-  the current rules. They are part of the as-is, not the to-be.
+{wants_rule}
 
-Extracting no pain points and no requirements is a **normal and correct** result.
-Just leave those arrays empty. A pain point you invented becomes a requirement
+A pain point you invented becomes a requirement
 nobody ever asked for, and that is far more harmful than leaving it blank.
 
 [WHAT TO EXTRACT]
@@ -32,8 +26,7 @@ nobody ever asked for, and that is far more harmful than leaving it blank.
 - open_questions: things the document itself leaves unclear and that need to be
   confirmed with a person.
 
-**`pain_points` and `to_be_wants` must always be empty arrays.** Those two can
-only come from an interview.
+{wants_note}
 
 [QUOTATION RULES — THE MOST IMPORTANT PART, FOLLOW EVERY LINE]
 - `evidence` is **always a JSON array**, even for a single item: `[{...}]`.

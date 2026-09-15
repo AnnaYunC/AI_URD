@@ -509,7 +509,8 @@ def _src_kind(doc_model: URDDocument, src) -> str:
     那份表是拿去給受訪者填的，2026-09-15 實測英文版整張表只剩這一格是中文。
     """
     return LBL(doc_model, {"interview": "src_interview",
-                           "qa": "src_qa"}.get(src.kind, "src_document"))
+                           "qa": "src_qa",
+                           "req_doc": "src_req_doc"}.get(src.kind, "src_document"))
 
 
 def _qa_columns(doc_model: URDDocument) -> List[str]:

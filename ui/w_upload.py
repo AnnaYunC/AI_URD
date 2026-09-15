@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (QComboBox, QDateEdit, QFileDialog, QFrame, QGridLay
 from core import attachment as att, lang, qa, transcript as tscript
 from core.glossary import Glossary
 from core.project import resource_path, user_config_dir
-from core.schema import LOCATIONS, Meta
+from core.schema import LOCATIONS, Meta, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC
 from . import theme as T
 from .widgets.common import card, hline, label, spacer
 
@@ -270,7 +270,8 @@ class UploadPage(QWidget):
         self.btn_add_ref = QPushButton(tr("加入參考資料"))
         self.btn_add_ref.setObjectName("Pill")
         self.btn_add_ref.setToolTip(
-            tr("舊 SOP、表單、流程說明。支援 %s。\n"
+            tr("舊 SOP、表單、流程說明，或需求單、email、舊的 URD。支援 %s。\n"
+               "加進來之後每一份要選「現況記載」還是「有人提出的需求」。\n"
                "掃描成圖片的 PDF 讀不到文字，請改附可複製文字的版本。")
             % "、".join(att.ACCEPT))
         self.btn_add_ref.clicked.connect(self._pick_refs)
@@ -590,11 +591,41 @@ class UploadPage(QWidget):
         m.setWordWrap(True)
         col.addWidget(m)
         rl.addLayout(col, 1)
+        # **這份文件講的是「現況」還是「有人提出的需求」？**
+        #
+        # §11.5 那條「文件不得產出痛點與需求」的論證用的是 SOP 的語意，
+        # 對 SOP / 欄位清單 / 法規成立，對一封寫著「我希望能線上訂會議室」
+        # 的 email 完全不成立。分不出來的話，模型正確擷取到的需求會被
+        # `_strip_doc_wants()` 靜默刪掉 —— 使用者永遠不會知道。
+        #
+        # 判斷這件事的人只能是使用者：他知道那個檔案是誰寫的、為什麼寫。
+        # **預設「現況記載」**（安全的那個），要放寬是他自己按的。
+        if sid and not error:
+            kind_cb = QComboBox()
+            kind_cb.addItem(tr("現況記載"), SRC_KIND_DOCUMENT)
+            kind_cb.addItem(tr("有人提出的需求"), SRC_KIND_REQDOC)
+            kind_cb.setToolTip(
+                tr("現況記載：SOP、欄位清單、法規 —— 只當佐證，不會產生需求，\n"
+                   "　　　　　欄位會標「未經訪談確認」。\n"
+                   "有人提出的需求：需求單、email、舊的 URD、提需求的簡報 ——\n"
+                   "　　　　　裡面寫的痛點與期望會照實擷取，算訪談級佐證。"))
+            kind_cb.setFixedWidth(T.sp(132))
+            kind_cb.currentIndexChanged.connect(
+                lambda _i, s=sid, c=kind_cb: self._set_ref_kind(s, c.currentData()))
+            rl.addWidget(kind_cb, 0, Qt.AlignTop)
         btn = QPushButton(tr("移除"))
         btn.setObjectName("Ghost")
         btn.clicked.connect(lambda: self._remove_ref(row, name))
         rl.addWidget(btn, 0, Qt.AlignTop)
         self.ref_box.addWidget(row)
+
+    def _set_ref_kind(self, sid: str, kind: str):
+        """就地改掉那一份附件的種類。**在進 pipeline 之前**，所以安全。"""
+        for doc, _info in self.attachments:
+            if doc.source_id == sid:
+                doc.kind = kind or SRC_KIND_DOCUMENT
+                break
+        self._refresh()
 
     def _remove_ref(self, row, name: str):
         self.attachments = [(d, i) for d, i in self.attachments if i.filename != name]
