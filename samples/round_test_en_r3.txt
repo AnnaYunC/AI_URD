@@ -1,0 +1,11 @@
+Diane (Admin): Last few questions, this time on the technical side.
+Victor (Facilities): Go ahead.
+Diane (Admin): Will people book from their phones?
+Victor (Facilities): Definitely. Everyone is on their phone. Most of our staff don't have a laptop open during the day.
+Diane (Admin): When someone opens the availability view, how fast does it need to come up?
+Victor (Facilities): It can't make them wait. They tap it and they need to see which room is free right now.
+Diane (Admin): Should we connect this to the visitor check-in system as well?
+Victor (Facilities): No, that's a separate project. Keep the two apart for now.
+Diane (Admin): One terminology question. Do you always call it the large meeting room?
+Victor (Facilities): Yes, everyone says large meeting room. Nobody uses a different name for it.
+Diane (Admin): Good, that's enough information. I'll turn this into a URD for you to review.

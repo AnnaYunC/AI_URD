@@ -1,0 +1,10 @@
+Diane (Admin): We went through your answers and a few things were still open. I'd like to close them today.
+Diane (Admin): Who is allowed to cancel a booking that someone else made?
+Victor (Facilities): Only Facilities and the department heads can cancel someone else's booking. A regular employee can only cancel their own.
+Diane (Admin): Do you have a concrete number you want to improve?
+Victor (Facilities): About thirty percent of bookings are no-shows today. We want to get that under ten percent.
+Diane (Admin): How urgent is this for you?
+Victor (Facilities): Quite urgent. People argue about rooms every start of month, so we'd like this prioritised.
+Diane (Admin): Should external visitors be able to book a room themselves?
+Victor (Facilities): Not for now. Visitors are always booked in by one of our own staff, so leave them out of scope.
+Diane (Admin): Understood, that fills in the gaps we had.

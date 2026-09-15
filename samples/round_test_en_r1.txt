@@ -1,0 +1,14 @@
+Diane (Admin): I'd like you to walk me through how meeting room booking works today. People keep complaining about it.
+Victor (Facilities): Sure. Let me start with what actually happens now.
+Victor (Facilities): Right now if someone needs a room they just shout in the Teams group chat. First one to ask gets it.
+Diane (Admin): What happens when two people want the same room?
+Victor (Facilities): It happens a lot. Two groups show up at the same door and they either flip a coin or the more senior person wins.
+Diane (Admin): Roughly how many bookings are we talking about in a month?
+Victor (Facilities): Five or six a day normally. At the start of the month when everyone schedules reviews it goes up to fifteen or so.
+Diane (Admin): How many rooms do we have?
+Victor (Facilities): Three. Two small ones that seat six, and one large room that seats twenty.
+Diane (Admin): What frustrates you the most about the current situation?
+Victor (Facilities): People book a room and never show up. Nobody else dares to use it because it looks taken. That's the biggest waste.
+Diane (Admin): Have you thought about what a better process would look like?
+Victor (Facilities): Ideally I want to see online which rooms are free and just book it myself, without asking anyone.
+Diane (Admin): That's enough for today. I'll write this up and come back to you with questions.

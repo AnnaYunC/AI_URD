@@ -154,6 +154,14 @@ CHECKS = [
     ("core/glossary.py", "def _pattern_for", "拉丁語系詞邊界取代"),
     ("core/transcript.py", "_BRACKET_SPEAKER_RE", "英文發言者格式"),
     ("samples/sample_transcript_en.txt", "contractor onboarding", "英文範例逐字稿"),
+    # 英文三輪：跟 round_test_r1..r3 是同一個情境的英文版，用來測
+    # 「英文 ＋ 多輪」這個組合（單獨測任一個都碰不到它）。
+    ("samples/round_test_en_r1.txt", "shout in the Teams group chat",
+     "英文第一輪：as-is 與痛點"),
+    ("samples/round_test_en_r2.txt", "thirty percent",
+     "英文第二輪：補上 KPI／權限／優先序這些缺口"),
+    ("samples/round_test_en_r3.txt", "large meeting room",
+     "英文第三輪：非功能需求與詞彙確認"),
     ("core/i18n.py", "def tr", "介面語系機制"),
     ("config/i18n/en.json", "Upload an interview transcript", "英文翻譯檔"),
     ("ui/app.py", "def _set_ui_lang", "介面語言切換"),
