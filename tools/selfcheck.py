@@ -153,6 +153,8 @@ CHECKS = [
     ("core/glossary.py", "def pairs(self, doc_lang", "詞表分語言"),
     ("core/glossary.py", "def _pattern_for", "拉丁語系詞邊界取代"),
     ("core/transcript.py", "_BRACKET_SPEAKER_RE", "英文發言者格式"),
+    ("CLAUDE.md", "沒推上 GitHub 等於沒做",
+     "「做完要 commit 並 push」寫在代理入口裡"),
     ("samples/sample_transcript_en.txt", "contractor onboarding", "英文範例逐字稿"),
     # 英文三輪：跟 round_test_r1..r3 是同一個情境的英文版，用來測
     # 「英文 ＋ 多輪」這個組合（單獨測任一個都碰不到它）。
