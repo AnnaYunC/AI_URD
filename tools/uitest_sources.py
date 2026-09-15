@@ -422,7 +422,7 @@ def test_upload_page_multi():
     # 沒有 show() 過，isVisible() 對每一個子 widget 都回 False，寫成
     # `not drop.isVisible()` 就變成一條永遠通過的檢查（§6.4 踩過同一個坑）。
     check(page.drop.isHidden(), "投放區在有檔之後收起")
-    check(not page.btn_add_tr.isHidden(), "「再加一份」在有檔之後才出現")
+    check(not page.btn_add_tr.isHidden(), "「加入逐字稿」一直都在")
     combos1 = page.tr_box.itemAt(0).widget().findChildren(QComboBox)
     check(not combos1,
           "只有一份時不顯示輪次下拉",

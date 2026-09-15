@@ -466,6 +466,8 @@ CHECKS = [
     ("core/schema.py", 'SRC_KIND_REQDOC = "req_doc"',
      "需求文件是獨立的來源種類"),
     ("ui/w_upload.py", "def _set_ref_kind", "上傳時可以標參考資料的種類"),
+    ("ui/w_upload.py", 'QPushButton(tr("加入逐字稿"))',
+     "首頁第一顆按鈕是逐字稿，不是追問表"),
     ("ai/engine.py", "p1_extract_doc", "engine 走附件提示詞"),
     ("ai/engine.py", "DOC_FORBIDDEN", "文件不得產出痛點與需求（本地把關）"),
     ("ai/engine.py", "self._strip_doc_wants", "本地把關真的有被呼叫"),

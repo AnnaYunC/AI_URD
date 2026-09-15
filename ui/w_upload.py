@@ -208,24 +208,35 @@ class UploadPage(QWidget):
         # 而 hover 才看得到的說明等於沒有說明。
         tr_head.addWidget(label("TRANSCRIPT · 可多份、可加回填的追問表", "Overline"))
         tr_head.addStretch(1)
+        # **逐字稿的按鈕要排在前面，而且一開始就要在。**
+        #
+        # 2026-09-15 使用者回報：第一次開啟時這一列唯一的按鈕是「加入追問表」
+        # （逐字稿那顆要有檔之後才出現），於是使用者下意識就按了它 ——
+        # 而那是他最不該按的那一個。
+        #
+        # DropZone 本身就能點（「將逐字稿拖曳至此，或點擊選擇檔案」），
+        # 但**按鈕讀起來像「該按的東西」，虛線框讀起來像裝飾**。
+        # 所以解法不是把說明寫得更清楚，是讓主要動作也有一顆按鈕。
+        #
+        # 名字也從「再加一份」改成「加入逐字稿」：前者要讀者自己回答
+        # 「再加一份什麼」，而旁邊就有另一種可以加的東西。
+        self.btn_add_tr = QPushButton(tr("加入逐字稿"))
+        self.btn_add_tr.setObjectName("Pill")
+        self.btn_add_tr.setToolTip(
+            tr("一份或多份都可以：同一場會議分成多個檔、多位受訪者各一份，"
+               "或第二輪訪談的逐字稿。每一份都會標明是第幾輪。"))
+        self.btn_add_tr.clicked.connect(self._pick_transcripts)
+        tr_head.addWidget(self.btn_add_tr)
+        # 追問表排在後面。它是第二輪的入口，**不是**多數人第一次會用到的東西；
+        # 但也不能藏起來 —— 「不再開會、只把回填的追問表丟回來」是支援的流程。
         self.btn_add_qa = QPushButton(tr("加入追問表"))
-        self.btn_add_qa.setObjectName("Pill")
+        self.btn_add_qa.setObjectName("Ghost")
         self.btn_add_qa.setToolTip(
-            tr("上一輪匯出的「追問表（可回填）」，問完把同一個檔案丟回來。\n"
+            tr("第二輪用。上一輪匯出的「追問表（可回填）」，問完把同一個檔案丟回來。\n"
                "支援 %s。答案算訪談級佐證，但匯出時會標明是追問表。")
             % "、".join(qa.ACCEPT))
         self.btn_add_qa.clicked.connect(self._pick_qa)
         tr_head.addWidget(self.btn_add_qa)
-        # 「再加一份」與參考資料的「加入」對稱。垂直空間很緊（§6.7），
-        # 所以按鈕放在標題那一列，不另外佔一行。
-        self.btn_add_tr = QPushButton(tr("再加一份"))
-        self.btn_add_tr.setObjectName("Pill")
-        self.btn_add_tr.setToolTip(
-            tr("同一場會議分成多個檔、多位受訪者各一份，"
-               "或第二輪訪談的逐字稿。每一份都會標明是第幾輪。"))
-        self.btn_add_tr.clicked.connect(self._pick_transcripts)
-        self.btn_add_tr.setVisible(False)         # 有一份之後才出現
-        tr_head.addWidget(self.btn_add_tr)
         bl.addLayout(tr_head)
 
         self.drop = DropZone()
@@ -409,7 +420,7 @@ class UploadPage(QWidget):
         # 有逐字稿之後就收起投放區、改用「再加一份」。投放區很高，
         # 留著會把整張卡片推長，而垂直是這一頁最緊的一軸（§6.7）。
         self.drop.setVisible(not self.transcripts)
-        self.btn_add_tr.setVisible(bool(self.transcripts))
+
 
     def _add_transcript_row(self, n: int, doc, path: str):
         row = QFrame()
