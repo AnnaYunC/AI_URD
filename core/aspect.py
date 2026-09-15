@@ -34,6 +34,9 @@ OTHER = "other"
 class Aspect:
     key: str
     label: str
+    # 輸出語言是英文時顯示的名稱。**只影響顯示，不影響 key 與分組**——
+    # 分組永遠用 key（本地查表，鐵則 6），所以換語言不會改變任何判定。
+    label_en: str = ""
     hint: str = ""
     fields: List[str] = field(default_factory=list)
     sections: List[str] = field(default_factory=list)
@@ -49,9 +52,20 @@ class Scheme:
     def keys(self) -> List[str]:
         return [a.key for a in self.aspects]
 
-    def label(self, key: str) -> str:
+    def label(self, key: str, lang: str = "") -> str:
+        """面向名稱。**英文文件要印英文** —— 追問表是拿去給受訪者填的那一份。
+
+        2026-09-15 實測：把 URD 翻成英文之後，追問表的欄位標題已經是英文，
+        面向名稱卻還是「業務目標與效益」。它是我們自己的標籤，不是 AI 產的
+        內容，所以翻譯視圖碰不到它 —— 跟 Priority、跟 Emma 的 EN-06／EN-07
+        完全同一類。
+        """
         a = self.by_key(key)
-        return a.label if a else key
+        if a is None:
+            return key
+        if str(lang or "").lower().startswith("en"):
+            return a.label_en or a.label
+        return a.label
 
     def prompt_list(self) -> str:
         """給提示詞用的一行式清單。AI 只能從這裡面挑。"""
@@ -73,6 +87,7 @@ def _load() -> Scheme:
         with open(path, "r", encoding="utf-8") as f:
             raw = json.load(f)
         items = [Aspect(key=str(d.get("key", "")), label=str(d.get("label", "")),
+                        label_en=str(d.get("label_en", "")),
                         hint=str(d.get("hint", "")),
                         fields=[str(x) for x in d.get("fields", [])],
                         sections=[str(x) for x in d.get("sections", [])])

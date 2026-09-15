@@ -597,7 +597,8 @@ def outline_questions(doc: URDDocument) -> List[dict]:
                     continue
                 if kind == "gap":
                     out.append({
-                        "qid": "", "aspect": a.key, "aspect_label": a.label,
+                        "qid": "", "aspect": a.key,
+                        "aspect_label": asp.scheme().label(a.key, doc.meta.output_lang),
                         "kind": "gap",
                         "question": item["field"], "why": item["why"],
                         "section": item["section"],
@@ -605,7 +606,8 @@ def outline_questions(doc: URDDocument) -> List[dict]:
                         "gap_kind": item["kind"]})
                 else:
                     out.append({
-                        "qid": "", "aspect": a.key, "aspect_label": a.label,
+                        "qid": "", "aspect": a.key,
+                        "aspect_label": asp.scheme().label(a.key, doc.meta.output_lang),
                         "kind": "ai",
                         "question": item.question, "why": item.rationale or "",
                         "section": item.section or "", "field_key": "",
@@ -634,7 +636,7 @@ def qa_sheet_groups(doc: URDDocument) -> List[tuple]:
         target = (q["section"] if q["kind"] == "ai"
                   else "%s（%s）" % (q["question"], q["section"]))
         text = (q["question"] if q["kind"] == "ai"
-                else "請說明「%s」：%s" % (q["question"], q["why"]))
+                else LBL(doc, "ask_about") % (q["question"], q["why"]))
         if not groups or groups[-1][0] != q["aspect_label"]:
             groups.append((q["aspect_label"], []))
         groups[-1][1].append([q["qid"], " ".join(str(text).split()),

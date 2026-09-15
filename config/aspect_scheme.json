@@ -1,9 +1,11 @@
 {
+  "_comment_label_en": "label_en 是輸出語言為英文時顯示的名稱。追問表是拿去給受訪者填的那一份，2026-09-15 實測英文視圖的欄位標題已經是英文、面向名稱卻還是中文。",
   "_comment": "訪談面向。會議是照面向問的（一次把同一類問完），而每個面向都對得回 URD 的欄位。fields 列的是這個面向會填到哪些 URD 欄位 key —— 本地算出來的缺口靠它決定面向，不必問 AI。sections 是後備：欄位對不到時看它屬於哪個 Section。",
   "aspects": [
     {
       "key": "business",
       "label": "業務目標與效益",
+      "label_en": "Business Goals & Benefits",
       "hint": "為什麼要做、成功長什麼樣、用什麼數字衡量",
       "fields": ["background", "purpose_objective", "business_kpi"],
       "sections": ["background"]
@@ -11,6 +13,7 @@
     {
       "key": "process",
       "label": "作業流程",
+      "label_en": "Process & Workflow",
       "hint": "現在怎麼做、哪裡卡住、期望改成怎麼做",
       "fields": ["as_is_narrative", "as_is_flow", "to_be_narrative",
                  "to_be_flow", "gap_summary"],
@@ -19,6 +22,7 @@
     {
       "key": "role",
       "label": "角色與權限",
+      "label_en": "Roles & Permissions",
       "hint": "誰用、誰核、誰看得到什麼",
       "fields": ["roles", "in_scope", "out_of_scope", "nfr_access"],
       "sections": ["roles_scope"]
@@ -26,6 +30,7 @@
     {
       "key": "data",
       "label": "資料與欄位",
+      "label_en": "Data & Fields",
       "hint": "要記什麼、從哪裡來、留多久",
       "fields": ["glossary"],
       "sections": []
@@ -33,6 +38,7 @@
     {
       "key": "integration",
       "label": "系統串接",
+      "label_en": "System Integration",
       "hint": "要接哪些既有系統、誰是資料的源頭",
       "fields": [],
       "sections": []
@@ -40,6 +46,7 @@
     {
       "key": "nfr",
       "label": "非功能需求",
+      "label_en": "Non-Functional Requirements",
       "hint": "效能、安全、可用性、法遵",
       "fields": ["nfr_security", "nfr_performance", "nfr_availability"],
       "sections": ["nfr"]
@@ -47,6 +54,7 @@
     {
       "key": "other",
       "label": "其他待確認",
+      "label_en": "Other / To Confirm",
       "hint": "以上都不屬於的",
       "fields": ["open_questions", "assumptions"],
       "sections": ["appendix"]

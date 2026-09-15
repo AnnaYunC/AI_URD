@@ -490,7 +490,7 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
         _h2(d, LBL(doc_model, "qa_sources"))
         _table(d, [LBL(doc_model, "qa_src_id"), LBL(doc_model, "qa_src_kind"),
                    LBL(doc_model, "qa_src_title")],
-               [[s.id, s.kind_label, s.title] for s in doc_model.sources],
+               [[s.id, _src_kind(doc_model, s), s.title] for s in doc_model.sources],
                widths=[0.8, 1.2, 4.0])
 
     total, gap, ai = _render.qa_sheet_counts(doc_model)
@@ -500,6 +500,16 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
     _para(d, footer_text(doc_model), size=8, color=C_FAINT)
     d.save(path)
     return path
+
+
+def _src_kind(doc_model: URDDocument, src) -> str:
+    """來源種類的顯示名稱，跟著文件語言走。
+
+    `Source.kind_label` 是繁中的，而它會印進追問表的「本次使用的來源」——
+    那份表是拿去給受訪者填的，2026-09-15 實測英文版整張表只剩這一格是中文。
+    """
+    return LBL(doc_model, {"interview": "src_interview",
+                           "qa": "src_qa"}.get(src.kind, "src_document"))
 
 
 def _qa_columns(doc_model: URDDocument) -> List[str]:

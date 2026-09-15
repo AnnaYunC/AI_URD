@@ -58,6 +58,10 @@ LABELS: Dict[str, Dict[str, str]] = {
             "field before relying on it.",
     },
     "gap_no_content":    {ZH: "目前完全沒有內容", EN: "No content at all yet"},
+    "ask_about":         {ZH: "請說明「%s」：%s", EN: "Please describe \"%s\": %s"},
+    "src_interview":     {ZH: "訪談逐字稿", EN: "Interview transcript"},
+    "src_qa":            {ZH: "追問表", EN: "Follow-up sheet"},
+    "src_document":      {ZH: "參考文件", EN: "Reference document"},
     "gap_req_doc_only":  {ZH: "這條需求只有參考文件佐證，沒有任何人提出過",
                           EN: "This requirement is supported only by reference "
                               "documents; nobody has actually asked for it"},

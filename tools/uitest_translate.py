@@ -241,6 +241,61 @@ def test_roundtrip():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_no_chinese_left_in_english():
+    """英文視圖匯出時，**我們自己的標籤一個中文字都不該剩**。
+
+    這是 Emma 那 25 項裡 EN-06／EN-07／EN-15 的通則版本：翻譯視圖只換得掉
+    AI 產出的內容，換不掉版面標籤 —— 標籤是我們自己印上去的。2026-09-15
+    逐一掃出來的有：完整度摘要的「待訪談確認」、缺口說明、追問表裡的面向
+    名稱（config/aspect_scheme.json）、來源種類（Source.kind_label），
+    以及必問題目的「請說明「X」：」句型。
+
+    這條檢查掃的是**成品**而不是某一個函式，所以日後任何人再寫死一句中文
+    進匯出路徑，它都會叫。
+    """
+    print("\n[英文成品不得殘留我們自己的中文]")
+    import re
+    import shutil
+    import tempfile
+    from core import translate as TR
+    from core.schema import Meta, Requirement, URDDocument
+    from export import docx_writer, render
+
+    CJK = re.compile(r"[一-鿿]+")
+    d = URDDocument.blank(Meta(title="T", date="2026-09-15", output_lang="zh-TW"))
+    d.fields["background"].value = "目前借用會議室要在群組喊一聲。"
+    d.requirements = [Requirement(id="REQ-01", item="線上預訂", description="身為同仁…",
+                                  priority="必要", scenario_description="同仁要能看到空檔。",
+                                  main_flow=["開啟頁面"],
+                                  acceptance_criteria=["Given 有空檔、When 送出、Then 完成"])]
+    TR.record(d, "en", {p: "English text" for p, _t in TR.iter_paths(d)})
+    v = TR.apply_view(d, "en")
+
+    md = render.to_markdown(v, with_evidence=False)
+    left = sorted(set(CJK.findall(md)))
+    check(not left, "英文 URD（Markdown）沒有殘留中文", str(left[:6]))
+
+    tmp = tempfile.mkdtemp()
+    try:
+        f = os.path.join(tmp, "qa.docx")
+        docx_writer.write_qa_sheet(v, f)
+        import docx as _docx
+        doc2 = _docx.Document(f)
+        txt = " ".join([x.text for x in doc2.paragraphs]
+                       + [c.text for t in doc2.tables for r in t.rows for c in r.cells])
+        left2 = sorted(set(CJK.findall(txt)))
+        check(not left2, "英文追問表沒有殘留中文", str(left2[:6]))
+    except ImportError:
+        print("     （跳過 docx：沒有 python-docx）")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # 負向控制：中文版本來就該有中文，這條檢查不可以反過來誤判
+    md_zh = render.to_markdown(d, with_evidence=False)
+    check(bool(CJK.findall(md_zh)),
+          "負向控制：中文版照樣有中文（檢查不是把所有中文都當錯）")
+
+
 def main() -> int:
     test_paths()
     test_view_preserves_structure()
@@ -248,6 +303,7 @@ def main() -> int:
     test_missing_and_orphan()
     test_verify_numbers_terms_residual()
     test_roundtrip()
+    test_no_chinese_left_in_english()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))
