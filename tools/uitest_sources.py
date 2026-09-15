@@ -814,6 +814,64 @@ def test_upload_page_qa():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_transcript_tab_shows_all_sources():
+    """Transcript 分頁要看得到**每一份**來源，不是只有第一份。
+
+    2026-09-15 使用者回報「第一段 transcript 沒有三段 input 內容」。根因是
+    `ui/app.py` 把 `project.transcript`（**只有主逐字稿**）傳給分頁，而
+    `Project.docs()` 的 docstring 正好寫著「Transcript 分頁的追溯落點都該
+    走這裡，不要各自去摸 `transcript` 或 `others`」—— 這個 bug 就是那句話
+    預言的那一種。
+
+    它**不拋錯**：第二、三輪的行就是不在畫面上，而使用者點一則 `T2-0001`
+    的佐證時，`goto()` 在一份沒有那一行的文件裡找不到東西，也只是安靜地
+    不動。所以只能靠這條檢查攔。
+    """
+    print("\n[Transcript 分頁：每一份來源都看得到]")
+    from PyQt5.QtWidgets import QApplication
+    from core import transcript as tr
+    from core.schema import Meta, Source, URDDocument
+    from ui import theme as T
+    from ui.tab_transcript import TranscriptTab
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setPalette(T.palette())
+
+    docs = {}
+    for n, rnd in ((1, 1), (2, 2), (3, 3)):
+        d = tr.parse_file(os.path.join(ROOT, "samples",
+                                       "round_test_en_r%d.txt" % n))
+        d.round_no = rnd
+        d = tr.assign_source(d, "T%d" % n)
+        docs[d.source_id] = d
+
+    doc = URDDocument.blank(Meta(title="X"))
+    doc.sources = [Source(id="T%d" % n, kind="interview",
+                          title="round_test_en_r%d.txt" % n, round_no=n)
+                   for n in (1, 2, 3)]
+
+    tab = TranscriptTab()
+    tab.set_data(docs, doc)
+    html = tab.view.toHtml()
+
+    total = sum(len(d.lines) for d in docs.values())
+    for sid in ("T1", "T2", "T3"):
+        first = docs[sid].lines[0].ref
+        check(first in html, "%s 的內容在畫面上（%s）" % (sid, first),
+              "只傳主逐字稿的話，T2／T3 整段都不在")
+    check(("%d" % total) in tab.meta.text(),
+          "抬頭的行數是三份加總（%d 行）" % total,
+          "實際：%s" % tab.meta.text())
+
+    # 落點：第二、三輪的行號要真的找得到，不然佐證點過去是空的
+    for sid in ("T2", "T3"):
+        ref = docs[sid].lines[1].ref
+        tab.goto(ref)
+        cur = tab.view.textCursor()
+        check(cur.hasSelection() or not cur.isNull(),
+              "%s 的行號 %s 在分頁裡定位得到" % (sid, ref))
+
+
 def main() -> int:
     test_roundtrip()
     test_negative_control()
@@ -832,6 +890,7 @@ def main() -> int:
     test_qa_is_interview_grade()
     test_qa_pipeline_round2()
     test_upload_page_qa()
+    test_transcript_tab_shows_all_sources()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

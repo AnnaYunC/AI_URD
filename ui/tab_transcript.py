@@ -21,9 +21,25 @@ def _esc(s: str) -> str:
 
 
 class TranscriptTab(QWidget):
+    """這一次執行用到的**每一份**正典文字，照來源依序排在同一個捲動區裡。
+
+    2026-09-15 使用者回報「第一段 transcript 沒有三段 input 內容」：這個
+    分頁以前只收一份 `TranscriptDoc`，而 `ui/app.py` 傳進來的是
+    `project.transcript`，也就是主逐字稿。第二輪、第三輪、參考附件與
+    回填的追問表全部看不到，而且**不拋錯** —— 那些行就只是不在那裡。
+
+    所以入口改成 `Project.docs()`（`source_id -> 正典文字`）。那個函式的
+    docstring 本來就寫著「Transcript 分頁的追溯落點都該走這裡」。
+
+    全部排在同一份文件裡而不是做成子分頁，是為了讓 `goto()` 一行都不用改：
+    行號在跨來源時是唯一的（T1 保持裸行號、T2 以後帶前綴），所以錨點不會撞，
+    搜尋也一次涵蓋所有來源。
+    """
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.transcript: Optional[TranscriptDoc] = None
+        self.docs: Dict[str, TranscriptDoc] = {}
+        self.sources: Dict[str, object] = {}
         self.cited: Set[str] = set()
         self._anchor = ""
         self._build()
@@ -61,8 +77,10 @@ class TranscriptTab(QWidget):
         lay.addWidget(self.footer)
 
     # ------------------------------------------------------------------
-    def set_data(self, transcript: TranscriptDoc, doc: URDDocument):
-        self.transcript = transcript
+    def set_data(self, docs: Dict[str, TranscriptDoc], doc: URDDocument):
+        """`docs` 就是 `Project.docs()` 的回傳值：`source_id -> 正典文字`。"""
+        self.docs = {k: v for k, v in (docs or {}).items() if v and v.lines}
+        self.sources = {s.id: s for s in getattr(doc, "sources", [])}
         self.cited = set()
         for f in doc.fields.values():
             for e in f.evidence:
@@ -70,46 +88,77 @@ class TranscriptTab(QWidget):
         for r in doc.requirements:
             for e in r.evidence:
                 self.cited.add(e.line_ref)
-        self.meta.setText(tr("%s　·　%d 行　·　%d 行被引用")
-                          % (transcript.filename or "—", len(transcript.lines), len(self.cited)))
+
+        total = sum(len(d.lines) for d in self.docs.values())
+        self.meta.setText(tr("%d 份來源　·　%d 行　·　%d 行被引用")
+                          % (len(self.docs), total, len(self.cited)))
+
+        # 校正與遮罩是逐份統計的，但使用者要看的是「這一次執行」的總量。
+        n_corr = sum(len(d.corrections) for d in self.docs.values())
+        corr_lines = sum(len({c["line_ref"] for c in d.corrections})
+                         for d in self.docs.values())
+        n_mask = sum(len(d.mask_table) for d in self.docs.values() if d.masked)
         notes = []
-        if transcript.corrections:
-            n_lines = len({c["line_ref"] for c in transcript.corrections})
+        if n_corr:
             notes.append("已依 config/glossary.json 校正專有名詞 %d 處（%d 行），"
-                         "校正後文字即為引文比對的依據。"
-                         % (len(transcript.corrections), n_lines))
-        if transcript.masked:
+                         "校正後文字即為引文比對的依據。" % (n_corr, corr_lines))
+        if n_mask:
             notes.append("已於送出 AI 前遮罩 %d 處個資（顯示為 <TAG_nn> 代號），"
-                         "還原對照僅保存於本機專案檔。" % len(transcript.mask_table))
+                         "還原對照僅保存於本機專案檔。" % n_mask)
         self.footer.setText("　".join(notes))
         self._render()
 
+    def _source_caption(self, sid: str, td: TranscriptDoc) -> str:
+        """一份來源的抬頭：種類、輪次、檔名、行數。
+
+        種類名稱一律走 `schema.Source.kind_label()`，不要在這裡另外寫一份
+        對照 —— 追問表在畫面上必須顯示成「追問表」而不是「訪談逐字稿」，
+        兩套詞彙遲早會分岔。
+        """
+        from core.schema import SRC_KIND_INTERVIEW, Source
+        src = self.sources.get(sid) or Source(id=sid, kind=td.kind,
+                                              title=td.filename,
+                                              round_no=td.round_no)
+        bits = [src.kind_label]
+        if src.kind == SRC_KIND_INTERVIEW:
+            bits.append(tr("第 %d 輪") % (src.round_no or 1))
+        bits.append(td.filename or src.title or "—")
+        bits.append(tr("%d 行") % len(td.lines))
+        return "%s　·　%s" % (sid, "　·　".join(bits))
+
     def _render(self):
-        if not self.transcript:
+        if not self.docs:
+            self.view.setHtml("")
             return
         rows = []
-        for ln in self.transcript.lines:
-            is_cited = ln.ref in self.cited
-            bar = ("border-left:2px solid %s;" % T.PRIMARY) if is_cited else \
-                  ("border-left:2px solid transparent;")
-            bg = ("background:%s;" % T.PRIMARY_SOFT) if is_cited else ""
-            speaker = ('<span style="color:%s;font-weight:600;">%s</span>　'
-                       % (T.TEXT_2, _esc(ln.speaker))) if ln.speaker else ""
+        for sid, td in self.docs.items():
             rows.append(
-                '<tr id="%s"><td width="58" style="padding:5px 10px 5px 0; color:%s; '
-                'font-family:%s; font-size:%dpx; vertical-align:top; white-space:nowrap;">'
-                '<a name="%s">%s</a></td>'
-                '<td width="100%%" style="padding:5px 10px; %s %s color:%s; font-size:%dpx; '
-                'line-height:170%%;">%s%s</td></tr>'
-                % (ln.ref, T.TEXT_3, T.FONT_MONO, T.FS_XS, ln.ref, ln.ref,
-                   bar, bg, T.TEXT, T.FS_MD, speaker, _esc(ln.text)))
+                '<tr><td colspan="2" style="padding:%dpx 10px %dpx 0; color:%s; '
+                'font-size:%dpx; font-weight:600; border-bottom:1px solid %s;">%s</td></tr>'
+                % (T.S4, T.S2, T.TEXT_2, T.FS_SM, T.BORDER,
+                   _esc(self._source_caption(sid, td))))
+            for ln in td.lines:
+                is_cited = ln.ref in self.cited
+                bar = ("border-left:2px solid %s;" % T.PRIMARY) if is_cited else \
+                      ("border-left:2px solid transparent;")
+                bg = ("background:%s;" % T.PRIMARY_SOFT) if is_cited else ""
+                speaker = ('<span style="color:%s;font-weight:600;">%s</span>　'
+                           % (T.TEXT_2, _esc(ln.speaker))) if ln.speaker else ""
+                rows.append(
+                    '<tr id="%s"><td width="58" style="padding:5px 10px 5px 0; color:%s; '
+                    'font-family:%s; font-size:%dpx; vertical-align:top; white-space:nowrap;">'
+                    '<a name="%s">%s</a></td>'
+                    '<td width="100%%" style="padding:5px 10px; %s %s color:%s; font-size:%dpx; '
+                    'line-height:170%%;">%s%s</td></tr>'
+                    % (ln.ref, T.TEXT_3, T.FONT_MONO, T.FS_XS, ln.ref, ln.ref,
+                       bar, bg, T.TEXT, T.FS_MD, speaker, _esc(ln.text)))
         html = ('<table cellspacing="0" cellpadding="0" width="100%%">%s</table>'
                 % "".join(rows))
         self.view.setHtml(html)
 
     # ------------------------------------------------------------------
     def goto(self, line_ref: str):
-        if not self.transcript:
+        if not self.docs:
             return
         self.view.scrollToAnchor(line_ref)
         doc = self.view.document()

@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-15.2"
+BUILD = "2026-09-15.3"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "英文三輪測試逐字稿；代理入口補上「做完就 commit 並 push」"
+BUILD_NOTE = "修：Transcript 分頁只看得到第一份逐字稿，第二輪以後與附件全部不見"
 
 
 def git_head() -> str:

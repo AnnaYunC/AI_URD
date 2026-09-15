@@ -360,7 +360,10 @@ class MainWindow(QMainWindow):
         for name, fn in (
                 ("AI Analysis", lambda: self.tab_analysis.set_document(doc)),
                 ("URD", lambda: self.tab_urd.set_document(doc, self.project.docs())),
-                ("Transcript", lambda: self.tab_transcript.set_data(self.project.transcript, doc)),
+                # 走 docs() 而不是 project.transcript：第二輪以後的逐字稿、
+                # 參考附件與回填的追問表都在 others 裡，只傳主逐字稿的話
+                # 它們在這個分頁完全看不到，而且不會拋錯（2026-09-15 回報）。
+                ("Transcript", lambda: self.tab_transcript.set_data(self.project.docs(), doc)),
                 ("Export", lambda: self.tab_export.set_project(self.project))):
             try:
                 fn()
