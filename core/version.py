@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-15.5"
+BUILD = "2026-09-15.6"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "selfcheck 現在抓得出「貼到舊檔案」：引用了已經不存在的函式會直接指名檔案"
+BUILD_NOTE = "新增 tools/urd_diff.py：兩份 URD 的客觀差異本地算，不交給 AI 評估"
 
 
 def git_head() -> str:
