@@ -84,8 +84,47 @@ def _sub(base: str, name: str) -> str:
     return d
 
 
+def outputs_root() -> str:
+    """**這個工具的產出放在哪裡。** 預設是使用者按下去的那個 exe 旁邊。
+
+    2026-09-15 使用者定案：「所有產出都放在 user 開的 .exe 檔旁邊，
+    除了 URD 或理論上是 user 要看的，才讓他可選放在哪。」
+
+    理由是可發現性：要看執行紀錄的時候，人就在那個資料夾裡；
+    跑去 `%LOCALAPPDATA%` 翻是一道沒有必要的門檻，而且多數使用者
+    根本不知道那裡有東西。
+
+    **但鐵則 8 的理由仍然成立**，所以寫不進去就自動退回 `user_dir()`：
+    exe 常被放在 Program Files 或唯讀的共用磁碟，那裡不保證寫得進去，
+    而在使用者端拋 PermissionError 是最糟的結果。判斷用 `_writable()`
+    實際寫一個檔案，不用 `os.access`（Windows 上對 ACL 判不準）。
+
+    **憑證與個人設定不歸這裡管**（見 `browser_profile_dir()` /
+    `user_config_dir()`）：`.browser_profile` 內含 SSO 登入狀態，
+    放到程式旁邊等於多人共用同一份憑證。那條線不跟著這個設定走。
+    """
+    d = program_dir()
+    return d if _writable(d) else user_dir()
+
+
 def workspace_dir() -> str:
-    return _sub(user_dir(), "workspace")
+    """`.urdproj` 的預設位置。**這一個使用者可以自己選。**
+
+    專案檔是他要拿去開、去看、去寄的東西，所以位置該由他決定；
+    `runs/` 那種診斷產物則沒有選的必要，跟著 `outputs_root()` 就好。
+
+    設定值留空 = 用預設（`outputs_root()/workspace`）。設了就用他指定的，
+    但**寫不進去一樣要退回**，否則改錯一個路徑就再也存不了檔。
+    """
+    custom = _setting("workspace_dir", "")
+    if custom:
+        try:
+            os.makedirs(custom, exist_ok=True)
+        except OSError:
+            pass
+        if _writable(custom):
+            return custom
+    return _sub(outputs_root(), "workspace")
 
 
 def program_dir() -> str:
@@ -125,24 +164,24 @@ def runs_dir() -> str:
     那裡不一定寫得進去。所以**寫不進去就自動退回 `user_dir()`**，
     而不是讓程式在使用者端拋 PermissionError。
 
-    只有 runs 搬家。`.browser_profile`（內含 SSO 登入狀態）、`workspace`、
-    個人設定一律留在 `user_dir()`：那些是「這台機器上這個人的東西」，
+    `runs/` **刻意不讓使用者選位置**：它是診斷產物，不是他要拿去用的東西，
+    多一個選項只是多一個可以設錯的地方。要選位置的是 `workspace_dir()`。
+
+    `.browser_profile`（內含 SSO 登入狀態）與個人設定一律留在 `user_dir()`，
+    **不跟著這個設定走**：那些是「這台機器上這個人的東西」，
     放到程式旁邊等於多人共用同一份憑證。
     """
-    if _runs_in_program_dir():
-        d = os.path.join(program_dir(), "runs")
-        if _writable(d):
-            return d
-    return _sub(user_dir(), "runs")
+    return _sub(outputs_root(), "runs")
 
 
-def _runs_in_program_dir() -> bool:
+def _setting(key: str, default):
     # 延遲匯入：settings 反過來依賴本模組的 user_config_dir()。
+    # 讀不到一律回預設 —— 這是啟動路徑，設定檔壞掉不該讓程式起不來。
     try:
         from . import settings
-        return bool(settings.get("runs_in_program_dir", True))
+        return settings.get(key, default)
     except Exception:                                     # noqa: BLE001
-        return True
+        return default
 
 
 def user_config_dir() -> str:

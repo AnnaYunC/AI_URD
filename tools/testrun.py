@@ -52,7 +52,7 @@ STEPS = [
                 "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"]),
 ]
 
-UITESTS = ["uitest_sources", "uitest_translate", "uitest_attachment", "uitest_analysis",
+UITESTS = ["uitest_paths", "uitest_sources", "uitest_translate", "uitest_attachment", "uitest_analysis",
            "uitest_flow", "uitest_shapes", "uitest_notes", "uitest_editing",
            "uitest_cleanup", "uitest_scale", "uitest_readability",
            "uitest_priority"]

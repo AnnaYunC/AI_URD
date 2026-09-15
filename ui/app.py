@@ -539,8 +539,49 @@ class MainWindow(QMainWindow):
                 act.triggered.connect(lambda _c=False, v=l.code: self._set_ui_lang(v))
                 menu.addAction(act)
 
+        menu.addSeparator()
+        menu.addSection(tr("檔案位置"))
+        act = QAction(tr("專案檔存放位置…"), self)
+        act.triggered.connect(self._choose_workspace)
+        menu.addAction(act)
+        act2 = QAction(tr("開啟產出資料夾"), self)
+        act2.triggered.connect(lambda: self._reveal(workspace_dir()))
+        menu.addAction(act2)
+
         menu.exec_(self.top.btn_scale.mapToGlobal(
             self.top.btn_scale.rect().bottomLeft()))
+
+    def _choose_workspace(self):
+        """讓使用者自己決定 `.urdproj` 放哪裡。
+
+        **只有專案檔開放選位置。** 它是使用者要拿去開、去寄的東西；
+        `runs/` 是診斷產物，跟著 exe 走就好。而憑證（`.browser_profile`）
+        與個人設定永遠留在 `%LOCALAPPDATA%`，不跟著這裡的選擇走 ——
+        放到程式旁邊等於多人共用同一份 SSO 登入狀態（鐵則 8）。
+        """
+        cur = workspace_dir()
+        d = QFileDialog.getExistingDirectory(self, tr("選擇專案檔存放位置"), cur)
+        if not d:
+            return
+        from core.project import _writable
+        if not _writable(d):
+            QMessageBox.warning(self, tr("無法寫入"),
+                                tr("這個資料夾寫不進去，位置沒有變更：\n%s") % d)
+            return
+        settings.set_value("workspace_dir", d)
+        QMessageBox.information(
+            self, tr("已變更"),
+            tr("之後的專案檔會存到：\n%s\n\n"
+               "已經存在舊位置的檔案不會自動搬家，用 Open 仍然開得起來。") % d)
+
+    def _reveal(self, path: str):
+        from PyQt5.QtCore import QUrl
+        from PyQt5.QtGui import QDesktopServices
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError:
+            pass
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def _set_ui_lang(self, code: str):
         """切換介面語言。與縮放一樣需要重建視窗才會生效。"""
