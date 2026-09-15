@@ -57,32 +57,31 @@ TERMS_SAMPLE_CHARS = 12000      # 詞語辨識只需要看到足夠的上下文�
 PROMPT_BUDGET = 18500
 
 
-def prompt_lang() -> str:
-    """要用哪一套提示詞：`zh`（隨程式散佈的原版）或 `en`。
-
-    **兩套並存是刻意的，因為這是一個待驗證的假設，不是已知的改善。**
-
-    2026-09-14 Emma 回報英文版 URD 的品質明顯差於中文版（同一份英文逐字稿，
-    兩次獨立執行）。一個具體可解釋的疑點是：八份提示詞全部用繁體中文寫成，
-    於是「英文逐字稿 ＋ 中文指令 ＋ 要求英文輸出」三個語言脈絡互相打架。
-    最直接的證據是 `p3b_narrative.md` 曾經寫死「節點文字用繁中」—— 英文版
-    流程圖裡整排中文節點不是模型出錯，是我們自己下的指令。
-
-    但「中文比較好」目前只有 N=1，而這條 pipeline 本來就會飄（同一份稿子
-    跑兩次 Coverage 59 vs 60）。所以**不預設切換**：預設維持 `zh`（已經在
-    公司實測過的那一套），由對照實驗決定要不要換。切錯了也能一鍵切回去。
-
-    設定鍵 `prompt_lang` 放在 `config/settings.json`，或用
-    `--prompt-lang en` 覆寫。
-    """
-    import os as _os
-    env = (_os.environ.get("URD_PROMPT_LANG") or "").strip().lower()
-    if env in ("zh", "en"):
-        return env
-    try:
-        return proj.settings_prompt_lang()
-    except Exception:                                      # noqa: BLE001
-        return "zh"
+# `prompt_lang()` 與整套 `ai/prompts/en/` 已於 2026-09-15 移除。
+#
+# 那一套的存在理由是一個待驗證的假設：「八份提示詞全是繁體中文，於是
+# 英文逐字稿 ＋ 中文指令 ＋ 要求英文輸出，三個語言脈絡互相打架」。
+# 2026-09-15 用四次公司實測做了對照（中文提示詞兩次、英文提示詞兩次，
+# 同一批英文逐字稿），結論是**沒有可測量的效果**：
+#
+#     中文組  Sections 6↔5   需求 6↔5
+#     英文組  Sections 5↔6   需求 5↔6
+#
+# 組內變異等於組間變異，兩組範圍完全重疊 —— 分群是「這次抽到好的還是差的」，
+# 不是提示詞語言。
+#
+# 而且在這套系統裡它**更差**：`PROMPT_BUDGET` 是**字元**預算（t-Genie 的
+# 網頁輸入上限是 20000 字元），英文提示詞是中文的 2.1 倍字元，平均每次呼叫
+# 多吃 2,024 字元 —— 而 `_fit()` 從尾端裁，尾端是資料。換過去不省 token，
+# 是**吃掉證據**。英文 token 較少這件事在這裡完全不適用，因為綁住我們的
+# 不是 token。
+#
+# 維護成本也是真的：每加一份提示詞或片段都要寫兩次，而 2026-09-15 已經
+# 因為它白跑過一趟（`en/p3a_detail.md` 被貼成 p2 的內容）。
+#
+# **不要把它加回來。** 「英文提示詞對英文輸出應該比較好」聽起來完全合理，
+# 而那正是它當初被做出來的理由 —— 已經量過了，沒有。真要重開這個討論，
+# 請先解決「英文提示詞多吃 2,000 字元證據預算」這件事。
 
 
 def load_rule(name: str) -> str:
@@ -97,10 +96,6 @@ def load_rule(name: str) -> str:
     這是 §2 檔案地圖對 `ai/prompts/` 的一貫做法。
     """
     path = os.path.join(PROMPT_DIR, "rules", name + ".md")
-    if prompt_lang() == "en":
-        en_path = os.path.join(PROMPT_DIR, "en", "rules", name + ".md")
-        if os.path.exists(en_path):
-            path = en_path
     try:
         with open(path, "r", encoding="utf-8") as f:
             return f.read().strip()
@@ -109,14 +104,7 @@ def load_rule(name: str) -> str:
 
 
 def load_prompt(name: str, **kw) -> str:
-    # 英文版放在 `prompts/en/`，找不到就回退到中文版 —— 新增一份提示詞時
-    # 只寫了中文版的話，**回退比拋錯好**：那條路徑仍然跑得完，而
-    # selfcheck 的「兩套提示詞必須成對」契約會把缺的那一份叫出來。
     path = os.path.join(PROMPT_DIR, name + ".md")
-    if prompt_lang() == "en":
-        en_path = os.path.join(PROMPT_DIR, "en", name + ".md")
-        if os.path.exists(en_path):
-            path = en_path
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
     kw.setdefault("contract", contract.CONTRACT_CLAUSE)

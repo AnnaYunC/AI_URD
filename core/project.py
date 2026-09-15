@@ -439,19 +439,6 @@ def settings_runs_keep() -> int:
         return RUNS_KEEP_DEFAULT
 
 
-def settings_prompt_lang() -> str:
-    """提示詞要用哪一套：`zh`（預設）或 `en`。理由見 `ai.engine.prompt_lang()`。
-
-    **預設維持 `zh`** —— 那是已經在公司環境實測過的那一套。英文版是待驗證
-    的假設，要換得先有對照實驗的數字。
-    """
-    try:
-        from . import settings
-        v = str(settings.get("prompt_lang", "zh") or "zh").strip().lower()
-        return v if v in ("zh", "en") else "zh"
-    except Exception:                                         # noqa: BLE001
-        return "zh"
-
 
 def prune_runs(keep: Optional[int] = None) -> int:
     """只保留最近 `keep` 次執行紀錄，回傳刪掉幾個。

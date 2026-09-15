@@ -98,14 +98,13 @@ CHECKS = [
     ("export/labels.py", "def label", "匯出標籤跟著 output_lang"),
     ("export/render.py", "from export.labels import label", "render 走標籤表"),
     ("export/docx_writer.py", "def _qa_columns", "追問表欄位跟著文件語言"),
-    ("ai/engine.py", "def prompt_lang", "提示詞語言可切換"),
+    ("ai/engine.py", "不要把它加回來", "英文提示詞集必須維持移除（墓碑）"),
     ("tools/selfcheck.py", "OPTIONAL_DOCS",
      "交接文件缺席時略過而不是報紅"),
-    ("ai/prompts/en/p1_extract.md", "never be translated",
-     "英文版提示詞保住引文不得翻譯的規則"),
+
     ("ai/prompts/p3b_narrative.md", "節點文字一律使用",
      "流程圖節點跟著輸出語言，不再寫死繁中"),
-    ("main.py", "--prompt-lang", "對照實驗可用旗標切換"),
+
     ("tools/uitest_shapes.py", "def test_export_language",
      "英文版匯出不得殘留中文標籤有驗"),
     ("ai/engine.py", "self.log.connect(self._persist_log)", "log 落盤有真的接線"),
@@ -196,8 +195,7 @@ CHECKS = [
      "需求細節要情境＋主流程＋驗收條件三者齊全"),
     ("ai/prompts/p3b_narrative.md", "不可以和 `as_is_narrative` 互相矛盾",
      "Gap Summary 與流程圖不得與 As-Is 矛盾"),
-    ("ai/prompts/en/p3b_narrative.md", "must not contradict `as_is_narrative`",
-     "英文版同一條一致性要求"),
+
     ("tools/uitest_analysis.py", "def test_extracted_needs_evidence",
      "守門有回歸檢查"),
     ("config/priority_scheme.json", "label_en",
@@ -206,8 +204,8 @@ CHECKS = [
      "四種匯出的優先級走同一個入口"),
     ("core/project.py", '"priority_scheme.json": {',
      "舊的個人詞彙表升級得到 label_en"),
-    ("docs/公司環境驗收清單.md", "模型回的是 Must/Should/Nice",
-     "英文版 Priority 的實測值要帶回來"),
+    ("docs/公司環境驗收清單.md", "佐證引文仍然是原文，沒有被翻譯",
+     "翻譯視圖要在公司複驗，而且引文不翻是刻意的"),
     ("samples/sample_transcript_en.txt", "contractor onboarding", "英文範例逐字稿"),
     # 英文三輪：跟 round_test_r1..r3 是同一個情境的英文版，用來測
     # 「英文 ＋ 多輪」這個組合（單獨測任一個都碰不到它）。
@@ -461,8 +459,7 @@ CHECKS = [
      "現況記載的文件不得產出痛點與需求"),
     ("ai/prompts/rules/wants_reqdoc.md", "照實擷取",
      "標成「有人提出的需求」的文件，痛點與期望要照實擷取"),
-    ("ai/prompts/en/rules/note_document.md", "must always be empty arrays",
-     "英文版同一條規則"),
+
     ("ai/engine.py", "def load_rule", "提示詞片段讀得進來"),
     ("ai/engine.py", "att.kind == SRC_KIND_REQDOC",
      "只對現況記載的文件剝掉痛點與需求"),
@@ -898,9 +895,10 @@ def _contract_prompt_vars():
         return ["找不到 ai/engine.py"]
     out = []
     pdir = os.path.join(ROOT, "ai", "prompts")
-    # **子目錄也要掃。** 2026-09-14 加了 `prompts/en/` 那一套之後，原本只認
-    # `*.md` 的迴圈會把整個英文版靜默跳過 —— 英文提示詞裡打錯一個變數名，
-    # `{gap_list}` 就會原樣送給 AI，不報錯、只是品質莫名其妙變差。
+    # **子目錄也要掃。** `prompts/rules/` 底下是提示詞片段（現況記載 vs
+    # 有人提出的需求），只認頂層 `*.md` 的迴圈會把它們靜默跳過 ——
+    # 片段裡打錯一個變數名，`{gap_list}` 就會原樣送給 AI，
+    # 不報錯、只是品質莫名其妙變差。
     names = []
     for root, _dirs, files in os.walk(pdir) if os.path.isdir(pdir) else []:
         rel = os.path.relpath(root, pdir)
@@ -920,41 +918,15 @@ def _contract_prompt_vars():
     return out
 
 
-def _contract_prompt_sets_match():
-    """中文與英文兩套提示詞必須**成對**，而且**變數集合完全一致**。
-
-    這是一條跨檔案契約，字串比對驗不出來。兩種漏法都不會拋錯：
-
-    * 只改了中文版、忘了改英文版 —— 切到 `prompt_lang=en` 時跑的是舊規則，
-      而使用者看到的只是「品質好像變差了」。
-    * 英文版少了一個 `{gap_list}` —— 那串字面文字會原樣送給 AI。
-
-    兩套提示詞並存本來就是為了做對照實驗（見 `ai.engine.prompt_lang()`），
-    而**一個不對等的對照組會得出錯誤的結論**，那比沒有實驗更糟。
-    """
-    import re
-    zh_dir = os.path.join(ROOT, "ai", "prompts")
-    en_dir = os.path.join(zh_dir, "en")
-    if not os.path.isdir(en_dir):
-        return []                                   # 還沒建英文版，不算違規
-    out = []
-    zh_names = {f for f in os.listdir(zh_dir) if f.endswith(".md")}
-    en_names = {f for f in os.listdir(en_dir) if f.endswith(".md")}
-    for miss in sorted(zh_names - en_names):
-        out.append("prompts/en/ 少了 %s（切到 en 時會回退成中文版）" % miss)
-    for extra in sorted(en_names - zh_names):
-        out.append("prompts/en/%s 在中文版沒有對應檔" % extra)
-
-    def _vars(path):
-        with open(path, encoding="utf-8") as f:
-            return set(re.findall(r"\{([a-z][a-z0-9_]*)\}", f.read()))
-
-    for name in sorted(zh_names & en_names):
-        a, b = _vars(os.path.join(zh_dir, name)), _vars(os.path.join(en_dir, name))
-        if a != b:
-            out.append("%s 的變數兩套不一致：中文獨有 %s／英文獨有 %s"
-                       % (name, sorted(a - b) or "無", sorted(b - a) or "無"))
-    return out
+# `_contract_prompt_sets_match` 已退役（2026-09-15）。
+#
+# 它守的是「中文與英文兩套提示詞必須成對、變數集合一致」，而英文那一套
+# 已經整組移除（理由見 `ai/engine.py` 的墓碑）。一個永遠不會觸發的檢查
+# 只是雜訊 —— 而這個專案已經為「大家都知道可以忽略的檢查項」付過代價
+# （見上面 `_contract_doc_sync` 的墓碑）。
+#
+# 真要重新開放雙語提示詞，這條契約要跟著回來：一個**不對等的對照組**
+# 會得出錯誤的結論，那比沒有實驗更糟。
 
 
 def _contract_schema_smoke():
@@ -1319,7 +1291,6 @@ CONTRACTS = [
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),
-    ("兩套提示詞必須對等", _contract_prompt_sets_match),
     ("schema 冒煙測試", _contract_schema_smoke),
 ]
 

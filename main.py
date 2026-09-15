@@ -211,11 +211,8 @@ def main() -> int:
                     help="把個人設定檔還原成隨程式散佈的預設（舊檔備份為 .bak）")
     # 提示詞語言的對照實驗用。不寫進設定檔，只影響這一次執行 ——
     # A/B 要跑好幾輪，每輪都改設定檔太容易忘了改回去（§5.4 吃過三次虧）。
-    ap.add_argument("--prompt-lang", dest="prompt_lang", choices=["zh", "en"],
-                    help="這一次執行要用哪一套提示詞（預設讀 settings.json 的 prompt_lang）")
+
     args, qt_args = ap.parse_known_args()
-    if args.prompt_lang:
-        os.environ["URD_PROMPT_LANG"] = args.prompt_lang
 
     # 把隨程式散佈的預設設定種一份到個人目錄，讓使用者有可編輯的位置。
     # 打包後資源目錄是唯讀的（onefile 甚至是重開就消失的暫存解壓目錄）。
