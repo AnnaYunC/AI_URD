@@ -114,6 +114,37 @@ SRC_KIND_QA = "qa"
 
 
 @dataclass
+class Translation:
+    """一份 URD 的另一個語言視圖。**不是第二份文件。**
+
+    canonical 永遠是 `URDDocument` 本身的欄位；這裡只存「哪一段文字譯成
+    什麼」。需求條數、REQ-ID、source / confidence / evidence 四個追溯屬性
+    因此天然一致 —— 它們根本沒有被重新生成，翻譯動不到它們。
+
+    這跟 §7.1 對流程圖的決定是同一個形狀（Mermaid 文字是唯一真相，圖形
+    編輯器只是視圖）。理由也相同：兩份都可寫的資料遲早會不一致，
+    而不一致的那天不會有人發現。
+
+    `src_hash` 存的是「翻譯當下原文的雜湊」，它讓「這段過期了沒有」變成
+    本地算得出來的事實（鐵則 6）。只存譯文的話，使用者改完中文之後，
+    匯出的英文版會理直氣壯地印著舊內容，而且完全沒有徵兆。
+    """
+    lang: str = ""
+    texts: Dict[str, str] = field(default_factory=dict)      # path -> 譯文
+    src_hash: Dict[str, str] = field(default_factory=dict)   # path -> 翻譯當下原文的雜湊
+    translated_at: str = ""
+
+    @staticmethod
+    def from_dict(d: dict) -> "Translation":
+        return Translation(
+            lang=str(d.get("lang", "")),
+            texts={str(k): str(v) for k, v in (d.get("texts") or {}).items()},
+            src_hash={str(k): str(v) for k, v in (d.get("src_hash") or {}).items()},
+            translated_at=str(d.get("translated_at", "")),
+        )
+
+
+@dataclass
 class Source:
     """一份輸入。訪談逐字稿是 T1，參考附件是 D1、D2…
 
@@ -609,6 +640,9 @@ class URDDocument:
     notes: List[Note] = field(default_factory=list)
     # 這一次分析用到的所有輸入。空的代表舊專案檔（只有逐字稿）。
     sources: List[Source] = field(default_factory=list)
+    # 這份文件的其他語言視圖。key 是語言代碼（"en"）。
+    # **canonical 永遠是上面那些欄位本身**，這裡只是它的譯文（見 core/translate.py）。
+    translations: Dict[str, "Translation"] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
     # -- 建構 ------------------------------------------------------------
@@ -715,6 +749,7 @@ class URDDocument:
             "analysis": asdict(self.analysis),
             "notes": [asdict(nt) for nt in self.notes],
             "sources": [asdict(sc) for sc in self.sources],
+            "translations": {k: asdict(t) for k, t in self.translations.items()},
         }
 
     @staticmethod
@@ -730,6 +765,10 @@ class URDDocument:
         doc.requirements = [Requirement.from_dict(r) for r in d.get("requirements", [])]
         doc.notes = [Note.from_dict(nt) for nt in (d.get("notes") or [])]
         doc.sources = [Source.from_dict(sc) for sc in (d.get("sources") or [])]
+        # 舊專案檔沒有這個鍵，讀回來就是空 dict，行為完全不變。
+        doc.translations = {str(k): Translation.from_dict(v)
+                            for k, v in (d.get("translations") or {}).items()
+                            if isinstance(v, dict)}
         # 舊專案檔沒有 priority_rank，載入時就地補算。不補的話排序會全部塌成 0，
         # 而且不會報錯 —— 正是最難查的那種失效。
         try:

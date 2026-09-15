@@ -1,0 +1,262 @@
+"""翻譯視圖驗收：**英文版就是中文版，不是另一份文件。**
+
+這支守的是三件事，每一件都不會拋錯：
+
+1. **結構不可能被動到。** 視圖是拿 canonical 逐 path 換字做出來的，所以
+   模型沒有機會增刪一條需求、改掉 REQ-ID、或動到引文。2026-09-15 Emma
+   回報的 25 項裡，有 13 項的根因就是「兩次獨立生成必然不對齊」。
+2. **過期要看得見。** 使用者改了一段中文之後，對應的英文就過期了。
+   沒有這個判斷的話，匯出的英文版會理直氣壯地印著舊內容 —— 那是這個
+   工具最不能犯的錯，而且完全沒有徵兆。
+3. **數字與術語不可以在翻譯中蒸發。** 「翻得對不對」本地驗不了，
+   但「有沒有保住數字與專有名詞」百分之百驗得出來（鐵則 6）。
+
+每一條檢查都做過負向控制：把被檢查的東西弄壞，它必須會叫。
+"""
+
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
+
+FAILED = []
+
+
+def check(ok: bool, what: str, detail: str = ""):
+    print("  %s  %s%s" % ("OK " if ok else "NG ", what,
+                          "" if ok else "  <- " + detail))
+    if not ok:
+        FAILED.append(what)
+
+
+def _doc():
+    from core.schema import Evidence, Meta, Requirement, URDDocument
+    d = URDDocument.blank(Meta(title="T", date="2026-09-15", output_lang="zh-TW"))
+    d.fields["background"].value = "目前借用會議室要在群組喊一聲，一個月約 30 次。"
+    d.fields["background"].evidence = [
+        Evidence(line_ref="L0001", speaker="陳總務", quote="現在都是在群組裡面喊一聲",
+                 verified=True)]
+    d.fields["as_is_flow"].value = (
+        "flowchart LR\n  A([提出需求]) --> B[群組喊一聲]\n  B -- 有衝突 --> C[猜拳]\n")
+    d.requirements = [
+        Requirement(id="REQ-01", item="線上預訂", description="身為同仁…",
+                    priority="必要", scenario_description="同仁要能在 SAP 上看到空檔。",
+                    main_flow=["開啟頁面", "選擇 62.1 會議室", "送出"],
+                    acceptance_criteria=["Given 有空檔、When 送出、Then 3 秒內完成"]),
+    ]
+    return d
+
+
+def test_paths():
+    print("\n[path 定址]")
+    from core import translate as TR
+    d = _doc()
+    paths = dict(TR.iter_paths(d))
+    check("background" in paths, "欄位")
+    check("req:REQ-01.item" in paths, "需求屬性")
+    check("req:REQ-01.main_flow[1]" in paths, "需求清單的第 n 項",
+          str([p for p in paths if "main_flow" in p]))
+    check("as_is_flow#n:A" in paths, "流程圖節點文字",
+          str([p for p in paths if "as_is_flow" in p]))
+    # 沒有標籤的邊不給 path（沒有東西可翻）。測資裡 A-->B 無標籤、
+    # B--有衝突-->C 有，所以有標籤的是 index 1。
+    check("as_is_flow#e:1" in paths, "流程圖邊的標籤",
+          str([p for p in paths if "#e:" in p]))
+    check("as_is_flow#e:0" not in paths, "沒有標籤的邊不佔一個 path")
+
+    # **不可以出現的路徑** —— 開放了就等於允許模型動它
+    for bad in ("req:REQ-01.id", "req:REQ-01.priority", "req:REQ-01.source"):
+        check(bad not in paths, "%s 不開放翻譯" % bad,
+              "識別碼與列舉值一旦可翻，追溯鏈就斷了")
+    joined = " ".join(paths.values())
+    check("現在都是在群組裡面喊一聲" not in joined,
+          "**引文不在可翻譯清單裡**",
+          "引文翻了之後每一則都會變成「查無此句」，追溯鏈當場全毀")
+
+
+def test_view_preserves_structure():
+    print("\n[視圖不可能動到結構]")
+    from core import translate as TR
+    d = _doc()
+    texts = {p: "EN::" + t for p, t in TR.iter_paths(d)}
+    TR.record(d, "en", texts, when="2026-09-15")
+    v = TR.apply_view(d, "en")
+
+    check(len(v.requirements) == len(d.requirements), "需求條數一樣")
+    check([r.id for r in v.requirements] == [r.id for r in d.requirements],
+          "REQ-ID 一樣")
+    check(v.requirements[0].source == d.requirements[0].source
+          and v.fields["background"].source == d.fields["background"].source,
+          "source 追溯屬性一樣")
+    check(v.fields["background"].evidence[0].quote
+          == d.fields["background"].evidence[0].quote,
+          "**引文逐字相同**")
+    check(v.fields["background"].value.startswith("EN::"), "欄位有換成譯文")
+    check(v.requirements[0].main_flow[1].startswith("EN::"), "清單的每一項都有換")
+    check(v.meta.output_lang == "en",
+          "視圖的 output_lang 跟著換（版面標籤與優先級才會跟上）")
+    check(d.fields["background"].value.startswith("目前"),
+          "**canonical 沒有被動到**", "apply_view 必須是深拷貝")
+
+    from core import mermaid
+    fa = mermaid.parse(d.fields["as_is_flow"].value)
+    fb = mermaid.parse(v.fields["as_is_flow"].value)
+    check(fb is not None and len(fa.nodes) == len(fb.nodes)
+          and {n.id for n in fa.nodes} == {n.id for n in fb.nodes},
+          "流程圖的節點數與 ID 不變")
+    check(any(n.text.startswith("EN::") for n in (fb.nodes if fb else [])),
+          "流程圖的節點文字有換成譯文")
+
+
+def test_stale():
+    print("\n[過期偵測]")
+    from core import translate as TR
+    d = _doc()
+    TR.record(d, "en", {p: "EN::" + t for p, t in TR.iter_paths(d)})
+    check(TR.is_usable(d, "en"), "剛翻完是可用的")
+
+    d.fields["background"].value = "使用者改了這一段中文。"
+    st = TR.status(d, "en")
+    check("background" in st["stale"], "**改過原文的段落會被標成過期**",
+          "沒有這個判斷的話，匯出的英文版會印著舊內容而且沒有徵兆")
+    check(not TR.is_usable(d, "en"), "有過期就不算可用")
+
+    v = TR.apply_view(d, "en")
+    check(v.fields["background"].value == "使用者改了這一段中文。",
+          "**過期的段落保留原文**，不是留白也不是印舊譯文",
+          "降級可以，掉內容不行")
+
+    # 負向控制：把雜湊機制拿掉（假裝只存譯文），過期就偵測不到了
+    d.translations["en"].src_hash["background"] = TR.digest(
+        d.fields["background"].value)
+    check("background" not in TR.status(d, "en")["stale"],
+          "負向控制：雜湊對得上就不算過期（證明判斷真的來自雜湊）")
+
+
+def test_missing_and_orphan():
+    print("\n[缺漏與孤兒]")
+    from core import translate as TR
+    d = _doc()
+    all_paths = dict(TR.iter_paths(d))
+    partial = {p: "EN::" + t for p, t in list(all_paths.items())[:2]}
+    TR.record(d, "en", partial)
+    st = TR.status(d, "en")
+    check(len(st["missing"]) == len(all_paths) - 2, "沒翻到的段落會列出來",
+          str(len(st["missing"])))
+    check(not TR.is_usable(d, "en"), "有缺漏就不算可用")
+
+    d.translations["en"].texts["req:REQ-99.item"] = "EN::ghost"
+    check("req:REQ-99.item" in TR.status(d, "en")["orphan"],
+          "canonical 已經沒有的段落會被標成孤兒")
+
+
+def _fake_en(doc, text):
+    """一段「翻得合格」的假譯文：沒有中文，但數字與術語原樣留著。
+
+    刻意不用「EN:: ＋ 原文」—— 那裡面還有中文，殘留檢查會正確地叫，
+    於是永遠測不到「通過」那條路徑。
+    """
+    from core import translate as TR
+    keep = TR._NUM_RE.findall(text) + TR._ACRONYM_RE.findall(text)
+    keep += [t for t in TR.protected_terms(doc) if t in text]
+    return ("English text " + " ".join(dict.fromkeys(keep))).strip()
+
+
+def test_verify_numbers_terms_residual():
+    print("\n[數字／術語／殘留原文]")
+    from core import translate as TR
+    d = _doc()
+    good = {p: _fake_en(d, t) for p, t in TR.iter_paths(d)}
+    TR.record(d, "en", good)
+    r = TR.verify(d, "en")
+    check(not r["numbers"] and not r["terms"] and not r["residual"],
+          "原樣保留數字與術語時完全不吵",
+          str(r))
+
+    # 數字蒸發（Emma #20）
+    d2 = _doc()
+    t2 = {p: _fake_en(d2, t) for p, t in TR.iter_paths(d2)}
+    t2["background"] = "Booking is done in the group chat, dozens of times a month."
+    TR.record(d2, "en", t2)
+    check(any("background" in x for x in TR.verify(d2, "en")["numbers"]),
+          "**原文的 30 在譯文裡不見了 -> 會叫**",
+          "具體數字被概括掉，英文版的可驗收性就沒了")
+
+    # 術語蒸發（Emma #10 #19 #25）
+    d3 = _doc()
+    t3 = {p: _fake_en(d3, t) for p, t in TR.iter_paths(d3)}
+    t3["req:REQ-01.scenario_description"] = "Staff must see availability in the system."
+    TR.record(d3, "en", t3)
+    check(any("scenario" in x for x in TR.verify(d3, "en")["terms"]),
+          "**SAP 被泛稱成 the system -> 會叫**",
+          "系統名稱翻掉之後，讀的人對不回原本的系統")
+
+    # 殘留原文（Emma #15）
+    d4 = _doc()
+    t4 = {p: _fake_en(d4, t) for p, t in TR.iter_paths(d4)}
+    t4["req:REQ-01.item"] = "線上預訂"
+    TR.record(d4, "en", t4)
+    check(any("item" in x for x in TR.verify(d4, "en")["residual"]),
+          "**英文視圖裡還有中文 -> 會叫**")
+
+
+def test_roundtrip():
+    print("\n[存檔再開啟]")
+    import shutil
+    import tempfile
+    from core import translate as TR
+    from core.project import Project
+
+    d = _doc()
+    TR.record(d, "en", {p: "EN::" + t for p, t in TR.iter_paths(d)},
+              when="2026-09-15")
+    tmp = tempfile.mkdtemp()
+    try:
+        p = os.path.join(tmp, "x.urdproj")
+        Project(doc=d, path=p).save(p)
+        back = Project.load(p).doc
+        check("en" in back.translations, "翻譯跟著專案檔存下來")
+        check(back.translations["en"].texts.get("background", "").startswith("EN::"),
+              "譯文讀得回來")
+        check(back.translations["en"].src_hash.get("background")
+              == d.translations["en"].src_hash.get("background"),
+              "**雜湊也讀得回來**（不然一開啟就會全部誤判成過期）")
+        check(TR.is_usable(back, "en"), "讀回來之後仍然是可用的")
+
+        old = {"kind": "urd_studio_project", "document": _doc().to_dict()}
+        old["document"].pop("translations", None)
+        import json
+        p2 = os.path.join(tmp, "old.urdproj")
+        with open(p2, "w", encoding="utf-8") as f:
+            json.dump(old, f, ensure_ascii=False)
+        check(Project.load(p2).doc.translations == {},
+              "舊專案檔沒有這個鍵也讀得開，行為不變")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main() -> int:
+    test_paths()
+    test_view_preserves_structure()
+    test_stale()
+    test_missing_and_orphan()
+    test_verify_numbers_terms_residual()
+    test_roundtrip()
+    print()
+    if FAILED:
+        print("失敗 %d 項：" % len(FAILED))
+        for f in FAILED:
+            print("  -", f)
+        return 1
+    print("翻譯視圖全部通過")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
