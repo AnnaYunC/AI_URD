@@ -453,11 +453,11 @@ class MainWindow(QMainWindow):
         # 以為那就是成果。這正是 §11.6 禁止的「變弱而畫面照舊」。
         self.tabs.setCurrentWidget(
             self.tab_urd if doc.has_interview() else self.tab_analysis)
-        # 文件身分（URD-ID / 廠區 / 日期）跟專案標題放在一起 ——
+        # 文件身分（URD-ID / 部門 / 日期）跟專案標題放在一起 ——
         # 它們本來就是同一類資訊，而且省下統計條的寬度給分頁列。
         self.top.title.setText("　·　".join(
             x for x in (doc.meta.title, doc.meta.urd_id,
-                        doc.meta.location, doc.meta.date) if x))
+                        doc.meta.department, doc.meta.date) if x))
         self.top.btn_save.setVisible(True)
         self.top.btn_new.setVisible(True)
         self.active_kind = "urd"

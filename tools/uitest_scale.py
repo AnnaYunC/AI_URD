@@ -133,6 +133,112 @@ def audit_tabrow(win):
     return out
 
 
+def _window(width: int, height: int):
+    """建一個跑完 mock pipeline、載好專案的視窗。放不下的東西才量得到。"""
+    win = MainWindow("mock")
+    win.setAttribute(Qt.WA_DontShowOnScreen, True)
+    win.resize(width, height)
+    win.show()
+    win.upload.in_name.setText("Anna Chen")
+    win.upload.in_dept.setText("HR Digital Solutions")
+    win.upload._load_file(SAMPLE)
+    QApplication.processEvents()
+    project = run_pipeline(win)
+    if project is None:
+        win.close()
+        return None
+    win.project = project
+    win._load_project()
+    QApplication.processEvents()
+    return win
+
+
+def audit_english_fits(app):
+    """**英文介面的每一個標籤與按鈕都要放得下。**
+
+    英文比中文長 —— 同一句話常常是一倍半到兩倍寬。所以一個在中文底下
+    完全正常的版面，換成英文就會有東西被裁掉，而且**多數情況不拋錯**：
+
+    * `QCheckBox` 既不換行也不截斷，放不下就是直接切掉（2026-09-17 實測
+      Export 的「Include PRD handoff notes（…）」需要 725px，左欄只有 272px，
+      整段說明消失，使用者根本不知道那個選項在做什麼）。
+    * 不換行的 `QLabel` 最小寬度就是整串文字，會把同一列右邊的按鈕推出
+      畫面（§8 那條 TopBar 的老坑）。
+
+    用 Qt 自己的 `sizeHint()` 當判準，不要自己算 padding —— QSS 的
+    padding 只有 Qt 知道（我第一版自己估，把 Ghost 按鈕誤判成放不下）。
+
+    **兩種語言都掃**：只掃英文的話，哪天中文加長了一樣會漏。
+    """
+    from core import i18n
+    from core.schema import SECTIONS
+    from PyQt5.QtGui import QFontMetrics
+    from PyQt5.QtWidgets import QCheckBox, QLabel, QPushButton
+
+    # **要跟 sweep() 一樣打扮。** `main()` 到這裡還沒設字型與全域 QSS，
+    # 不自己設的話量到的是「Qt 預設外觀」——一個使用者不存在的畫面，
+    # 連清單項目的「•」都會被判成放不下（實測 330 個假警報）。
+    # 這與 2026-09-17 在 `uitest_editing` 修掉的是同一個坑。
+    T.apply_scale(1.0)
+    f = QFont("Microsoft JhengHei")
+    f.setPixelSize(T.FS_MD)
+    app.setFont(f)
+    app.setStyleSheet(T.qss())
+
+    print("[英文與中文都要放得下]")
+    bad = []
+    for code in ("en", "zh-TW"):
+        i18n.set_language(code)
+        for w, h in ((1920, 1080), (1440, 900), (1280, 800)):
+            win = _window(w, h)
+            if win is None:
+                print("  !! 建不起視窗，跳過")
+                return []
+
+            def audit(root, where):
+                for wd in root.findChildren((QPushButton, QCheckBox)):
+                    if not wd.text() or not wd.isVisibleTo(root):
+                        continue
+                    if wd.sizeHint().width() > wd.width() + 1:
+                        bad.append("%s %dx%d %s：%r 需要 %d 只有 %d"
+                                   % (code, w, h, where, wd.text()[:34],
+                                      wd.sizeHint().width(), wd.width()))
+                for wd in root.findChildren(QLabel):
+                    txt = wd.text() or ""
+                    if (not txt or "\n" in txt or wd.wordWrap()
+                            or not wd.isVisibleTo(root)):
+                        continue
+                    need = QFontMetrics(wd.font()).horizontalAdvance(txt)
+                    if need > wd.width() + 1:
+                        bad.append("%s %dx%d %s：%r 需要 %d 只有 %d"
+                                   % (code, w, h, where, txt[:34], need, wd.width()))
+
+            win.stack.setCurrentIndex(0)
+            QApplication.processEvents()
+            audit(win.upload, "Upload")
+            win.stack.setCurrentIndex(PAGE_WORKBENCH)
+            for tab, nm in ((win.tab_analysis, "Analysis"),
+                            (win.tab_transcript, "Transcript"),
+                            (win.tab_export, "Export")):
+                win.tabs.setCurrentWidget(tab)
+                QApplication.processEvents()
+                audit(tab, nm)
+            win.tabs.setCurrentWidget(win.tab_urd)
+            for spec in SECTIONS:
+                win.tab_urd.show_section(spec.key)
+                QApplication.processEvents()
+                audit(win.tab_urd, "URD/" + spec.key)
+            win.close()
+    i18n.set_language("zh-TW")
+    if bad:
+        print("  [NG] %d 處放不下：" % len(bad))
+        for b in bad[:10]:
+            print("    %s" % b)
+    else:
+        print("  [OK] 兩種語言 × 三個視窗尺寸，沒有東西被裁掉")
+    return bad
+
+
 def audit_window_default_size():
     """視窗預設尺寸不該跟著 UI 縮放變化——那是兩件不同的事。
 
@@ -194,7 +300,8 @@ def run_pipeline(win):
     """同步跑完 Mock pipeline，回傳 Project 或 None。"""
     worker = PipelineWorker(
         Meta(title="Offer 核准流程數位化", requestor_name="陳彥廷",
-             location="HQ (Hsinchu)", transcript_file="sample_transcript.txt"),
+             department="HR Digital Solutions",
+             transcript_file="sample_transcript.txt"),
         win.upload.transcript, MockProvider(delay=0))
     win.processing.reset()
     win.stack.setCurrentIndex(PAGE_PROCESSING)
@@ -289,6 +396,7 @@ def main() -> int:
     print()
     extra_ok = audit_window_default_size()
     extra_ok = audit_app_font_families() and extra_ok
+    extra_ok = (not audit_english_fits(app)) and extra_ok
 
     total = 0
     for scale in T.SCALE_STEPS:

@@ -94,10 +94,18 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／
 內文行距只有走 `ui/widgets/common.rich_body()` 的 rich text 才有效
 （詳見 AI_CONTEXT §6.1）。
 
-第三條：**驗收工具自己也要跟 `main.py` 一樣套用 `theme.qss()` 與
-`theme.palette()`**，否則它量到的是「Qt 預設外觀」——一個使用者不存在的畫面。
-`uitest_editing.py` 就這樣量了很久的錯高度，行為類的檢查剛好不受影響，
-所以一直沒人發現（2026-09-17）。
+第三條：**驗收工具自己也要跟 `main.py` 一樣套用 `theme.qss()`、
+`theme.palette()` 與 `theme.app_font()`**，否則它量到的是「Qt 預設外觀」——
+一個使用者不存在的畫面。2026-09-17 同一天踩到兩次：`uitest_editing.py`
+量了很久的錯高度（行為類的檢查剛好不受影響，所以一直沒人發現），
+`uitest_scale.audit_english_fits()` 第一版則因為還沒設字型，
+連清單的「•」都被判成放不下（330 個假警報）。
+
+第四條：**英文比中文長，中文放得下不代表英文放得下。**
+`QCheckBox` 既不換行也不截斷，放不下就直接切掉；不換行的 `QLabel`
+最小寬度就是整串文字，會把同列右邊的按鈕推出畫面。
+`tools/uitest_scale.audit_english_fits()` 兩種語言 × 三個視窗尺寸都掃，
+判準用 Qt 自己的 `sizeHint()`（自己算 QSS padding 一定會錯）。
 
 還有一條專屬於介面文字：**要翻譯的字串直接寫在 `tr("...")` 裡。**
 寫成 `tr(變數)` 的話 `tools/i18n_scan.py` 靜態掃不到，那一句會漏翻而且

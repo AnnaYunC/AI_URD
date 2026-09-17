@@ -19,7 +19,7 @@ from core import translate as tr_mod
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
-from .widgets.common import card, hline, label, spacer
+from .widgets.common import ElidedLabel, card, hline, label, spacer
 
 FORMATS = [
     ("html", "HTML", tr("自包含單檔，可直接寄信或用瀏覽器開啟"), True),
@@ -44,10 +44,20 @@ FORMATS = [
 # 主管看的是 URD 本身。預設全開的話，第一次匯出就會拿到一份夾滿引文與內部
 # 註記的檔案，然後每次都要記得手動取消三個勾 —— 預設值應該是最常用的那個。
 # 需要佐證時勾起來即可，資料一直都在。
+#
+# **名稱與說明分成兩欄，不要塞進 QCheckBox 的文字裡。** `QCheckBox` 不會
+# 自動換行也不會截斷 —— 放不下就是直接被切掉，而且不拋錯。中文的三行都很短
+# 所以看不出來；英文的「Include PRD handoff notes（…）」實測需要 725px，
+# 而左欄只有 272px（2026-09-17 量到）。說明整段消失，使用者根本不知道那個
+# 選項在做什麼。改用這一頁 FORMAT 清單早就在用的排法：勾選框帶短名稱，
+# 說明另起一個會換行的 QLabel。
 OPTIONS = [
-    ("evidence", tr("包含逐字稿佐證引文"), False),
-    ("appendix", tr("包含 Appendix（待確認 / 假設 / 名詞）"), False),
-    ("handoff", tr("包含 PRD 交接註記（寫在 Markdown 檔尾，需用文字編輯器開啟才看得到）"), False),
+    ("evidence", tr("包含逐字稿佐證引文"),
+     tr("每個欄位底下附上對得回原文的引文"), False),
+    ("appendix", tr("包含 Appendix"),
+     tr("待確認事項 / 假設 / 名詞定義"), False),
+    ("handoff", tr("包含 PRD 交接註記"),
+     tr("寫在 Markdown 檔尾，需用文字編輯器開啟才看得到"), False),
 ]
 
 
@@ -135,12 +145,19 @@ class ExportPage(QWidget):
 
         oc, ol = card()
         ol.addWidget(label("OPTIONS", "Overline"))
-        for key, name, default in OPTIONS:
+        for key, name, desc, default in OPTIONS:
             chk = QCheckBox(name)
             chk.setChecked(default)
+            chk.setToolTip(desc)
             chk.stateChanged.connect(self._refresh_preview)
             self.opts[key] = chk
             ol.addWidget(chk)
+            # 說明縮排對齊勾選框後面的文字，讀起來才是同一則
+            d = QLabel(desc)
+            d.setWordWrap(True)
+            d.setStyleSheet("color:%s; font-size:%dpx; margin-left:%dpx;"
+                            % (T.TEXT_3, T.FS_XS, T.sp(22)))
+            ol.addWidget(d)
         ll.addWidget(oc)
 
         # --- 語言 ---------------------------------------------------------
@@ -201,7 +218,14 @@ class ExportPage(QWidget):
         hl.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
         hl.addWidget(label("PREVIEW", "Overline"))
         hl.addStretch(1)
-        self.pv_tag = label(tr("樣式為簡化版，實際輸出以瀏覽器為準"), "Faint")
+        # **用 ElidedLabel，而且把會變動的那一半放在前面。**
+        # 這一列還有兩顆按鈕，而英文比中文長 —— 1280 寬時整串要 634px、
+        # 只有 528px，普通 QLabel 的最小寬度就是完整文字寬度，會把按鈕
+        # 擠出畫面（§8 那條 TopBar 的老坑）。截斷的是尾端那句靜態說明，
+        # 「正在預覽哪一版」永遠留得住，全文在 tooltip。
+        self.pv_tag = ElidedLabel("")
+        self.pv_tag.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
+        self.pv_tag.setText(tr("樣式為簡化版，實際輸出以瀏覽器為準"))
         hl.addWidget(self.pv_tag)
         self.btn_browser = QPushButton(tr("在瀏覽器中開啟"))
         self.btn_browser.setObjectName("Pill")

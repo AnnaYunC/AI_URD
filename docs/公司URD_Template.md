@@ -127,7 +127,7 @@ Describe other issues that users may be concerned about.
 
 | 項目 | Template | 改成 | 備註 |
 |---|---|---|---|
-| **Basic Information** | Requestor Name ／ Department ／ Date of Request | 補上 `Meta.department`，Upload 頁與四種匯出都有 | **`location`（廠區）保留**：這家公司是 HQ ＋ 四個海外廠，權限與範圍常常照廠區切，那是真實會用到的資料。我們本來就比 template 多帶東西（URD ID、Version、Status、來源對照），多一個廠區同理 |
+| **Basic Information** | Requestor Name ／ Department ／ Date of Request | 補上 `Meta.department`；**`location`（廠區）已於 2026-09-17 整個拿掉** | 原本想保留廠區：這家公司是 HQ ＋ 四個海外廠，權限與範圍常常照廠區切，那是真實會用到的資料。我們本來就比 template 多帶東西（URD ID、Version、Status、來源對照），多一個廠區同理 |
 | **User Roles 的欄位** | User Role ／ Description ／ Functions / Permissions ／ Notes | **`User Role` ／ `Group` ／ `Permission Levels` ／ `Notes`** | 使用者指定的版本：保留 `Group` 而不是 template 的 `Description`，**而且一種角色可以隸屬多個 group**（提示詞要求多值回陣列，分隔符由 `_punct()` 依文件語言決定）。`Headcount` 與 `Sites` 拿掉 —— 不在 template 裡、沒有任何程式讀它們、真實逐字稿也幾乎不會講。舊專案檔由 `schema._migrate_roles()` 對位搬過來，Headcount / Sites 併進 `Notes` 而不是丟掉 |
 | **Expected completion date** | Date & Reason（`2025/12/E，The new regulation takes effect.`）| 欄位仍是單一字串（與 template 的單一格一致），但**提示詞要求日期後面接理由**，表頭改成 `Expected (Date & Reason)`，清單那一欄從 78px 加寬到 150px | 沒有就留空。IT 要靠那個理由判斷時程是硬性的還是隨口說的 |
 

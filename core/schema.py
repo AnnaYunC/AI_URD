@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, fields as dataclass_fields
 from datetime import date
 from typing import Any, Dict, List, Optional
 
@@ -59,13 +59,6 @@ def priorities() -> List[str]:
         return list(PRIORITIES)
 PERMISSIONS = ["View", "Edit", "Approve", "Admin"]
 
-LOCATIONS = [
-    "HQ (Hsinchu)",
-    "USA (AZ)",
-    "Japan (JASM)",
-    "Germany (ESMC)",
-    "China (NJ)",
-]
 
 
 # --------------------------------------------------------------------------
@@ -693,13 +686,15 @@ class Meta:
     urd_id: str = ""
     title: str = ""
     requestor_name: str = ""
-    # 官方 template 的 Basic Information 要的是 Requestor Name / **Department**
-    # / Date of Request，而我們一直只有 location（廠區）。送件給 IT 時
-    # 「哪個部門開的需求」是分派與追蹤的鍵，廠區代替不了它。
-    # `location` 留著：這家公司是 HQ ＋ 四個海外廠，權限與範圍常常照廠區切，
-    # 那是真實會用到的資料，拿掉等於掉內容。
+    # 官方 template 的 Basic Information 只有 Requestor Name / Department /
+    # Date of Request。2026-09-17 使用者要求拿掉 `location`（廠區）——
+    # 它不在 template 裡，而「哪個部門開的需求」才是 IT 收到單子之後分派的鍵。
+    #
+    # **舊 `.urdproj` 裡還有 `location` 這個 key，一定要過濾掉**：
+    # `Meta(**d)` 對 dataclass 不認得的 key 會直接丟
+    # `TypeError: unexpected keyword argument`，也就是每一份既有的專案檔
+    # 都會打不開。見 `Meta.from_dict()`。
     department: str = ""
-    location: str = ""
     date: str = ""
     transcript_file: str = ""
     version: str = "0.1"
@@ -712,6 +707,18 @@ class Meta:
             self.urd_id = "URD-" + uuid.uuid4().hex[:8].upper()
         if not self.date:
             self.date = date.today().isoformat()
+
+    @staticmethod
+    def from_dict(d: dict) -> "Meta":
+        """**只收 Meta 認得的 key。**
+
+        `Meta(**d)` 對 dataclass 不認得的 key 會丟 `TypeError`，所以任何
+        欄位的刪除都會讓既有的 `.urdproj` 全部打不開 —— 2026-09-17 拿掉
+        `location` 時當場踩到。舊檔多帶幾個鍵是正常的（欄位會來會去），
+        載入端本來就該寬容。
+        """
+        names = {f.name for f in dataclass_fields(Meta)}
+        return Meta(**{k: v for k, v in (d or {}).items() if k in names})
 
 
 @dataclass
@@ -839,7 +846,7 @@ class URDDocument:
 
     @staticmethod
     def from_dict(d: dict) -> "URDDocument":
-        doc = URDDocument.blank(Meta(**d.get("meta", {})))
+        doc = URDDocument.blank(Meta.from_dict(d.get("meta", {})))
         for k, v in (d.get("fields") or {}).items():
             f = Field.from_dict(v)
             if k == "roles":

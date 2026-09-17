@@ -94,7 +94,8 @@ def run_pipeline(win: MainWindow) -> dict:
     """同步跑完 Mock pipeline，回傳 {"p": Project} 或 {"err": str}。"""
     worker = PipelineWorker(
         Meta(title="Offer 核准流程數位化", requestor_name="陳彥廷",
-             location="HQ (Hsinchu)", transcript_file="sample_transcript.txt"),
+             department="HR Digital Solutions",
+             transcript_file="sample_transcript.txt"),
         win.upload.transcript,
         MockProvider(delay=0))
 
@@ -133,7 +134,7 @@ def main() -> int:
     # --- Upload：填表 + 載入範例逐字稿 ---
     win.upload.in_name.setText("陳彥廷")
     win.upload.in_title.setText("Offer 核准流程數位化")
-    win.upload.in_loc.setCurrentIndex(0)
+    win.upload.in_dept.setText("HR Digital Solutions")
     win.upload._load_file(SAMPLE)
     shot(win, "02_upload_ready")
 

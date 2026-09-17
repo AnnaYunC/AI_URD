@@ -334,7 +334,8 @@ def run_pipeline(win):
     """同步跑完 Mock pipeline，回傳 Project 或 None。"""
     worker = PipelineWorker(
         Meta(title="Offer 核准流程數位化", requestor_name="陳彥廷",
-             location="HQ (Hsinchu)", transcript_file="sample_transcript.txt"),
+             department="HR Digital Solutions",
+             transcript_file="sample_transcript.txt"),
         win.upload.transcript, MockProvider(delay=0))
     win.processing.reset()
     win.stack.setCurrentIndex(PAGE_PROCESSING)

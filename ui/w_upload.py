@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (QComboBox, QDateEdit, QFileDialog, QFrame, QGridLay
 from core import attachment as att, lang, qa, transcript as tscript
 from core.glossary import Glossary
 from core.project import resource_path, user_config_dir
-from core.schema import LOCATIONS, Meta, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC
+from core.schema import Meta, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC
 from . import theme as T
 from .widgets.common import card, hline, label, spacer
 
@@ -182,15 +182,10 @@ class UploadPage(QWidget):
         grid.addWidget(label("Date", "Label"), 2, 0)
         grid.addWidget(self.in_date, 3, 0)
 
-        self.in_loc = QComboBox()
-        self.in_loc.addItems(LOCATIONS)
-        grid.addWidget(label("Location", "Label"), 2, 1)
-        grid.addWidget(self.in_loc, 3, 1)
-
         self.in_title = QLineEdit()
         self.in_title.setPlaceholderText(tr("例如：Offer 核准流程數位化"))
-        grid.addWidget(label("Project Title", "Label"), 4, 0)
-        grid.addWidget(self.in_title, 5, 0)
+        grid.addWidget(label("Project Title", "Label"), 2, 1)
+        grid.addWidget(self.in_title, 3, 1)
 
         # 輸出語言與逐字稿語言刻意分開：可能拿德文逐字稿產出英文 URD 給德國廠。
         # 上傳檔案後會依偵測結果自動建議，但使用者隨時可以改。
@@ -199,11 +194,11 @@ class UploadPage(QWidget):
             self.in_lang.addItem(l.label, l.code)
         self.in_lang.activated.connect(
             lambda _i: setattr(self, "_lang_touched", True))
-        grid.addWidget(label("Output Language", "Label"), 4, 1)
-        grid.addWidget(self.in_lang, 5, 1)
+        grid.addWidget(label("Output Language", "Label"), 4, 0)
+        grid.addWidget(self.in_lang, 5, 0)
         hint = label(tr("URD 內文的語言；逐字稿的引文一律保留原文"), "Faint")
         hint.setWordWrap(True)
-        grid.addWidget(hint, 6, 0, 1, 2)
+        grid.addWidget(hint, 5, 1)
 
         bl.addLayout(grid)
         bl.addWidget(spacer(T.S1))
@@ -713,7 +708,6 @@ class UploadPage(QWidget):
             title=self.in_title.text().strip() or "Untitled URD",
             requestor_name=self.in_name.text().strip(),
             department=self.in_dept.text().strip(),
-            location=self.in_loc.currentText(),
             date=self.in_date.date().toString("yyyy-MM-dd"),
             # 多份就全部列出來。匯出的「Source Transcript」是這份文件的出處，
             # 只印第一份等於少講了一半。

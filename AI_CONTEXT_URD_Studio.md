@@ -60,6 +60,39 @@ python main.py --provider tgenie --selftest
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
 
+### 2026-09-17：拿掉 Location，並把英文版面修到零裁切
+
+**Location 整個拿掉。** 它不在官方 template 的 Basic Information 裡，
+而「哪個部門開的需求」（Department）才是 IT 分派的鍵。
+
+> **刪 dataclass 欄位會讓既有的 `.urdproj` 全部打不開。**
+> `Meta(**d)` 對不認得的 key 會丟 `TypeError: unexpected keyword argument`，
+> 而舊檔裡就有 `location`。改動當下就踩到了。解法是新增 `Meta.from_dict()`
+> 只收認得的 key —— 載入端本來就該寬容，欄位會來會去是常態。
+> **日後再刪任何 Meta 欄位都不必再處理一次。**
+
+#### 英文比中文長，而那會讓東西被裁掉
+
+使用者要求「當個龜毛的使用者調整 UI/UX，英文字比中文長一些」。
+量下來（1920 / 1440 / 1280 三種視窗 × 中英文）有四處真的放不下：
+
+| 哪裡 | 症狀 | 修法 |
+|---|---|---|
+| **Export 的三個選項** | `QCheckBox` **既不換行也不截斷，放不下就是直接切掉**。英文的「Include PRD handoff notes（…）」需要 725px，左欄只有 272px —— **整段說明消失**，使用者根本不知道那個選項在做什麼 | 改用這一頁 FORMAT 清單早就在用的排法：勾選框帶短名稱，說明另起一個會換行的 QLabel |
+| **章節副標**（Appendix 那句） | 不換行的 QLabel 最小寬度就是整串文字（584px 擠在 481px 裡），會被裁或逼出水平捲軸，破壞 §6.9 的「換章節不位移」 | `setWordWrap(True)` |
+| **Upload 的 TRANSCRIPT 標題** | 英文譯文 427px，那一列只有 392px | 縮短英文譯文（353px）|
+| **Export 預覽的「正在預覽：X」** | 1280 時整串 634px、只有 528px，會把同列兩顆按鈕推出畫面 | 改用 `ElidedLabel`，**會變動的那一半放在前面**，截掉的是尾端的靜態說明，全文在 tooltip |
+
+**防線**：`tools/uitest_scale.audit_english_fits()` —— **兩種語言 × 三個視窗
+尺寸**掃過每一個 QLabel / QPushButton / QCheckBox。判準用 Qt 自己的
+`sizeHint()`，不要自己算 padding（第一版自己估，把 Ghost 按鈕誤判成放不下）。
+負向控制：把說明塞回 QCheckBox 的文字裡，它會叫出 18 處。
+
+**順帶又踩到同一個坑**：`uitest_scale.main()` 到那一步還沒設字型與全域 QSS，
+所以新檢查第一次跑量到的是「Qt 預設外觀」，連清單的「•」都被判成放不下
+（330 個假警報）。**驗收工具一定要跟 `main.py` 一樣打扮** —— 這已經是這一天
+第二次（`uitest_editing` 是第一次），所以寫進 `CLAUDE.md` 的第三條地雷。
+
 ### 2026-09-17：對齊公司官方 URD template
 
 使用者提供了官方 template 的原文，存成 `docs/公司URD_Template.md`（權威來源，

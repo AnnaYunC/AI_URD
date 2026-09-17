@@ -1998,6 +1998,12 @@ class URDTab(QWidget):
         head.addWidget(h)
         if spec.subtitle:
             s = QLabel(tr(spec.subtitle))
+            # **一定要 wordWrap。** 不換行的 QLabel 最小寬度就是整串文字，
+            # 而英文的副標比中文長得多（Appendix 那句實測 584px 擠在 481px
+            # 的欄裡）—— 不是被裁掉就是把欄撐寬逼出水平捲軸，兩種都會破壞
+            # §6.9 的「換章節時版面不位移」。副標是內容不是 chrome，
+            # 所以換行是對的，截斷不是。
+            s.setWordWrap(True)
             s.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
             head.addWidget(s)
         # 分頁器擺在標題那一列的右端 —— 它是導覽不是內容，不值得自己佔一列

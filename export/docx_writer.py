@@ -279,8 +279,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
 
     from core import lang as _lang
     meta_rows = [["URD ID", m.urd_id], ["Requestor", m.requestor_name],
-                 ["Department", m.department],
-                 ["Location", m.location], ["Date", m.date],
+                 ["Department", m.department], ["Date", m.date],
                  ["Version", m.version], ["Status", m.status]]
     meta_rows += [[k, v or "—"] for k, v in _render.source_rows(doc_model)]
     if getattr(m, "source_lang", ""):
@@ -452,7 +451,7 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
     _para(d, LBL(doc_model, "qa_howto"), size=9, color=C_MUTED)
     src = (LBL(doc_model, "list_sep").join(s.title for s in doc_model.sources)
            or m.transcript_file)
-    _para(d, LBL(doc_model, "source_line") % (src, m.location, m.date),
+    _para(d, LBL(doc_model, "source_line") % (src, m.department or "—", m.date),
           size=9, color=C_FAINT)
 
     groups = _render.qa_sheet_groups(doc_model)

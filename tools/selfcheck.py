@@ -932,6 +932,13 @@ CHECKS = [
      "完成日要帶理由（template 的 Date & Reason）"),
     ("export/render.py", "Expected (Date & Reason)",
      "匯出的表頭講出那一欄要日期與理由"),
+    ("core/schema.py", "def from_dict(d: dict) -> \"Meta\"",
+     "Meta 載入時過濾不認得的 key（刪欄位不會讓舊檔打不開）"),
+    ("tools/uitest_scale.py", "def audit_english_fits",
+     "有工具在守「英文比中文長，東西會被裁掉」"),
+    ("ui/w_export.py", "chk.setToolTip(desc)",
+     "匯出選項的說明另起一個會換行的標籤（QCheckBox 不會換行）"),
+    ("ui/tab_urd.py", "s.setWordWrap(True)", "章節副標會換行"),
 ]
 
 

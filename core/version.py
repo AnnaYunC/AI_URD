@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-17.23"
+BUILD = "2026-09-17.24"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "對齊官方 template：User Roles 四欄（Group 可多值）、Basic Info 補 Department、完成日要帶理由"
+BUILD_NOTE = "拿掉 Location；英文介面的版面修到零裁切（Export 選項的說明以前整段被切掉）"
 
 
 def git_head() -> str:
