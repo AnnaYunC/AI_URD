@@ -360,9 +360,20 @@ class ExportPage(QWidget):
             lines.append(tr("…另外還有 %d 段") % (len(self._offlang) - 20))
         lines += ["",
                   tr("佐證引文不列在這裡：引文必須保留受訪者的原話，"
-                     "中文引文出現在英文 URD 裡是正確的。"),
-                  tr("要修的話有兩條路：在工作台直接改掉那幾段，"
-                     "或用上面的翻譯功能產一份完整的目標語言版本。")]
+                     "中文引文出現在英文 URD 裡是正確的。")]
+        # **不同來源的段落，修法不一樣，不可以給一句籠統的建議。**
+        # URD 欄位在工作台改得動；`analysis.*`（Quality Score 的總結、
+        # SUGGESTIONS、追問題目）是唯讀的，只能重跑。而翻譯功能也救不了
+        # 這一份 —— 它翻的是「這份文件還沒有的那個語言」，canonical 已經是
+        # 英文的話，按下去只會得到一份中文版。
+        doc_paths = [p for p, _t in self._offlang if not p.startswith("analysis.")]
+        ana_paths = [p for p, _t in self._offlang if p.startswith("analysis.")]
+        if doc_paths:
+            lines.append(tr("URD 欄位（%d 段）可以在工作台直接改掉。") % len(doc_paths))
+        if ana_paths:
+            lines.append(tr("AI Analysis 的內容（%d 段）是唯讀的，改不了 —— "
+                            "那是 AI 沒有照輸出語言寫。重跑一次分析通常就會正常。")
+                         % len(ana_paths))
         QMessageBox.information(self, tr("不是目標語言的段落"), "\n".join(lines))
 
     def _show_pending(self):

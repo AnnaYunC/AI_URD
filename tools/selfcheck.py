@@ -939,6 +939,16 @@ CHECKS = [
     ("ui/w_export.py", "chk.setToolTip(desc)",
      "匯出選項的說明另起一個會換行的標籤（QCheckBox 不會換行）"),
     ("ui/tab_urd.py", "s.setWordWrap(True)", "章節副標會換行"),
+
+    # --- 2026-09-17 第三批 ---
+    ("ai/prompts/p4_review.md", "`suggestions[].title` 與 `suggestions[].detail`",
+     "P4 的語言規則逐項點名它自己的輸出（不是含糊的「URD 內文」）"),
+    ("ui/theme.py", "FONT_MONO_HTML",
+     "有一份給 HTML style 屬性用的等寬字型（雙引號會提早結束屬性）"),
+    ("ui/tab_transcript.py", "def _gutter_span",
+     "行號欄的字型寫在 span 上（Qt 會把 td 上的 font-family 丟掉）"),
+    ("ui/w_export.py", "是唯讀的，改不了",
+     "語言不符的段落分成「改得動」與「只能重跑」兩類"),
 ]
 
 

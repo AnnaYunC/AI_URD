@@ -95,11 +95,26 @@
 編出來的假設或定義會被使用者當成真的，比留白有害得多。
 
 【輸出語言（務必遵守）】
-- URD 的**敘述內文**一律使用「{output_lang}」撰寫。
+
+**你在這一步寫的每一段文字都要用「{output_lang}」，逐項列出來免得誤會：**
+
+- `summary`
+- `suggestions[].title` 與 `suggestions[].detail`
+- `strategy[].question` 與 `strategy[].rationale`
+- `open_questions` 的每一則
+- `assumptions` 的每一則
+- `glossary` 的**定義**那一欄（術語本身維持原樣，那是系統名或代號）
+
+> 這一段以前寫的是「URD 的**敘述內文**一律使用…」，而你在這一步產出的
+> 並不是 URD 的內文，是**對那份 URD 的評語與追問**。2026-09-17 公司實測
+> 因此收到一份 `output_lang=en` 的 URD，主文全是英文、Quality Score 的
+> 總結與 SUGGESTIONS 整段是中文。所以改成逐項點名。
+
 - Section 與欄位標題維持英文原樣，不要翻譯。
 - **`evidence` 的 `quote` 必須照抄逐字稿原文，絕對不可翻譯。**
   逐字稿是什麼語言，quote 就是什麼語言。翻譯過的引文無法對回原文，
   會讓整份文件失去追溯能力。
+- 受訪者的名字、系統名（SSP、OETC、SAP）、職稱代號（DD）維持原樣。
 
 {contract}
 

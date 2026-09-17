@@ -20,6 +20,25 @@ def _esc(s: str) -> str:
     return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
+# 行號欄的寬度。`T1-0001` 與 `00:00:19` 兩行各自要放得下（實測 mono@11
+# 分別是 42px 與 48px），再加上右邊 10px 的 padding。
+GUTTER_W = 68
+
+
+def _gutter_span(text: str) -> str:
+    """行號欄的一段文字。**字型一定要寫在 `<span>` 上，不能寫在 `<td>` 上。**
+
+    QTextBrowser 只吃 Qt rich text 支援的那一小塊 CSS，而它會把 `<td>` 上的
+    `font-family` / `font-size` / `white-space` **靜默丟掉**（2026-09-17 dump
+    產生的 HTML 確認：td 只剩下 padding，span 只剩下 color）。後果是行號用
+    預設的 14px 比例字型渲染 —— `T1-0001` 從 42px 變成 54px，欄寬放不下，
+    Qt 就在**連字號**處斷行，畫面上看到的是 `T1-` 跟 `0001` 拆成兩行。
+    使用者回報的正是這個（加上時間碼之後才撐爆）。
+    """
+    return ('<span style="font-family:%s; font-size:%dpx; color:%s;">%s</span>'
+            % (T.FONT_MONO_HTML, T.FS_XS, T.TEXT_3, text))
+
+
 class TranscriptTab(QWidget):
     """這一次執行用到的**每一份**正典文字，照來源依序排在同一個捲動區裡。
 
@@ -152,16 +171,15 @@ class TranscriptTab(QWidget):
                 # 只在時間變動時印，同一個 cue 的續行不重複。
                 stamp = ""
                 if ln.ts and ln.ts != prev_ts:
-                    stamp = ('<br><span style="color:%s;">%s</span>'
-                             % (T.TEXT_3, _esc(ln.ts)))
+                    stamp = "<br>" + _gutter_span(_esc(ln.ts))
                 prev_ts = ln.ts or prev_ts
                 rows.append(
-                    '<tr id="%s"><td width="58" style="padding:5px 10px 5px 0; color:%s; '
-                    'font-family:%s; font-size:%dpx; vertical-align:top; white-space:nowrap;">'
+                    '<tr id="%s"><td width="%d" style="padding:5px 10px 5px 0; '
+                    'vertical-align:top;">'
                     '<a name="%s">%s</a>%s</td>'
                     '<td width="100%%" style="padding:5px 10px; %s %s color:%s; font-size:%dpx; '
                     'line-height:170%%;">%s%s</td></tr>'
-                    % (ln.ref, T.TEXT_3, T.FONT_MONO, T.FS_XS, ln.ref, ln.ref, stamp,
+                    % (ln.ref, GUTTER_W, ln.ref, _gutter_span(ln.ref), stamp,
                        bar, bg, T.TEXT, T.FS_MD, speaker, _esc(ln.text)))
         html = ('<table cellspacing="0" cellpadding="0" width="100%%">%s</table>'
                 % "".join(rows))

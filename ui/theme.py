@@ -214,6 +214,13 @@ def apply_scale(factor: float) -> float:
 # 後面幾個留著是給沒有正黑體的環境（macOS 的 PingFang、Linux 的 Noto）。
 FONT_UI = '"Microsoft JhengHei", "Noto Sans TC", "PingFang TC", sans-serif'
 FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
+# **給 HTML 的 `style="…"` 屬性用的版本。** 上面那個字串裡有雙引號，
+# 塞進雙引號界定的 HTML 屬性會把屬性提早結束掉，Qt 於是把整條宣告丟掉 ——
+# 不報錯，只是字型悄悄變回預設的比例字型。2026-09-17 才發現逐字稿的行號欄
+# **從來沒有真的是等寬字**：`T1-0001` 用 14px 比例字型渲染是 54px，
+# 欄寬放不下就在連字號處斷行，畫面上看到 `T1-` 與 `0001` 拆成兩行。
+# 單引號在雙引號屬性裡是合法的，QSS 也照樣吃。
+FONT_MONO_HTML = "'Cascadia Mono', 'Consolas', 'Noto Sans Mono', monospace"
 # 跟 FONT_UI 同一份候選清單，給 QFont.setFamilies() 用（見 app_font()）。
 FONT_UI_FAMILIES = ["Microsoft JhengHei", "Noto Sans TC", "PingFang TC", "Noto Sans CJK TC"]
 
