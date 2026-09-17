@@ -33,12 +33,17 @@ from PyQt5.QtWidgets import (QComboBox, QHBoxLayout, QListView, QSizePolicy,
                              QWidget)
 
 from core import priority as pri
+from core.i18n import tr
 
 from .. import theme as T
 from .common import Pill
 
 # 清單最後一項：明確的「我要自己打」入口。
 CUSTOM_ITEM = "自訂…"
+# **靠 itemData 認它，不要比對顯示文字。** 詞彙跟著文件語言、這一項跟著
+# 介面語系，兩邊各自會變 —— 用文字比對的話，只要有一邊翻譯了，
+# 「選了自訂…卻直接 commit 成一個叫『Custom…』的優先級」就會靜默發生。
+CUSTOM_ROLE = "__urd_custom__"
 
 
 class PriorityEditor(QWidget):
@@ -70,7 +75,7 @@ class PriorityEditor(QWidget):
         lay.setSpacing(T.S1)
 
         self._pill = Pill.priority(self._shown(self._label), self._rank)
-        self._custom = Pill.plain("自訂")
+        self._custom = Pill.plain(tr("自訂"))
         self._combo: QComboBox = self._build_combo()
 
         lay.addWidget(self._pill, 0, Qt.AlignVCenter)
@@ -81,7 +86,7 @@ class PriorityEditor(QWidget):
 
         if editable:
             self.setCursor(Qt.PointingHandCursor)
-            self._pill.setToolTip("點一下修改優先級")
+            self._pill.setToolTip(tr("點一下修改優先級"))
         self._show_read_only()
 
     def _shown(self, label: str) -> str:
@@ -115,7 +120,9 @@ class PriorityEditor(QWidget):
         # 清單管 —— 使用者於是打不出詞彙表以外的值（2026-09-02 回報
         # 「之前可以編輯自訂，現在不行了」）。
         # 給一個明確的入口：選它就關掉清單、把游標放進輸入框、全選現有文字。
-        cb.addItem(CUSTOM_ITEM)
+        # 字串直接寫在 tr() 裡（而不是 tr(CUSTOM_ITEM)），
+        # 否則 tools/i18n_scan.py 靜態掃不到它，這一項會漏翻而且沒有人會發現。
+        cb.addItem(tr("自訂…"), CUSTOM_ROLE)
         # **不要寫死一個比容器還大的最小寬度。** 實測這一格只有 107px，
         # 舊的 `setMinimumWidth(120)` 讓下拉右邊那 21px（正好是箭頭）被裁掉，
         # 使用者按不到箭頭 —— 症狀就是「跑版而且打不開清單」。
@@ -170,7 +177,7 @@ class PriorityEditor(QWidget):
         return cb
 
     def _on_activated(self, index: int):
-        if self._combo.itemText(index) == CUSTOM_ITEM:
+        if self._combo.itemData(index) == CUSTOM_ROLE:
             # 不 commit：使用者才剛說「我要自己打」。
             self._defer(self._start_custom)
             return
@@ -239,7 +246,13 @@ class PriorityEditor(QWidget):
             return
         self._pill.hide()
         self._custom.hide()
-        self._combo.setCurrentText(self._label)
+        # **一定要用顯示文字，不能用 canonical label。** 清單的每一項都是
+        # `_shown()` 出來的（英文文件是 `Must Have`），輸入框若填 canonical
+        # 的「必要」，使用者按下編輯之後看到的就是「輸入框寫中文、浮在上面的
+        # 清單寫英文」—— 2026-09-17 回報的正是這個畫面。
+        # 收下之後 `normalize()` 會透過 aliases 把 `Must Have` 對回「必要」，
+        # 所以存起來的值仍然是 canonical，這裡只動顯示。
+        self._combo.setCurrentText(self._shown(self._label))
         self._combo.show()
         self._combo.setFocus()
         self._combo.lineEdit().selectAll()

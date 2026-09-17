@@ -52,7 +52,11 @@ class ProcessingPage(QWidget):
 
     def __init__(self, parent=None):
         # 先建立進度層的狀態，_build() 與 reset() 都會用到。
-        self._steps = [{"title": t, "desc": d, "state": "idle", "note": "",
+        # **`STEPS` 的說明是中文原文，一律在這裡過 `tr()`。** 它定義在
+        # `ai/engine.py`（非 UI 層，不該在模組層級求值翻譯），而 PIPELINE
+        # 清單與 ACTIVITY 的進度層都是使用者讀的介面文字 —— 不翻的話，
+        # 英文介面底下這八行永遠是中文（2026-09-17 回報）。
+        self._steps = [{"title": t, "desc": tr(d), "state": "idle", "note": "",
                         "done": 0, "total": 0} for t, d in STEPS]
         self._notices = 0
         super().__init__(parent)
@@ -81,7 +85,7 @@ class ProcessingPage(QWidget):
         rl.addWidget(label("PIPELINE", "Overline"))
         rl.addWidget(spacer(T.S2))
         for i, (title, desc) in enumerate(STEPS):
-            row = StepRow(i, title, desc)
+            row = StepRow(i, title, tr(desc))
             self.rows.append(row)
             rl.addWidget(row)
         rl.addStretch(1)
@@ -211,8 +215,11 @@ class ProcessingPage(QWidget):
         # 執行紀錄（runs）寫在 %LOCALAPPDATA%\URD Studio\，不在程式目錄
         # （鐵則 8）。log 裡印了絕對路徑，但使用者要的是「按一下打開」——
         # 2026-09-02 回報「沒有 runs 資料夾」，其實只是找錯地方。
+        # **與 Cancel 同一種形狀。** 兩顆都是這一列的次要動作，一顆做成
+        # Pill（23px）、另一顆是預設按鈕（30px）並排就是一高一矮 ——
+        # 與 Upload 那一列同一個毛病。唯一該比別人大的是 Primary
+        # （Open URD），那是刻意的層級，不是不一致。
         self.btn_runs = QPushButton(tr("開啟執行紀錄"))
-        self.btn_runs.setObjectName("Pill")
         self.btn_runs.setToolTip(tr("這一次執行的 prompt 與 response 都在裡面。\n"
                                     "它不在程式目錄，而在你的個人資料夾底下。"))
         self.btn_runs.clicked.connect(self._open_runs)
@@ -301,7 +308,7 @@ class ProcessingPage(QWidget):
             r.note.setText("")
         self.log.clear()
         # 進度層的狀態與步驟列表同源，reset 時一起歸零。
-        self._steps = [{"title": t, "desc": d, "state": "idle", "note": "",
+        self._steps = [{"title": t, "desc": tr(d), "state": "idle", "note": "",
                         "done": 0, "total": 0} for t, d in STEPS]
         self._notices = 0
         self._render_narrative()

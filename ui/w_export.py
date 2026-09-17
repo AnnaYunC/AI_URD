@@ -134,6 +134,16 @@ class ExportPage(QWidget):
         # 所以它放在匯出這裡，而不是做成「再跑一次分析」。
         lc, lcl = card()
         lcl.addWidget(label("LANGUAGE", "Overline"))
+        # **翻譯的範圍要寫在畫面上。** 2026-09-17 使用者直接問「翻譯是針對
+        # URD Template 還是內容，還是逐字稿？」—— 那是一個必須在按下按鈕
+        # **之前**就回答的問題：翻完才發現範圍不對，等於白花一次 AI 呼叫，
+        # 而且會讓人懷疑那份英文檔到底能不能拿去用。
+        self.lb_scope = label(
+            tr("翻譯的是這份 URD 的內容（含 Appendix）與版面標籤。\n"
+               "逐字稿分頁與佐證引文一律保留原文：翻過的引文對不回逐字稿，"
+               "就不能當佐證。"), "Faint")
+        self.lb_scope.setWordWrap(True)
+        lcl.addWidget(self.lb_scope)
         self.lang_combo = QComboBox()
         self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
         lcl.addWidget(self.lang_combo)
@@ -315,6 +325,16 @@ class ExportPage(QWidget):
         cur = str(getattr(self.project.doc.meta, "output_lang", "") or "")
         return "zh-TW" if cur.lower().startswith("en") else "en"
 
+    @staticmethod
+    def _lang_name(code: str) -> str:
+        """語言的顯示名稱。**不要把語言代碼印給使用者看。**
+
+        舊版下拉印的是 `zh-TW（翻譯）`、`en（翻譯）`。那是我們內部的鍵，
+        對一位 HR 而言它既不是「中文」也不是「英文」，只是一串代號 ——
+        於是「要切回原文」這件事，得先看懂一個代號才做得到。
+        """
+        return tr("繁體中文") if str(code or "").lower().startswith("zh") else tr("英文")
+
     def refresh_languages(self):
         """語言下拉與狀態文字。canonical 永遠在第一個。"""
         if not self.project:
@@ -323,9 +343,10 @@ class ExportPage(QWidget):
         keep = self.lang
         self.lang_combo.blockSignals(True)
         self.lang_combo.clear()
-        self.lang_combo.addItem(tr("原文（%s）") % (doc.meta.output_lang or "—"), "")
+        self.lang_combo.addItem(
+            tr("原文（%s）") % self._lang_name(doc.meta.output_lang), "")
         for code in sorted(doc.translations):
-            self.lang_combo.addItem(tr("%s（翻譯）") % code, code)
+            self.lang_combo.addItem(tr("%s翻譯") % self._lang_name(code), code)
         idx = max(0, self.lang_combo.findData(keep))
         self.lang_combo.setCurrentIndex(idx)
         self.lang = self.lang_combo.currentData() or ""
@@ -334,28 +355,79 @@ class ExportPage(QWidget):
         # **方向由 canonical 決定。** 中文訪談要英文版、ESMC 的英文訪談要
         # 中文版，兩邊都是同一件事 —— 翻成「這份文件還沒有的那個語言」。
         tgt = self._target_lang()
-        done = tgt in doc.translations
-        name = tr("繁體中文") if str(tgt).startswith("zh") else tr("英文")
-        self.btn_translate.setText(
-            (tr("重新翻譯成%s") if done else tr("翻譯成%s")) % name)
+        name = self._lang_name(tgt)
+        if tgt not in doc.translations:
+            self.btn_translate.setText(tr("翻譯成%s") % name)
+        else:
+            # **已經翻過的時候，按鈕要講「為什麼還要再按」。**
+            # 舊版一律寫「重新翻譯成繁體中文」，使用者看了問「意思為？」
+            # （2026-09-17）—— 那句話只說了動作，沒說時機。真正的時機有兩個：
+            # 翻完之後又改了 URD（段落過期），或第一次沒翻完。
+            st = tr_mod.status(doc, tgt)
+            n_redo = len(st["missing"]) + len(st["stale"])
+            if n_redo:
+                self.btn_translate.setText(
+                    tr("更新%s翻譯（%d 段待補）") % (name, n_redo))
+            else:
+                self.btn_translate.setText(tr("重新翻譯成%s") % name)
+        self.btn_translate.setToolTip(self._translate_tip(tgt, name))
         self.lb_lang.setText(self._lang_note())
+        self._refresh_preview_tag()
+
+    def _translate_tip(self, tgt: str, name: str) -> str:
+        if tgt not in (self.project.doc.translations if self.project else {}):
+            return tr("呼叫 AI 把這份 URD 翻成%s，產生一個可以切換的視圖。\n"
+                      "原文不會被覆蓋。") % name
+        return tr("%s版已經產好了，在上面的下拉可以切換檢視。\n"
+                  "只有在翻譯之後又改了 URD、或有段落沒翻到時，才需要再按一次。")\
+            % name
 
     def _lang_note(self) -> str:
         if not self.project:
             return ""
         doc = self.project.doc
         if not self.lang:
-            return tr("目前匯出的是原文。")
+            if doc.translations:
+                # **「怎麼切回去」要在切走之前就講。** 使用者回報「翻譯後
+                # 就不能切換看原文」—— 切換鍵一直都在，但翻完會自動跳到譯文，
+                # 而畫面上沒有任何一句話說那個下拉可以切回來。
+                return tr("目前預覽與匯出的是原文（%s）。"
+                          "用上面的下拉可以切換到翻譯版本。") \
+                    % self._lang_name(doc.meta.output_lang)
+            return tr("目前預覽與匯出的是原文（%s）。") \
+                % self._lang_name(doc.meta.output_lang)
         st = tr_mod.status(doc, self.lang)
+        head = tr("目前預覽與匯出的是%s翻譯。選「原文」可以切回去。") \
+            % self._lang_name(self.lang)
         if st["missing"] or st["stale"]:
-            return tr("這個語言還不完整：%d 段沒有翻到、%d 段在翻譯後被改過。"
-                      "這些段落會保留原文。") % (len(st["missing"]), len(st["stale"]))
-        return tr("引文保留受訪者的原話，未翻譯 —— 翻過的引文對不回逐字稿，"
-                  "就不能當佐證。")
+            return head + "\n" + tr(
+                "這個語言還不完整：%d 段沒有翻到、%d 段在翻譯後被改過。"
+                "這些段落會保留原文。") % (len(st["missing"]), len(st["stale"]))
+        return head + "\n" + tr("引文保留受訪者的原話，未翻譯 —— "
+                                "翻過的引文對不回逐字稿，就不能當佐證。")
+
+    def _refresh_preview_tag(self):
+        """預覽標題列要講出「現在看的是哪一版」。
+
+        語言下拉在左欄、預覽在右欄，而使用者的眼睛在預覽上。狀態只寫在
+        左欄的話，翻完自動跳過去之後，右欄就只是「內容忽然變英文了」，
+        沒有任何東西指回那顆可以切回來的下拉。
+        """
+        base = tr("樣式為簡化版，實際輸出以瀏覽器為準")
+        if not self.project:
+            self.pv_tag.setText(base)
+            return
+        if self.lang:
+            who = tr("%s翻譯") % self._lang_name(self.lang)
+        else:
+            who = tr("原文（%s）") % self._lang_name(
+                self.project.doc.meta.output_lang)
+        self.pv_tag.setText("%s　·　%s" % (tr("正在預覽：%s") % who, base))
 
     def _on_lang_changed(self):
         self.lang = self.lang_combo.currentData() or ""
         self.lb_lang.setText(self._lang_note())
+        self._refresh_preview_tag()
         self._refresh_preview()
 
     def _kw(self) -> dict:

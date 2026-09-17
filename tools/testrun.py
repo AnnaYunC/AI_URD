@@ -48,6 +48,11 @@ STEPS = [
     ("compileall", [sys.executable, "-m", "compileall", "-q",
                     "core", "ai", "ui", "export", "tools", "main.py"]),
     ("selfcheck", [sys.executable, "tools/selfcheck.py"]),
+    # **翻譯覆蓋率要進這一套，不能只靠人記得去跑。**
+    # 翻譯檔用中文原文當 key，所以少一條翻譯的症狀是「英文介面底下那一句
+    # 變回中文」—— 不拋錯、截圖看不出來（離屏沒有字型），使用者是唯一會
+    # 發現的人。2026-09-17 回報的第一項就是這樣累積出來的。
+    ("i18n_scan", [sys.executable, "tools/i18n_scan.py"]),
     ("import", [sys.executable, "-c",
                 "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"]),
 ]

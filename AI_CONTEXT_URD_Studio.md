@@ -60,6 +60,52 @@ python main.py --provider tgenie --selftest
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
 
+### 2026-09-17：英文介面的六項回報
+
+使用者實際切到英文介面走一遍，回報六項。四項是 bug，兩項是提問 ——
+而**那兩個提問本身就是 bug**：使用者得開口問，代表畫面沒講清楚。
+
+| 回報 | 一句話根因 |
+|---|---|
+| 英文介面裡 pipeline／activity／AI Analysis 的 ⓘ／URD Appendix 還是中文 | 那些字串存在**資料結構**裡（`STEPS`、`SectionSpec.subtitle`、`FieldSpec.hint`、`QUALITY_SUBSCORES`、`SUBSCORE_HELP`、面向詞彙表），不是寫在 `tr()` 裡，所以 `i18n_scan` 掃不到它們，一直理直氣壯地印「全部翻好了」 |
+| 首頁兩顆按鈕大小不同，英文版特別明顯 | 同一列一顆 `Pill`（padding 4/12、FS_SM）、一顆 `Ghost`（padding 6/10、FS_MD）。中文兩顆都五個字看不太出來，英文長度一拉開就很刺眼 |
+| 英文版 Priority 顯示 `MUST HAVE`，一點下去編輯卻變中文，上面又浮一個英文清單 | `_show_editor()` 把 canonical label（「必要」）填進輸入框，而清單是 `_shown()` 出來的英文 —— 同一顆控制項同時講兩種語言 |
+| 翻譯到底翻什麼？template？內容？逐字稿？ | 畫面從來沒說。範圍現在寫在 LANGUAGE 卡片上，按下去之前就讀得到 |
+| 翻譯後切不回原文 | 切換鍵一直都在（Export 的 LANGUAGE 下拉），但翻完會**自動跳到譯文**，而畫面上沒有任何一句話說那個下拉可以切回來；下拉印的還是 `en（翻譯）` 這種語言代碼 |
+| 「重新翻成中文」是什麼意思？ | 那句話只說了動作，沒說時機。真正的時機有兩個：翻完之後又改了 URD，或第一次沒翻完 |
+
+**兩條軸的分界在這一輪講清楚了**，改動時照它判斷：
+
+| 這段文字 | 跟著誰 | 例子 |
+|---|---|---|
+| 我們寫給操作者看的 | **介面語系**（`tr()`） | 步驟說明、章節副標、欄位說明、ⓘ、面向名稱與說明、按鈕 |
+| 會被匯出、會被寄出去的 | **文件語言**（`Meta.output_lang`） | 優先級詞彙、`export/labels.py`、追問表裡的面向名稱 |
+
+所以 `core/aspect.py` 同時有 `label()`（文件語言）與 `hint()`（介面語系）——
+**兩者的軸不同，不要合併**；`config/aspect_scheme.json` 的 `label_en` 與
+`hint_en` 也是這個道理。
+
+順帶修掉兩個沒人回報的洞：
+
+* **Processing 頁腳的「開啟執行紀錄」比旁邊的 Cancel 矮 7px** —— 與首頁同一個毛病。
+  唯一可以比別人大的是 Primary，那是刻意的層級。
+* **`tools/uitest_editing.py` 從來沒有套用全域 QSS 與調色盤**，所以它量到的
+  按鈕高度是「Qt 預設外觀」，不是使用者看到的畫面。行為類的檢查不受影響，
+  所以一直沒人發現 —— 但只要有一條檢查開始量幾何，它量到的就是一個不存在
+  的畫面。現在它跟 `main.py` 一樣打扮。
+
+**防線**（每一條都做過負向控制）：
+
+* `tools/i18n_scan.py` 新增 `data_keys()`：把「存在資料結構裡、顯示時才翻譯」
+  的字串一起掃進來，並認得 `ai/engine.py` 的 `ui_text`（那裡的 `tr` 已經是
+  `core.transcript`）。**而且它進了 `tools/testrun.py`** —— 少一條翻譯的症狀是
+  「英文介面底下那一句變回中文」，不拋錯、離屏截圖也看不出來（那邊沒有字型），
+  使用者是唯一會發現的人。
+* `tools/uitest_priority.py` 的 `audit_edit_language()`：同一顆控制項不可以
+  講兩種語言，而且 `value()` 永遠是 canonical。
+* `tools/uitest_editing.py` 的 `test_button_rows_line_up()`：同一列的次要按鈕
+  必須等高（Primary 除外）。
+
 ### 2026-09-15：Emma 的 25 項、翻譯視圖、檔案位置
 
 這一輪的起點是 Emma 對英文版 URD 的 25 項回報。逐項分類之後，**20 項有對應

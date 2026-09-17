@@ -103,6 +103,39 @@ def test_no_dead_buttons(win, app):
     check(not dead, "每一顆按鈕都有接線", "沒接線的：%s" % "、".join(dead[:6]))
 
 
+def test_button_rows_line_up(win, app):
+    """**同一列裡的次要按鈕必須一樣高。**
+
+    唯一可以比別人大的是 Primary —— 那是刻意的層級（「這顆才是主要動作」）。
+    除此之外，同一列出現兩種高度就只是不一致：使用者讀到的不是「這顆比較
+    重要」，是「這個畫面沒做好」。
+
+    2026-09-17 回報「首頁 import data 的兩個 button 大小不同，特別發現在
+    英文版本」。根因是那一列一顆用 `Pill`（padding 4/12、字級 FS_SM）、
+    另一顆用 `Ghost`（padding 6/10、字級 FS_MD）。中文兩顆都是五個字，
+    寬度接近所以不明顯；換成英文長度一拉開就很刺眼 —— 這也是為什麼
+    這一條要用**幾何**去量，不是靠看截圖（離屏截圖沒有字型）。
+    """
+    print("\n[同一列的次要按鈕要等高]")
+    from PyQt5.QtWidgets import QHBoxLayout
+    bad = []
+    pages = [win.tab_urd, win.tab_analysis, win.tab_export,
+             win.tab_transcript, win.processing, win.upload]
+    for page in pages:
+        for lay in page.findChildren(QHBoxLayout):
+            btns = [lay.itemAt(i).widget() for i in range(lay.count())
+                    if isinstance(lay.itemAt(i).widget(), QPushButton)]
+            minor = [b for b in btns if b.objectName() != "Primary"]
+            if len(minor) < 2:
+                continue
+            hs = {b.sizeHint().height() for b in minor}
+            if len(hs) > 1:
+                bad.append("%s：%s 高度 %s"
+                           % (type(page).__name__,
+                              [b.text()[:14] for b in minor], sorted(hs)))
+    check(not bad, "同一列的次要按鈕等高", "；".join(bad[:4]))
+
+
 def test_table_rows(app):
     """URD 的表格欄位（User Roles / Business KPI / Glossary）要增得了列。
 
@@ -999,6 +1032,17 @@ def test_filename(project):
 
 def main() -> int:
     app = QApplication(sys.argv[:1])
+    # **要跟 main.py 一樣打扮。** 這支以前只建了 QApplication 就開始量東西，
+    # 於是量到的是「沒有套用全域 QSS 的 Qt 預設外觀」—— Pill 沒有它的
+    # padding 與字級，按鈕高度全都不是使用者看到的那個數字。行為類的檢查
+    # 不受影響，所以一直沒有人發現；但只要有一條檢查開始量幾何，
+    # 它量到的就是一個不存在的畫面。
+    # 調色盤尤其不能省：深色 Windows 下沒設調色盤的 Qt 會用系統深色（§6.1a）。
+    from ui import theme as _theme
+    app.setStyle("Fusion")
+    app.setPalette(_theme.palette())
+    app.setFont(_theme.app_font())
+    app.setStyleSheet(_theme.qss())
     project = _project()
     if project is None:
         print("mock pipeline 跑不完，無法繼續")
@@ -1006,6 +1050,7 @@ def main() -> int:
     win = _window(project)
 
     test_no_dead_buttons(win, app)
+    test_button_rows_line_up(win, app)
     test_disabled_pager(win, app)
     test_field_card(win, app)
     test_table_rows(app)

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from core import i18n
 from core.i18n import tr
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -117,8 +118,12 @@ class AnalysisTab(QWidget):
 
         grid = QGridLayout(); grid.setHorizontalSpacing(T.S5); grid.setVerticalSpacing(T.S3)
         for i, (key, title, desc) in enumerate(QUALITY_SUBSCORES):
-            bar = MiniBar(title, desc)
-            bar.set_help(SUBSCORE_HELP.get(key, desc))
+            # 子項說明與 ⓘ 的內容都是介面文字（`core/schema.py` 與上面那張表
+            # 存的是中文原文），跟著介面語系走。**ⓘ 尤其不能漏** —— 它是
+            # 四個裸數字唯一的解釋，hover 出來還是中文等於沒有解釋
+            # （2026-09-17 回報「AI Analysis 包含 icon 出來的文字」）。
+            bar = MiniBar(title, tr(desc))
+            bar.set_help(tr(SUBSCORE_HELP.get(key, desc)))
             self.bars[key] = bar
             grid.addWidget(bar, i // 2, i % 2)
         grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
@@ -224,15 +229,19 @@ class AnalysisTab(QWidget):
                       "Faint"))
             return
 
+        # 面向名稱與說明是**我們自己的標籤**，不是 AI 產的內容，所以在畫面上
+        # 跟著介面語系（匯出那一側跟著文件語言，見 `Scheme.label`）。
+        ui_lang = i18n.current()
         for a in sc.aspects:
             rows = buckets.get(a.key)
             if not rows:
                 continue
             n = len(rows["gap"]) + len(rows["ai"])
             self.outline_holder.addWidget(
-                self._sub_header("%s　·　%d 題" % (a.label, n)))
-            if a.hint:
-                self.outline_holder.addWidget(label(a.hint, "Faint"))
+                self._sub_header(tr("%s　·　%d 題") % (sc.label(a.key, ui_lang), n)))
+            hint = sc.hint(a.key, ui_lang)
+            if hint:
+                self.outline_holder.addWidget(label(hint, "Faint"))
             if rows["gap"]:
                 cap = QLabel(tr("必問（本地計算，不是 AI 推測）"))
                 cap.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"

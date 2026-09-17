@@ -297,6 +297,42 @@ def audit_custom_entry():
     return out
 
 
+def audit_edit_language():
+    """**按下編輯之後，輸入框裡的字必須跟清單是同一種語言。**
+
+    2026-09-17 回報：英文版的 Priority 顯示 `MUST HAVE`，但一點下去編輯，
+    輸入框寫的是「必要」、浮在上面的清單寫的是 `Must Have` —— 同一顆控制項
+    在同一個瞬間講兩種語言。根因是 `_show_editor()` 填的是 canonical label
+    而不是 `_shown()` 的顯示文字。
+
+    這個 bug 不會拋錯，也不會讓功能失效（`normalize()` 兩種寫法都收得回
+    canonical），所以只有使用者看得到 —— 正是必須用工具攔的那一類。
+
+    順帶驗**存起來的值不可以跟著語言變**：顯示歸顯示，`value()` 永遠是
+    canonical，否則換個語言檢視就會改掉文件內容。
+    """
+    from ui.widgets.priority_editor import PriorityEditor
+    out = []
+    for lang, want_pill in (("zh-TW", "必要"), ("en", "Must Have")):
+        ed = PriorityEditor("必要", lang=lang)
+        items = [ed._combo.itemText(i) for i in range(ed._combo.count())]
+        if ed._pill.text() != want_pill:
+            out.append("lang=%s：pill 顯示 %r，應該是 %r"
+                       % (lang, ed._pill.text(), want_pill))
+        ed._show_editor(popup=False)
+        QApplication.processEvents()
+        shown = ed._combo.currentText()
+        if shown not in items:
+            out.append("lang=%s：編輯中輸入框是 %r，但清單是 %s —— "
+                       "同一顆控制項講兩種語言" % (lang, shown, items[:3]))
+        ed._commit()
+        if ed.value() != "必要":
+            out.append("lang=%s：commit 之後存的值變成 %r，應該永遠是 canonical"
+                       % (lang, ed.value()))
+        ed.close()
+    return out
+
+
 def audit_custom_flow():
     """自訂值：選「自訂…」-> 打字 -> **值不可以被別的訊號吃掉**。
 
@@ -392,7 +428,15 @@ def main() -> int:
     else:
         print("[OK] 自訂入口：選得到「自訂…」，打得進詞彙表以外的值")
 
-    total = len(custom_bad)
+    lang_bad = audit_edit_language()
+    if lang_bad:
+        print("[NG] 編輯語言：%d 處" % len(lang_bad))
+        for x in lang_bad:
+            print("  %s" % x)
+    else:
+        print("[OK] 編輯語言：輸入框與清單同語言，存的值仍是 canonical")
+
+    total = len(custom_bad) + len(lang_bad)
     for scale in T.SCALE_STEPS:
         bad = sweep(app, scale)
         name = T.SCALE_LABELS.get(scale, str(scale))

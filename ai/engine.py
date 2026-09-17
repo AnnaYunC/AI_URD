@@ -20,6 +20,10 @@ from PyQt5.QtCore import QObject, pyqtSignal
 
 from core import (aspect, completeness, evidence as evcheck, glossary as gloss,
                   lang, priority, project as proj, schema, transcript as tr)
+# 這個模組的 `tr` 已經是 core.transcript，所以介面翻譯只能另外取名。
+# 只有**會出現在畫面上的**字串走它（步驟結語），log 與例外訊息不走 ——
+# 那些是寫給我們除錯看的，翻了反而對不上原始碼。
+from core.i18n import tr as ui_text
 from core.schema import (FIELD_SPEC_BY_KEY, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC,
                          SRC_KIND_INTERVIEW, SRC_KIND_QA, Source,
                          Analysis, Evidence, Field, Meta, Requirement,
@@ -634,17 +638,17 @@ class PipelineWorker(QObject):
             # **必須出現在這裡**，不能只寫進技術 log —— 使用者加了參考資料卻
             # 在整個執行畫面看不到它，就無從確認到底有沒有被讀進去，
             # 而「已遮罩 N 處」正是他最需要看到的一行。
-            pre_note = "%d 段" % len(chunks)
+            pre_note = ui_text("%d 段") % len(chunks)
             if len(self.transcripts) > 1:
-                pre_note += "　＋ 逐字稿 %d 份" % len(self.transcripts)
+                pre_note += ui_text("　＋ 逐字稿 %d 份") % len(self.transcripts)
             if self.qa_docs:
-                pre_note += "　＋ 追問表 %d 份（%d 題有答案）" % (
+                pre_note += ui_text("　＋ 追問表 %d 份（%d 題有答案）") % (
                     len(self.qa_docs), sum(len(q.lines) for q in self.qa_docs))
             if self.attachments:
                 n_mask = sum(len(a.mask_table) for a in self.attachments)
-                pre_note += "　＋ 參考資料 %d 份" % len(self.attachments)
+                pre_note += ui_text("　＋ 參考資料 %d 份") % len(self.attachments)
                 if n_mask:
-                    pre_note += "（已遮罩 %d 處）" % n_mask
+                    pre_note += ui_text("（已遮罩 %d 處）") % n_mask
             self.step_finished.emit(ST_PRE, True, pre_note)
 
             # ---- 0.5 Terms（AI 提案 -> 本地守門 -> 使用者確認 -> 本地套用）----
@@ -654,8 +658,9 @@ class PipelineWorker(QObject):
             n_applied = self._run_terms() if self.transcript is not None else 0
             if self.transcripts:
                 chunks = self.all_chunks()             # 文字已變動，重新切分
-            self.step_finished.emit(ST_TERMS, True,
-                                    "%d 處校正" % n_applied if n_applied else "無需校正")
+            self.step_finished.emit(
+                ST_TERMS, True,
+                ui_text("%d 處校正") % n_applied if n_applied else ui_text("無需校正"))
 
             # ---- 1 Extract（map）----
             self.step_started.emit(ST_EXTRACT, STEPS[ST_EXTRACT][0])
@@ -715,11 +720,11 @@ class PipelineWorker(QObject):
             if ev_stats.get(evcheck.VERIFIED_FAILED):
                 self.log.emit("warn", "有 %d 則引文無法對回逐字稿，已標記為未驗證"
                               % ev_stats[evcheck.VERIFIED_FAILED])
-            ex_note = "%d/%d 段成功" % (len(facts), total_chunks)
+            ex_note = ui_text("%d/%d 段成功") % (len(facts), total_chunks)
             if doc_chunks:
                 # 分開講逐字稿與參考資料，否則「2/2 段成功」看不出來
                 # 那個 2 裡面有沒有他剛剛附上的 SOP。
-                ex_note = "逐字稿 %d 段　＋ 參考資料 %d 段　·　%d/%d 成功" % (
+                ex_note = ui_text("逐字稿 %d 段　＋ 參考資料 %d 段　·　%d/%d 成功") % (
                     len(chunks), len(doc_chunks), len(facts), total_chunks)
             self.step_finished.emit(ST_EXTRACT, bool(facts), ex_note)
             if not facts:
@@ -751,7 +756,8 @@ class PipelineWorker(QObject):
                 r.source = _demote_unbacked(r, r.id or "需求", self.log)
             self._counts["requirements"] = len(doc.requirements)
             self.counters.emit(dict(self._counts))
-            self.step_finished.emit(ST_CONSOLIDATE, bool(doc.requirements), "%d 條需求" % len(doc.requirements))
+            self.step_finished.emit(ST_CONSOLIDATE, bool(doc.requirements),
+                                   ui_text("%d 條需求") % len(doc.requirements))
 
             # ---- 3 Requirement Detail ----
             self.step_started.emit(ST_DETAIL, STEPS[ST_DETAIL][0])
@@ -782,7 +788,8 @@ class PipelineWorker(QObject):
                             setattr(r, k, dd[k])
                     ok_detail += 1
             self.step_progress.emit(ST_DETAIL, len(batches), len(batches))
-            self.step_finished.emit(ST_DETAIL, ok_detail > 0, "%d/%d 條展開" % (ok_detail, len(doc.requirements)))
+            self.step_finished.emit(ST_DETAIL, ok_detail > 0,
+                                   ui_text("%d/%d 條展開") % (ok_detail, len(doc.requirements)))
 
             # ---- 4 Narrative ----
             self.step_started.emit(ST_NARRATIVE, STEPS[ST_NARRATIVE][0])
@@ -792,7 +799,7 @@ class PipelineWorker(QObject):
             n_ok = self._apply_fields(doc, d, ["background", "purpose_objective", "business_kpi",
                                                "as_is_narrative", "as_is_flow", "to_be_narrative",
                                                "to_be_flow", "gap_summary"])
-            self.step_finished.emit(ST_NARRATIVE, n_ok > 0, "%d 欄位" % n_ok)
+            self.step_finished.emit(ST_NARRATIVE, n_ok > 0, ui_text("%d 欄位") % n_ok)
 
             # ---- 5 Roles & NFR ----
             self.step_started.emit(ST_ROLES, STEPS[ST_ROLES][0])
@@ -800,7 +807,7 @@ class PipelineWorker(QObject):
                                        output_lang=self.output_lang.prompt_name), "p3c_roles_nfr")
             n_ok = self._apply_fields(doc, d, ["roles", "in_scope", "out_of_scope", "nfr_access",
                                                "nfr_security", "nfr_performance", "nfr_availability"])
-            self.step_finished.emit(ST_ROLES, n_ok > 0, "%d 欄位" % n_ok)
+            self.step_finished.emit(ST_ROLES, n_ok > 0, ui_text("%d 欄位") % n_ok)
 
             # ---- 6 Review ----
             self.step_started.emit(ST_REVIEW, STEPS[ST_REVIEW][0])

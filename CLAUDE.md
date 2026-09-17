@@ -63,6 +63,7 @@ python -m compileall -q core ai ui export tools main.py
 python tools/selfcheck.py                                # 應該全過、返回碼 0
                                                            # （通過數不寫死，項目數會一直加；
                                                            #   看 rc，不要看記在文件裡的舊數字）
+python tools/i18n_scan.py                                # 動到任何畫面文字都要跑
 python -c "import ai.engine, ui.app, export.docx_writer, export.pdf_writer"
 
 QT_QPA_PLATFORM=offscreen python tools/shoot.py          # 動到 UI（14 張截圖）
@@ -92,6 +93,17 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／
 另一條同類的地雷：**QSS 沒有 `line-height`**，寫了會被 Qt 靜默忽略。
 內文行距只有走 `ui/widgets/common.rich_body()` 的 rich text 才有效
 （詳見 AI_CONTEXT §6.1）。
+
+第三條：**驗收工具自己也要跟 `main.py` 一樣套用 `theme.qss()` 與
+`theme.palette()`**，否則它量到的是「Qt 預設外觀」——一個使用者不存在的畫面。
+`uitest_editing.py` 就這樣量了很久的錯高度，行為類的檢查剛好不受影響，
+所以一直沒人發現（2026-09-17）。
+
+還有一條專屬於介面文字：**要翻譯的字串直接寫在 `tr("...")` 裡。**
+寫成 `tr(變數)` 的話 `tools/i18n_scan.py` 靜態掃不到，那一句會漏翻而且
+沒有人會發現。唯一的例外是存在資料結構裡的字串（`STEPS`、`SectionSpec.
+subtitle`、`FieldSpec.hint`、`QUALITY_SUBSCORES`、`SUBSCORE_HELP`）——
+它們由 `i18n_scan.data_keys()` 那張表負責，**新增這類來源時要同時加進那張表**。
 
 這幾支工具防的都是**不會拋錯**的失敗：圖與文字不同步、個資沒遮乾淨、
 文字被壓扁、文件被當成需求、本地算的分數被 AI 的值悄悄取代、

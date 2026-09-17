@@ -38,6 +38,9 @@ class Aspect:
     # 分組永遠用 key（本地查表，鐵則 6），所以換語言不會改變任何判定。
     label_en: str = ""
     hint: str = ""
+    # 面向的一句話說明。**只出現在畫面上**（AI Analysis 的追問表分組），
+    # 匯出不印它，所以它跟著介面語系走 —— 與 label 跟著文件語言相反。
+    hint_en: str = ""
     fields: List[str] = field(default_factory=list)
     sections: List[str] = field(default_factory=list)
 
@@ -67,6 +70,16 @@ class Scheme:
             return a.label_en or a.label
         return a.label
 
+    def hint(self, key: str, lang: str = "") -> str:
+        """面向的一句話說明。回退到中文而不是留白 —— 少一句說明比看到
+        另一個語言的說明更糟（`label()` 同一個原則）。"""
+        a = self.by_key(key)
+        if a is None:
+            return ""
+        if str(lang or "").lower().startswith("en"):
+            return a.hint_en or a.hint
+        return a.hint
+
     def prompt_list(self) -> str:
         """給提示詞用的一行式清單。AI 只能從這裡面挑。"""
         return "、".join("%s（%s）" % (a.key, a.label) for a in self.aspects)
@@ -89,6 +102,7 @@ def _load() -> Scheme:
         items = [Aspect(key=str(d.get("key", "")), label=str(d.get("label", "")),
                         label_en=str(d.get("label_en", "")),
                         hint=str(d.get("hint", "")),
+                        hint_en=str(d.get("hint_en", "")),
                         fields=[str(x) for x in d.get("fields", [])],
                         sections=[str(x) for x in d.get("sections", [])])
                  for d in raw.get("aspects", []) if d.get("key")]

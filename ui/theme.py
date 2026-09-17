@@ -372,6 +372,11 @@ QPushButton#PillPrimary {
     border-radius: %(r_pill)dpx; padding: 4px 12px; font-size: %(fs_sm)dpx;
     color: %(primary)s; border-color: %(ring)s; background: %(primary_soft)s; font-weight: 600;
 }
+/* ID 選擇器的特異性比上面那條 `QPushButton:hover:enabled` 高，所以那條
+   共用的 hover 對這顆完全沒有作用 —— 不自己寫一條的話，這顆按鈕滑過去
+   毫無反應，讀起來像一塊不能按的標籤（`Pill:disabled` 是同一個坑）。 */
+QPushButton#PillPrimary:hover:enabled  { background: %(ring)s; }
+QPushButton#PillPrimary:pressed:enabled{ background: %(ring)s; color: #FFFFFF; }
 QPushButton#Danger { color: %(red)s; border-color: %(border)s; }
 QPushButton#Danger:hover { background: %(red_soft)s; border-color: %(red)s; }
 

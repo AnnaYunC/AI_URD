@@ -416,7 +416,11 @@ class FieldCard(QFrame):
         row.addWidget(self.lb_conf)
         self._lay.addLayout(row)
         if self.spec.hint:
-            self._lay.addWidget(label(self.spec.hint, "Faint"))
+            # 欄位說明是**我們寫給操作者的指引**，不是文件內容，所以跟著
+            # 介面語系走（`core/schema.py` 存的是中文原文）。不翻的話，
+            # 英文介面下 Appendix 那三欄的說明永遠是中文 —— 而那正是整份
+            # URD 最抽象、最需要說明的三欄（2026-09-17 回報）。
+            self._lay.addWidget(label(tr(self.spec.hint), "Faint"))
 
     def _conf_text(self) -> str:
         if self.fld.source == SRC_MISSING:
@@ -1985,7 +1989,7 @@ class URDTab(QWidget):
         h.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_XL, T.TEXT))
         head.addWidget(h)
         if spec.subtitle:
-            s = QLabel(spec.subtitle)
+            s = QLabel(tr(spec.subtitle))
             s.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
             head.addWidget(s)
         # 分頁器擺在標題那一列的右端 —— 它是導覽不是內容，不值得自己佔一列

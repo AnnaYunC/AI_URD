@@ -206,7 +206,7 @@ class UploadPage(QWidget):
         # 標籤裡是**零垂直成本**的做法 —— 這一頁多一行就會把下面的
         # QDateEdit 壓到放不下（見下面參考資料那一段的實測記錄），
         # 而 hover 才看得到的說明等於沒有說明。
-        tr_head.addWidget(label("TRANSCRIPT · 可多份、可加回填的追問表", "Overline"))
+        tr_head.addWidget(label(tr("TRANSCRIPT · 可多份、可加回填的追問表"), "Overline"))
         tr_head.addStretch(1)
         # **逐字稿的按鈕要排在前面，而且一開始就要在。**
         #
@@ -220,8 +220,14 @@ class UploadPage(QWidget):
         #
         # 名字也從「再加一份」改成「加入逐字稿」：前者要讀者自己回答
         # 「再加一份什麼」，而旁邊就有另一種可以加的東西。
+        # **同一列的兩顆按鈕必須是同一種形狀。** 主次之分靠顏色，不靠大小 ——
+        # 舊寫法一顆是 `Pill`（padding 4/12、字級 FS_SM、圓角 pill）、另一顆是
+        # `Ghost`（padding 6/10、字級 FS_MD、圓角 r_input），並排就是一高一矮、
+        # 一大一小。中文兩顆都是五個字，長度接近所以還看不太出來；換成英文
+        # （`Add transcript` / `Add follow-up sheet`）長度一拉開，那個不齊
+        # 就變得很明顯（2026-09-17 回報「特別發現在英文版本」）。
         self.btn_add_tr = QPushButton(tr("加入逐字稿"))
-        self.btn_add_tr.setObjectName("Pill")
+        self.btn_add_tr.setObjectName("PillPrimary")
         self.btn_add_tr.setToolTip(
             tr("一份或多份都可以：同一場會議分成多個檔、多位受訪者各一份，"
                "或第二輪訪談的逐字稿。每一份都會標明是第幾輪。"))
@@ -230,7 +236,7 @@ class UploadPage(QWidget):
         # 追問表排在後面。它是第二輪的入口，**不是**多數人第一次會用到的東西；
         # 但也不能藏起來 —— 「不再開會、只把回填的追問表丟回來」是支援的流程。
         self.btn_add_qa = QPushButton(tr("加入追問表"))
-        self.btn_add_qa.setObjectName("Ghost")
+        self.btn_add_qa.setObjectName("Pill")
         self.btn_add_qa.setToolTip(
             tr("第二輪用。上一輪匯出的「追問表（可回填）」，問完把同一個檔案丟回來。\n"
                "支援 %s。答案算訪談級佐證，但匯出時會標明是追問表。")

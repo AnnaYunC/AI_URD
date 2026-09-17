@@ -18,14 +18,90 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 I18N_DIR = os.path.join(ROOT, "config", "i18n")
-SCAN_DIRS = ("ui",)
+SCAN_DIRS = ("ui", "ai")
+
+# 介面翻譯的呼叫名稱。`ai/engine.py` 的 `tr` 已經是 core.transcript，
+# 所以那裡把 core.i18n.tr 取名成 ui_text —— 不把它列進來的話，
+# 步驟結語那幾條會永遠掃不到，而這支工具會理直氣壯地說「全部翻好了」。
+CALL_NAMES = ("tr", "ui_text")
+
+# **UI 會翻譯、但字串不在 tr() 裡的資料來源。**
+#
+# 章節副標、欄位說明、步驟說明、評分子項的說明與 ⓘ 內容都存在資料結構裡
+# （它們屬於規格，不屬於畫面），UI 是在顯示的時候才過 tr()。純掃 tr("...")
+# 看不到它們 —— 於是新增一個 Section 之後，它的副標會在英文介面底下靜默
+# 變回中文，而這支工具照樣印 OK。那正是這個專案最怕的那種失效。
+#
+# 用 AST 讀而不是 import：這支工具要能在沒有 PyQt5 的環境跑。
+# (檔案, 常數名稱, 取哪一個位置) —— 位置是 tuple 的索引，None 代表取 dict 的值。
+DATA_TUPLES = (
+    ("ai/engine.py", "STEPS", 1),                 # 步驟說明
+    ("core/schema.py", "QUALITY_SUBSCORES", 2),   # 評分子項說明
+)
+DATA_DICTS = (
+    ("ui/tab_analysis.py", "SUBSCORE_HELP"),      # 評分子項的 ⓘ 內容
+)
+# 這些關鍵字參數的字面值一律是介面文字（SectionSpec / FieldSpec）。
+DATA_KWARGS = (("core/schema.py", ("subtitle", "hint")),)
+
+
+def _parse(rel: str):
+    try:
+        return ast.parse(open(os.path.join(ROOT, rel), encoding="utf-8").read())
+    except (OSError, SyntaxError):
+        return None
+
+
+def _assigned(tree, name):
+    for nd in ast.walk(tree):
+        if isinstance(nd, ast.Assign):
+            for t in nd.targets:
+                if isinstance(t, ast.Name) and t.id == name:
+                    return nd.value
+    return None
+
+
+def _str(nd):
+    return nd.value if isinstance(nd, ast.Constant) and isinstance(nd.value, str) else None
+
+
+def data_keys() -> set:
+    """資料結構裡、由 UI 在顯示時才翻譯的字串。"""
+    keys = set()
+    for rel, name, idx in DATA_TUPLES:
+        tree = _parse(rel)
+        seq = _assigned(tree, name) if tree else None
+        for item in getattr(seq, "elts", []):
+            elts = getattr(item, "elts", [])
+            if len(elts) > idx:
+                s = _str(elts[idx])
+                if s:
+                    keys.add(s)
+    for rel, name in DATA_DICTS:
+        tree = _parse(rel)
+        node = _assigned(tree, name) if tree else None
+        for v in getattr(node, "values", []):
+            s = _str(v)
+            if s:
+                keys.add(s)
+    for rel, names in DATA_KWARGS:
+        tree = _parse(rel)
+        for nd in ast.walk(tree) if tree else []:
+            if isinstance(nd, ast.Call):
+                for kw in nd.keywords:
+                    if kw.arg in names:
+                        s = _str(kw.value)
+                        if s:
+                            keys.add(s)
+    return keys
 
 
 def collect_keys() -> set:
-    """掃出程式碼裡所有 tr("...") 的字面字串。
+    """掃出程式碼裡所有 tr("...") / ui_text("...") 的字面字串，
+    再加上 `data_keys()` 那些存在資料結構裡、顯示時才翻譯的字串。
 
-    只認字面值：tr(variable) 這種動態呼叫無法靜態掃描，
-    所以慣例上不要那樣寫 —— 要翻譯的字串一律直接寫在 tr() 裡。
+    tr(variable) 這種動態呼叫無法靜態掃描，所以慣例上不要那樣寫 ——
+    唯一的例外是上面那張表列出來的資料來源，它們由 `data_keys()` 負責。
     """
     keys = set()
     for base in SCAN_DIRS:
@@ -40,11 +116,11 @@ def collect_keys() -> set:
                     continue
                 for nd in ast.walk(tree):
                     if (isinstance(nd, ast.Call) and isinstance(nd.func, ast.Name)
-                            and nd.func.id == "tr" and nd.args
+                            and nd.func.id in CALL_NAMES and nd.args
                             and isinstance(nd.args[0], ast.Constant)
                             and isinstance(nd.args[0].value, str)):
                         keys.add(nd.args[0].value)
-    return keys
+    return keys | data_keys()
 
 
 def clip(s, n=42):
