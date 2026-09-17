@@ -574,7 +574,15 @@ class MiniBar(QWidget):
         self.bar = _Bar()
         lay.addWidget(self.bar)
         if desc:
-            lay.addWidget(label(desc, "Faint"))
+            # **wordWrap 一定要開。** 不開的話這個 QLabel 的最小寬度就是整串
+            # 文字，而四個 MiniBar 是放在一個等權的 2×2 grid 裡 —— 最長的那句
+            # 會把**它那一欄**撐寬，另一欄跟著被壓縮。中文的四句都很短所以
+            # 看不出來；英文的 coverage 那句需要 468px，於是左欄 468、
+            # 右欄只剩 388，使用者看到的就是「右邊比左邊窄」
+            # （2026-09-17 回報）。這跟 `help` 那個標籤是同一個理由。
+            d = label(desc, "Faint")
+            d.setWordWrap(True)
+            lay.addWidget(d)
         # 點 ⓘ 之後就地展開的完整說明。預設收起：四個子項的說明各有
         # 三四行，全部攤開會把評分卡片撐成一面牆，那不是「一眼看完分數」
         # 該有的樣子。wordWrap 一定要開——不開的話 QLabel 的最小寬度就是

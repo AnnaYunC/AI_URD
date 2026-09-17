@@ -949,6 +949,17 @@ CHECKS = [
      "行號欄的字型寫在 span 上（Qt 會把 td 上的 font-family 丟掉）"),
     ("ui/w_export.py", "是唯讀的，改不了",
      "語言不符的段落分成「改得動」與「只能重跑」兩類"),
+
+    # --- 2026-09-17 第四批：三個小問題 ---
+    ("ai/engine.py", 'doc.meta.version = "0.%d"', "版本號跟著訪談輪次走"),
+    ("tools/uitest_sources.py", "def test_version_tracks_round",
+     "有工具在守版本號"),
+    ("ui/widgets/common.py", "d.setWordWrap(True)",
+     "MiniBar 的說明會換行（不換行會把同一列另一欄壓窄）"),
+    ("tools/uitest_scale.py", "def _audit_score_grid",
+     "有工具在守四個子項等寬"),
+    ("tools/uitest_scale.py", "ex.refresh_offlang()",
+     "稽核會把 Export 預設隱藏的警語叫出來量"),
 ]
 
 

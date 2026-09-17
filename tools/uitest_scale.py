@@ -153,6 +153,28 @@ def _window(width: int, height: int):
     return win
 
 
+def _audit_score_grid(win, code: str):
+    """AI Analysis 的四個子項是等權的 2×2 grid，**四格必須一樣寬**。
+
+    2026-09-17 使用者回報「右邊比左邊窄」。根因是 `MiniBar` 的說明標籤
+    沒有開 `wordWrap` —— 不換行的 QLabel 最小寬度就是整串文字，最長的那句
+    會把**它那一欄**撐寬，另一欄跟著被壓縮。中文四句都短所以看不出來；
+    英文的 coverage 那句需要 468px，於是左欄 468、右欄只剩 388。
+
+    **這一類壞法上面那個 `audit()` 抓不到**：被撐寬的標籤自己拿到了它要的
+    寬度（`need == width`），受害的是隔壁那一欄。所以要另外量對稱性。
+    """
+    win.tabs.setCurrentWidget(win.tab_analysis)
+    for _ in range(3):
+        QApplication.processEvents()
+        win.grab()
+        QApplication.processEvents()
+    ws = {k: b.width() for k, b in win.tab_analysis.bars.items()}
+    if len(set(ws.values())) > 1:
+        return ["%s：四個子項寬度不一致 %s（等權 grid 應該等寬）" % (code, ws)]
+    return []
+
+
 def audit_english_fits(app):
     """**英文介面的每一個標籤與按鈕都要放得下。**
 
@@ -217,12 +239,30 @@ def audit_english_fits(app):
             QApplication.processEvents()
             audit(win.upload, "Upload")
             win.stack.setCurrentIndex(PAGE_WORKBENCH)
+
+            # **Export 有三個「條件才出現」的元件，預設是隱藏的。**
+            # 不主動把它們叫出來的話，`isVisibleTo()` 會讓稽核整個跳過
+            # ——2026-09-17 就是這樣漏掉一顆需要 350px 的按鈕（左欄只有
+            # 272px），而它是那一輪自己新加的。
+            # 用**真的程式路徑**叫出來，不是手動 setVisible：把文件的輸出
+            # 語言改成英文，內容是中文，`refresh_offlang()` 自然就會找到
+            # 一堆段落並把警語與按鈕填好。`audit_tabrow()` 直接呼叫
+            # `set_compact()` 是同一個道理 —— 不演練的程式碼等於沒驗過。
+            ex = win.tab_export
+            win.tabs.setCurrentWidget(ex)
+            win.project.doc.meta.output_lang = "en"
+            ex.refresh_offlang()
+            ex.refresh_confirmation()
+            QApplication.processEvents()
+            audit(ex, "Export（警語都打開）")
+
             for tab, nm in ((win.tab_analysis, "Analysis"),
                             (win.tab_transcript, "Transcript"),
                             (win.tab_export, "Export")):
                 win.tabs.setCurrentWidget(tab)
                 QApplication.processEvents()
                 audit(tab, nm)
+            bad += _audit_score_grid(win, code)
             win.tabs.setCurrentWidget(win.tab_urd)
             for spec in SECTIONS:
                 win.tab_urd.show_section(spec.key)

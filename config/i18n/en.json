@@ -205,7 +205,7 @@
   "本次沒有訪談逐字稿：URD 只是草稿，真正可以帶去用的是已勾選的「追問表」。": "No interview transcript this time: the URD is only a draft. What you can actually use is the selected follow-up sheet.",
   "某一行": "some line",
   "查看 AI 引用了什麼": "See what the AI cited",
-  "查看不是目標語言的段落": "Show the passages that are not in the target language",
+  "查看不是目標語言的段落": "Show the mismatched passages",
   "查看待複核清單": "View the review list",
   "查看待複核的 %d 項": "Review the %d items pending",
   "標為已確認": "Mark as confirmed",

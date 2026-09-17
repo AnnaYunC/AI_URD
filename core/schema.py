@@ -697,7 +697,11 @@ class Meta:
     department: str = ""
     date: str = ""
     transcript_file: str = ""
+    # 跟著訪談輪次走：第二輪＝0.2，見 `ai/engine.py` 建立 sources 的那一段。
+    # **永遠留在 0.x** —— 這份文件是草稿，要不要叫 1.0 是人決定的事。
     version: str = "0.1"
+    # 這個工具產出的永遠是草稿，所以它是常數而不是狀態。留著是因為它對
+    # 讀者有意義（「這不是定稿」），不是因為有人會去改它。
     status: str = "Draft"
     output_lang: str = "zh-TW"      # URD 內文語言，見 core/lang.py
     source_lang: str = ""           # 逐字稿偵測到的語言，僅供顯示與參數選擇

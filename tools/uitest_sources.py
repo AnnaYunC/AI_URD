@@ -997,6 +997,39 @@ def test_evidence_speaker_comes_from_transcript():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_version_tracks_round():
+    """**版本號要跟著訪談輪次走。**
+
+    2026-09-17 使用者問「Version: 0.1 是什麼意思？它應該不會變吧」——
+    會問就代表它沒有意義。實測 `Meta.version` 全程**只有被讀、從來沒有被
+    寫過**，於是每一份 URD 都印著 0.1，連第二輪重跑出來的也是。
+    那比不顯示更糟：讀的人會以為那是版本資訊，而它其實是個常數。
+
+    輪次是手上唯一真實的版本訊號，而且是本地算的（鐵則 6）。
+    """
+    print("\n[版本號跟著輪次]")
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+
+    for n, want in ((1, "0.1"), (2, "0.2"), (3, "0.3")):
+        docs = []
+        for i in range(n):
+            d = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+            d.round_no = i + 1
+            docs.append(d)
+        box = {}
+        w = PipelineWorker(Meta(title="x"), docs, MockProvider(delay=0))
+        w.terms_proposed.connect(w.set_terms)
+        w.finished.connect(lambda p: box.__setitem__("p", p))
+        w.run()
+        got = box["p"].doc.meta.version if "p" in box else "(pipeline 失敗)"
+        check(got == want, "%d 輪 -> version %s" % (n, want), "得到 %r" % got)
+    # **永遠留在 0.x**：定案與 1.0 是人決定的事，不是工具。
+    check(got.startswith("0."), "版本號永遠是 0.x（這份文件是草稿）", got)
+
+
 def test_export_maps_line_prefixes():
     """**匯出的文件要說得出 `T1` 是哪一份檔案。**
 
@@ -1074,6 +1107,7 @@ def main() -> int:
     test_transcript_tab_shows_all_sources()
     test_teams_cue_blocks()
     test_evidence_speaker_comes_from_transcript()
+    test_version_tracks_round()
     test_export_maps_line_prefixes()
     print()
     if FAILED:
