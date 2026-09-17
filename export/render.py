@@ -25,13 +25,8 @@ BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
 def footer_text(doc: URDDocument) -> str:
     """匯出文件的頁尾說明，四種格式共用同一句話。
 
-    2026-09-04 發現：`export/` 整個目錄沒有任何 i18n（不 import
-    `core.i18n`、零 `tr()` 呼叫），版面上的標籤（已確認、佐證、頁尾…）
-    一律是繁體中文，只有 AI 產出的欄位內容會依 `output_lang` 變成目標
-    語言——完整把 export/ 在地化是大工程（見 AI_CONTEXT_URD_Studio.md
-    §10 第 5 項），不在這次打包前補；但至少不能讓非中文使用者誤以為
-    整份文件都是目標語言，那是「變弱但畫面照舊」（§11.1）。所以先加
-    這一句最小成本的誠實聲明：`output_lang` 不是 zh-TW 時才出現。
+    **標籤跟著 `Meta.output_lang`，不是 UI 語系**（`export/labels.py`）：
+    一位台灣的 HR 可以用中文介面操作，產出一份要寄給 ESMC 的英文 URD。
     """
     # 2026-09-14 之前這裡還附了一句免責聲明：「版面標籤固定為繁體中文」。
     # 那句話是誠實的，但它描述的是一個 bug —— 一份要寄給 ESMC 的英文 URD，
