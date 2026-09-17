@@ -238,6 +238,14 @@ def audit_english_fits(app):
             win.stack.setCurrentIndex(0)
             QApplication.processEvents()
             audit(win.upload, "Upload")
+
+            # **Processing 頁也要掃。** 它不是分頁而是 stack 的另一頁，
+            # 所以早期版本的稽核整頁跳過 —— 2026-09-17 使用者因此自己發現
+            # 左欄的步驟說明在英文底下被截斷（那一欄固定 310px）。
+            win.stack.setCurrentIndex(PAGE_PROCESSING)
+            QApplication.processEvents()
+            audit(win.processing, "Processing")
+
             win.stack.setCurrentIndex(PAGE_WORKBENCH)
 
             # **Export 有三個「條件才出現」的元件，預設是隱藏的。**

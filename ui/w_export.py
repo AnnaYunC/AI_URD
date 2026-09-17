@@ -21,44 +21,56 @@ from export import docx_writer, pdf_writer, render
 from . import theme as T
 from .widgets.common import ElidedLabel, card, hline, label, spacer
 
-FORMATS = [
-    ("html", "HTML", tr("自包含單檔，可直接寄信或用瀏覽器開啟"), True),
-    ("docx", "DOCX", tr("Word 文件，可再編輯"), True),
-    ("pdf", "PDF", tr("列印與歸檔用"), True),
-    ("json", "JSON", tr("機器可讀，供下游程式使用"), True),
-    ("md", "Markdown", tr("純文字格式，供下游 AI 產出 PRD 使用"), True),
-    # **追問表是缺口清單唯一的出口。** 曾經有兩份：訪談大綱（讀的）與
-    # 追問表（填的），而它們的題目與編號本來就完全相同 —— 追問表只是多了
-    # 答案欄。兩個選項並存只是逼使用者在兩份一樣的東西之間挑一個，
-    # 而挑錯的那份收不回來（2026-09-14 使用者要求只留一份）。
-    # 大綱獨有的「已從文件掌握的現況」與「本次使用的來源」搬進 Word 版 ——
-    # 收掉一個出口不等於可以少掉內容。
-    #
-    # 只出 Word：要填這份表的是用人主管與受訪者，不是我們。`| Q-01 | … |`
-    # 多數人不知道是什麼，在裡面打字還要小心不要弄壞直線。
-    ("qa", tr("追問表（可回填）"),
-     tr("Word 表格，答案欄留白；問完丟回 Upload 頁就能跑下一輪"), True),
-]
+def formats():
+    """匯出格式清單。**一定要是函式，不可以是模組層級的常數。**
 
-# **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
-# 主管看的是 URD 本身。預設全開的話，第一次匯出就會拿到一份夾滿引文與內部
-# 註記的檔案，然後每次都要記得手動取消三個勾 —— 預設值應該是最常用的那個。
-# 需要佐證時勾起來即可，資料一直都在。
-#
-# **名稱與說明分成兩欄，不要塞進 QCheckBox 的文字裡。** `QCheckBox` 不會
-# 自動換行也不會截斷 —— 放不下就是直接被切掉，而且不拋錯。中文的三行都很短
-# 所以看不出來；英文的「Include PRD handoff notes（…）」實測需要 725px，
-# 而左欄只有 272px（2026-09-17 量到）。說明整段消失，使用者根本不知道那個
-# 選項在做什麼。改用這一頁 FORMAT 清單早就在用的排法：勾選框帶短名稱，
-# 說明另起一個會換行的 QLabel。
-OPTIONS = [
-    ("evidence", tr("包含逐字稿佐證引文"),
-     tr("每個欄位底下附上對得回原文的引文"), False),
-    ("appendix", tr("包含 Appendix"),
-     tr("待確認事項 / 假設 / 名詞定義"), False),
-    ("handoff", tr("包含 PRD 交接註記"),
-     tr("寫在 Markdown 檔尾，需用文字編輯器開啟才看得到"), False),
-]
+    `tr()` 寫在模組層級的話會在 **import 當下**就求值，而 `main.py` 的
+    import 發生在 `i18n.set_language()` **之前** —— 這一整份清單於是永遠
+    凍結在繁體中文，不管使用者選了什麼介面語言。2026-09-17 使用者拿英文
+    逐字稿測試時回報「Export 頁的『追問表』與所有說明都是中文」，根因就是
+    這個；§8 早就記過同一個坑（「切換語言後 Export 頁停在舊語言」），
+    只是當時修的是別的字串，這兩張表漏掉了。
+
+    `tools/selfcheck.py` 的「介面字串不得在模組層級翻譯」契約用 AST 守著
+    整個 `ui/`，所以這一類不會再悄悄長回來。
+    """
+    return [
+        ("html", "HTML", tr("自包含單檔，可直接寄信或用瀏覽器開啟"), True),
+        ("docx", "DOCX", tr("Word 文件，可再編輯"), True),
+        ("pdf", "PDF", tr("列印與歸檔用"), True),
+        ("json", "JSON", tr("機器可讀，供下游程式使用"), True),
+        ("md", "Markdown", tr("純文字格式，供下游 AI 產出 PRD 使用"), True),
+        # **追問表是缺口清單唯一的出口。** 曾經有兩份：訪談大綱（讀的）與
+        # 追問表（填的），而它們的題目與編號本來就完全相同 —— 追問表只是多了
+        # 答案欄。兩個選項並存只是逼使用者在兩份一樣的東西之間挑一個，
+        # 而挑錯的那份收不回來（2026-09-14 使用者要求只留一份）。
+        #
+        # 只出 Word：要填這份表的是用人主管與受訪者，不是我們。`| Q-01 | … |`
+        # 多數人不知道是什麼，在裡面打字還要小心不要弄壞直線。
+        ("qa", tr("追問表（可回填）"),
+         tr("Word 表格，答案欄留白；問完丟回 Upload 頁就能跑下一輪"), True),
+    ]
+
+
+def options():
+    """匯出選項。理由同 `formats()` —— 不可以是模組層級的常數。
+
+    **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
+    主管看的是 URD 本身。預設全開的話，第一次匯出就會拿到一份夾滿引文與內部
+    註記的檔案，然後每次都要記得手動取消三個勾。
+
+    **名稱與說明分成兩欄，不要塞進 QCheckBox 的文字裡** —— `QCheckBox` 不會
+    自動換行也不會截斷，放不下就是直接被切掉（英文實測需要 725px，
+    左欄只有 272px）。
+    """
+    return [
+        ("evidence", tr("包含逐字稿佐證引文"),
+         tr("每個欄位底下附上對得回原文的引文"), False),
+        ("appendix", tr("包含 Appendix"),
+         tr("待確認事項 / 假設 / 名詞定義"), False),
+        ("handoff", tr("包含 PRD 交接註記"),
+         tr("寫在 Markdown 檔尾，需用文字編輯器開啟才看得到"), False),
+    ]
 
 
 class ExportPage(QWidget):
@@ -89,7 +101,7 @@ class ExportPage(QWidget):
 
         fc, fl = card()
         fl.addWidget(label("FORMAT", "Overline"))
-        for key, name, desc, enabled in FORMATS:
+        for key, name, desc, enabled in formats():
             row = QWidget(); row.setStyleSheet("background:transparent;")
             rl = QHBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(T.S3)
             chk = QCheckBox()
@@ -145,7 +157,7 @@ class ExportPage(QWidget):
 
         oc, ol = card()
         ol.addWidget(label("OPTIONS", "Overline"))
-        for key, name, desc, default in OPTIONS:
+        for key, name, desc, default in options():
             chk = QCheckBox(name)
             chk.setChecked(default)
             chk.setToolTip(desc)
@@ -449,22 +461,35 @@ class ExportPage(QWidget):
 
         # **方向由 canonical 決定。** 中文訪談要英文版、ESMC 的英文訪談要
         # 中文版，兩邊都是同一件事 —— 翻成「這份文件還沒有的那個語言」。
+        # **翻完而且沒過期的時候，這顆按鈕就收起來。**
+        #
+        # 2026-09-17 使用者說「翻譯一次就好了，不需要 Re-translate」。他是對的
+        # —— 在「已完整翻好」的狀態下，那顆按鈕唯一的效果是再花一兩分鐘的 AI
+        # 呼叫產出一份一樣的東西。一個按了只會浪費時間的按鈕，比沒有更糟。
+        #
+        # 但**不能整顆拿掉**：翻完之後在工作台改了 URD，對應的段落就過期了，
+        # 而視圖對過期段落是保留原文的（`apply_view`）。那時候真的需要補翻，
+        # 而且那正是使用者自己不會察覺的狀況。所以規則是「有事才出現」：
+        #
+        #   還沒翻       -> 「翻譯成英文」
+        #   翻好且最新   -> **收起來**，改用一行 ✓ 說它已經就緒
+        #   有過期／漏翻 -> 「更新英文翻譯（N 段待補）」
         tgt = self._target_lang()
         name = self._lang_name(tgt)
+        self._tr_ready = False
         if tgt not in doc.translations:
             self.btn_translate.setText(tr("翻譯成%s") % name)
+            self.btn_translate.setVisible(True)
         else:
-            # **已經翻過的時候，按鈕要講「為什麼還要再按」。**
-            # 舊版一律寫「重新翻譯成繁體中文」，使用者看了問「意思為？」
-            # （2026-09-17）—— 那句話只說了動作，沒說時機。真正的時機有兩個：
-            # 翻完之後又改了 URD（段落過期），或第一次沒翻完。
             st = tr_mod.status(doc, tgt)
             n_redo = len(st["missing"]) + len(st["stale"])
             if n_redo:
                 self.btn_translate.setText(
                     tr("更新%s翻譯（%d 段待補）") % (name, n_redo))
+                self.btn_translate.setVisible(True)
             else:
-                self.btn_translate.setText(tr("重新翻譯成%s") % name)
+                self._tr_ready = True
+                self.btn_translate.setVisible(False)
         self.btn_translate.setToolTip(self._translate_tip(tgt, name))
         self.lb_lang.setText(self._lang_note())
         self._refresh_preview_tag()
@@ -486,9 +511,15 @@ class ExportPage(QWidget):
                 # **「怎麼切回去」要在切走之前就講。** 使用者回報「翻譯後
                 # 就不能切換看原文」—— 切換鍵一直都在，但翻完會自動跳到譯文，
                 # 而畫面上沒有任何一句話說那個下拉可以切回來。
-                return tr("目前預覽與匯出的是原文（%s）。"
+                note = tr("目前預覽與匯出的是原文（%s）。"
                           "用上面的下拉可以切換到翻譯版本。") \
                     % self._lang_name(doc.meta.output_lang)
+                # 翻譯鈕在「已完整翻好」時是收起來的，所以那個狀態要有人講 ——
+                # 不講的話畫面上只剩一個下拉，使用者不知道翻譯好了沒有。
+                if getattr(self, "_tr_ready", False):
+                    note = tr("✓ %s版已就緒。") % self._lang_name(
+                        self._target_lang()) + note
+                return note
             return tr("目前預覽與匯出的是原文（%s）。") \
                 % self._lang_name(doc.meta.output_lang)
         st = tr_mod.status(doc, self.lang)

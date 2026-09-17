@@ -960,6 +960,16 @@ CHECKS = [
      "有工具在守四個子項等寬"),
     ("tools/uitest_scale.py", "ex.refresh_offlang()",
      "稽核會把 Export 預設隱藏的警語叫出來量"),
+
+    # --- 2026-09-17 第五批 ---
+    ("ui/w_export.py", "def formats(", "匯出格式清單是函式，不是模組層級常數"),
+    ("ui/w_export.py", "def options(", "匯出選項是函式，不是模組層級常數"),
+    ("ui/w_processing.py", "self.desc.setWordWrap(True)",
+     "PIPELINE 的步驟說明會換行（英文比中文長）"),
+    ("tools/uitest_scale.py", 'audit(win.processing, "Processing")',
+     "稽核也掃 Processing 頁（它不是分頁，早期整頁漏掉）"),
+    ("ui/w_export.py", "self.btn_translate.setVisible(False)",
+     "翻好且沒過期時收起翻譯鈕"),
 ]
 
 
@@ -1246,6 +1256,67 @@ def _contract_tab_order():
     return out
 
 
+def _contract_no_module_level_tr():
+    """**`tr()` 不可以出現在模組層級。**
+
+    模組層級的 `tr()` 在 **import 當下**就求值，而 `main.py` 的
+    `from ui.app import …` 發生在 `i18n.set_language()` **之前** ——
+    那些字串於是永遠凍結在繁體中文，不管使用者選了什麼介面語言。
+
+    症狀是「某一塊畫面永遠是中文」，不拋錯、`tools/i18n_scan.py` 也照樣
+    印 100%（翻譯檔裡有那一條，只是沒人去查表）。2026-09-17 使用者拿英文
+    逐字稿測試時回報 Export 頁的 FORMAT 與 OPTIONS 全是中文，根因就是
+    `FORMATS` / `OPTIONS` 兩個模組層級常數。§8 早就記過同一個坑，
+    當時修的是別的字串，這兩張表漏掉了 —— 所以改用 AST 一次守住整個 `ui/`。
+
+    正確寫法是把清單包成函式，在 `_build()` 執行時才呼叫。
+    函式預設參數也算模組層級（`def f(x=tr("…"))` 一樣在 import 時求值）。
+    """
+    import ast
+    out = []
+    ui_dir = os.path.join(ROOT, "ui")
+    for base, _dirs, files in os.walk(ui_dir):
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            rel = os.path.relpath(os.path.join(base, name), ROOT).replace("\\", "/")
+            try:
+                tree = ast.parse(_read(rel))
+            except SyntaxError as e:
+                out.append("%s 解析失敗：%s" % (rel, e))
+                continue
+
+            def walk(node, inside_func: bool):
+                for child in ast.iter_child_nodes(node):
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        # 預設參數在 def 執行時求值 —— 那也是模組層級。
+                        for d in child.args.defaults + [
+                                x for x in child.args.kw_defaults if x]:
+                            walk_expr(d, inside_func)
+                        walk(child, True)
+                    elif isinstance(child, ast.ClassDef):
+                        # 類別本體也是 import 時執行的。
+                        walk(child, inside_func)
+                    else:
+                        if not inside_func:
+                            walk_expr(child, inside_func)
+                        walk(child, inside_func)
+
+            def walk_expr(node, inside_func: bool):
+                if inside_func:
+                    return
+                for n in ast.walk(node):
+                    if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                            and n.func.id == "tr"):
+                        out.append("%s:%d 在模組層級呼叫 tr()，"
+                                   "字串會凍結在 import 當時的語言"
+                                   % (rel, getattr(n, "lineno", 0)))
+
+            walk(tree, False)
+    # 同一行可能被走訪兩次，去重後再回報。
+    return sorted(set(out))
+
+
 def _contract_no_qss_line_height():
     """QSS 裡不准出現 `line-height` —— Qt 會**靜默忽略**它。
 
@@ -1421,6 +1492,7 @@ CONTRACTS = [
     ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
     ("tooltip 字典不得含 Markdown", _contract_no_markdown_in_tooltips),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
+    ("介面字串不得在模組層級翻譯", _contract_no_module_level_tr),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),
     ("schema 冒煙測試", _contract_schema_smoke),

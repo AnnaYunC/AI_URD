@@ -30,6 +30,14 @@ class StepRow(QWidget):
         self.title = label(title, "Body")
         self.title.setStyleSheet("color:%s;" % T.TEXT_3)
         self.desc = label(desc, "Faint")
+        # **兩個都要 wordWrap。** 左欄是固定寬度（310px），而英文的步驟說明
+        # 比中文長得多 —— 不換行的 QLabel 放不下就被截斷，2026-09-17 使用者
+        # 回報「左邊說明會超過框框然後文字就截斷了」，實測
+        # `Spot proper nouns the speech recogniser got wrong` 與
+        # `Roles, permissions and non-functional requirements` 兩句剛好撐滿。
+        # 這是說明文字不是 chrome，換行是對的，截斷不是。
+        self.title.setWordWrap(True)
+        self.desc.setWordWrap(True)
         col.addWidget(self.title); col.addWidget(self.desc)
         lay.addLayout(col, 1)
         self.note = label("", "Faint")

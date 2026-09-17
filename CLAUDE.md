@@ -107,6 +107,14 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／
 `tools/uitest_scale.audit_english_fits()` 兩種語言 × 三個視窗尺寸都掃，
 判準用 Qt 自己的 `sizeHint()`（自己算 QSS padding 一定會錯）。
 
+第五條：**`tr()` 不可以出現在模組層級。** 它會在 import 當下就求值，而
+`main.py` 的 `from ui.app import …` 發生在 `i18n.set_language()` 之前 ——
+那些字串會永遠凍結在繁體中文。症狀是「某一塊畫面永遠是中文」，而
+`i18n_scan` 照樣印 100%（翻譯檔裡有，只是沒人去查表），
+`audit_english_fits` 也抓不到（中文比英文短，永遠放得下）。
+清單一律包成函式，在 `_build()` 執行時才呼叫；
+`selfcheck` 的 AST 契約「介面字串不得在模組層級翻譯」守著整個 `ui/`。
+
 還有一條專屬於介面文字：**要翻譯的字串直接寫在 `tr("...")` 裡。**
 寫成 `tr(變數)` 的話 `tools/i18n_scan.py` 靜態掃不到，那一句會漏翻而且
 沒有人會發現。唯一的例外是存在資料結構裡的字串（`STEPS`、`SectionSpec.
