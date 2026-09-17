@@ -888,6 +888,115 @@ def test_transcript_tab_shows_all_sources():
               "%s 的行號 %s 在分頁裡定位得到" % (sid, ref))
 
 
+def test_teams_cue_blocks():
+    """**Teams 匯出的 Word 逐字稿是「三行一組」，而它以前壞得無聲無息。**
+
+        00:13:48.382 --> 00:13:51.822
+        Elaine Chen 陳怡芳
+        Okay, since it sounds that we have the conclusion...
+
+    2026-09-17 拿真實檔案實測，三件事一起壞，一件都不拋錯：
+
+    1. 整行時間碼被 `_TS_PREFIX_RE` 剝掉開頭，留下 `.382 --> 00:13:51.822`
+       **當成一行內容**（使用者回報的就是這個畫面）。
+    2. 發言者自己佔一行、後面沒有冒號，`_SPEAKER_RE` 完全配不到 ——
+       `doc.speakers` 是空的。
+    3. 於是 `evidence.py` 的 `if line and line.speaker:` 永遠不成立，
+       **AI 自己填的 speaker 原樣留下來** —— §4.2 承諾的「speaker 以逐字稿
+       為準，不採信 AI」整條失效。公司用 Teams，這條路徑一定會走到。
+
+    最後一項是這條檢查真正在守的東西：**佐證的 speaker 必須來自逐字稿。**
+    """
+    print("\n[Teams 的 cue 區塊格式]")
+    from core import transcript as tr
+
+    tmp = tempfile.mkdtemp(prefix="urd_cue_")
+    try:
+        raw = ("00:13:48.382 --> 00:13:51.822\nElaine Chen 陳怡芳\n"
+               "Okay, since it sounds that we have the conclusion.\n\n"
+               "00:13:35.702 --> 00:13:37.742\nEthan Chen 陳子立\n"
+               "How about you?\n\n"
+               "00:13:38.262 --> 00:13:39.662\nEthan Chen 陳子立\nPlay.\n")
+        p = os.path.join(tmp, "teams.txt")
+        open(p, "w", encoding="utf-8").write(raw)
+        d = tr.parse_file(p)
+
+        check(len(d.lines) == 3, "三個 cue 只佔三個行號（時間碼不是內容）",
+              "得到 %d 行：%r" % (len(d.lines), [l.text[:20] for l in d.lines]))
+        check(not any("-->" in l.text for l in d.lines),
+              "**沒有任何一行是壞掉的時間碼**",
+              repr([l.text for l in d.lines if "-->" in l.text]))
+        check(sorted(d.speakers) == ["Elaine Chen 陳怡芳", "Ethan Chen 陳子立"],
+              "發言者認得出來", repr(d.speakers))
+        check(all(l.speaker for l in d.lines), "每一行都掛得上發言者",
+              repr([(l.ref, l.speaker) for l in d.lines]))
+        check(d.lines[0].ts == "00:13:48",
+              "時間碼保留成 metadata（Line.ts）", repr(d.lines[0].ts))
+
+        # **不可以吃掉內容**：沒有發言者行的 cue，那一句話要留著。
+        raw2 = ("00:01:00.000 --> 00:01:02.000\nYes exactly\n\n"
+                "00:01:03.000 --> 00:01:05.000\nWe need a new system\n")
+        p2 = os.path.join(tmp, "nospk.txt")
+        open(p2, "w", encoding="utf-8").write(raw2)
+        d2 = tr.parse_file(p2)
+        check([l.text for l in d2.lines] == ["Yes exactly", "We need a new system"],
+              "**沒有發言者行的 cue，唯一那句話不會被當成名字吃掉**",
+              repr([l.text for l in d2.lines]))
+
+        # 舊格式不可以被這次改動弄壞。
+        p3 = os.path.join(tmp, "classic.txt")
+        open(p3, "w", encoding="utf-8").write(
+            "林PM：今天想請 HRDS 幫忙看流程\n陳專員：好的\n")
+        d3 = tr.parse_file(p3)
+        check([l.speaker for l in d3.lines] == ["林PM", "陳專員"],
+              "傳統「名字：內容」格式照舊", repr([l.speaker for l in d3.lines]))
+
+        # 負向控制：讓 _TS_LINE_RE 永不匹配（= 修好之前的行為），必須壞回去。
+        import re as _re
+        orig = tr._TS_LINE_RE
+        try:
+            tr._TS_LINE_RE = _re.compile(r"(?!x)x")
+            bad = tr.parse_file(p)
+            check(len(bad.lines) != 3 or not bad.speakers,
+                  "**負向控制**：認不出時間碼行時，行數與發言者會壞回去",
+                  "得到 %d 行、發言者 %r" % (len(bad.lines), bad.speakers))
+        finally:
+            tr._TS_LINE_RE = orig
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_evidence_speaker_comes_from_transcript():
+    """佐證的 speaker **必須被逐字稿覆寫**，AI 填的不算。
+
+    `core/evidence.py` 的規則是 `if line and line.speaker:` —— 逐字稿沒有
+    speaker 時這一行不執行，AI 宣稱的值就留下來了。在 Teams cue 格式修好
+    之前，整份逐字稿的 speaker 都是空的，所以**每一則佐證的發言者都是 AI
+    說的**，而它看起來完全正常（名字就在上一行，模型抄得到）。
+    """
+    print("\n[佐證的發言者來自逐字稿]")
+    from core import evidence as evcheck, transcript as tr
+    from core.schema import Evidence
+
+    tmp = tempfile.mkdtemp(prefix="urd_spk_")
+    try:
+        p = os.path.join(tmp, "teams.txt")
+        open(p, "w", encoding="utf-8").write(
+            "00:13:48.382 --> 00:13:51.822\nEthan Chen 陳子立\n"
+            "SSP level for 61, 62, 63 each level we have a Trainee level.\n")
+        d = tr.parse_file(p)
+        ref = d.lines[0].ref
+        # AI 亂填一個發言者（§4.3 實測它會填 "missing" 這種字串）
+        ev = [Evidence(source_id="T1", line_ref=ref, speaker="missing",
+                       quote="SSP level for 61, 62, 63 each level we have a Trainee level.")]
+        out, _stats = evcheck.verify_all(ev, {"T1": d})
+        check(out[0].speaker == "Ethan Chen 陳子立",
+              "AI 填的 speaker 被逐字稿覆寫掉", repr(out[0].speaker))
+        check(out[0].verified, "引文本身仍然驗得過", repr(out[0].line_ref))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_export_maps_line_prefixes():
     """**匯出的文件要說得出 `T1` 是哪一份檔案。**
 
@@ -963,6 +1072,8 @@ def main() -> int:
     test_qa_pipeline_round2()
     test_upload_page_qa()
     test_transcript_tab_shows_all_sources()
+    test_teams_cue_blocks()
+    test_evidence_speaker_comes_from_transcript()
     test_export_maps_line_prefixes()
     print()
     if FAILED:

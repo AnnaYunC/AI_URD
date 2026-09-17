@@ -311,24 +311,76 @@ def _read_text(path: str) -> str:
         return f.read().decode("utf-8", errors="replace")
 
 
+# 一行只有名字時，用來排除「其實是一句很短的話」。
+# 名字不會以句末標點結尾 ——「Play.」是內容，「Ethan Chen 陳子立」是發言者。
+_SENTENCE_END = ".?!。？！…,，、;；:："
+
+
+def _looks_like_speaker(s: str) -> bool:
+    return bool(s) and len(s) <= 28 and s[-1] not in _SENTENCE_END
+
+
 def _parse_plain(raw: str) -> List[Tuple[str, str, str]]:
-    rows: List[Tuple[str, str, str]] = []
-    cur_speaker = ""
+    """純文字／Word 逐字稿 -> `[(speaker, text, ts)]`。
+
+    **Teams 匯出的 Word 逐字稿是「cue 區塊」格式**，三行一組：
+
+        00:13:48.382 --> 00:13:51.822
+        Elaine Chen 陳怡芳
+        Okay, since it sounds that we have the conclusion...
+
+    2026-09-17 實測，這個格式以前會壞成三件事，而且一件都不拋錯：
+
+    1. 整行時間碼被 `_TS_PREFIX_RE` 剝掉開頭，留下 `.382 --> 00:13:51.822`
+       **當成一行內容**。時間碼是 metadata（`Line.ts` 早就有這個欄位），
+       給它一個行號等於讓三分之二的行號變成雜訊，也讓 chunk 預算被吃掉。
+    2. 發言者自己佔一行、後面沒有冒號，所以 `_SPEAKER_RE` 完全配不到 ——
+       `doc.speakers` 是空的，每一行的 speaker 都是空字串。
+    3. 於是 `core/evidence.py` 那句 `if line and line.speaker:` 永遠不成立，
+       **AI 自己填的 speaker 就原樣留下來了** —— §4.2 承諾的「speaker 一律
+       以逐字稿為準，不採信 AI」在這個格式底下整條失效。公司用 Teams，
+       這條路徑一定會走到。
+
+    **不吃掉內容的作法**：只有在「時間碼的下一行看起來是名字，**而且這個
+    cue 後面還有別的內容**」時才把它當發言者。少了後面那個條件，一個沒有
+    發言者行的 cue 會被吃掉它唯一的那句話 —— 降級可以，掉內容不行。
+    """
+    items: List[Tuple[str, str]] = []
     for line in raw.splitlines():
         s = line.strip()
-        if not s:
+        if s:
+            items.append(("ts" if _TS_LINE_RE.match(s) else "txt", s))
+
+    rows: List[Tuple[str, str, str]] = []
+    cur_speaker = ""
+    ts = ""
+    i, n = 0, len(items)
+    while i < n:
+        kind, s = items[i]
+        if kind == "ts":
+            ts = s.split("-->")[0].strip().split(".")[0]
+            nxt = items[i + 1] if i + 1 < n else None
+            after = items[i + 2] if i + 2 < n else None
+            if (nxt and nxt[0] == "txt" and after and after[0] == "txt"
+                    and _looks_like_speaker(nxt[1])):
+                cur_speaker = nxt[1]
+                i += 2                       # 時間碼與發言者都不佔行號
+                continue
+            i += 1
             continue
-        ts = ""
+
+        line_ts = ts
         m = _TS_PREFIX_RE.match(s)
         if m and len(s) > len(m.group(0)):
-            ts = m.group(1)
+            line_ts = m.group(1)
             s = s[m.end():]
         m = _BRACKET_SPEAKER_RE.match(s) or _SPEAKER_RE.match(s)
         if m and len(m.group(1)) <= 28:
             cur_speaker = m.group(1).strip()
-            rows.append((cur_speaker, m.group(2).strip(), ts))
+            rows.append((cur_speaker, m.group(2).strip(), line_ts))
         else:
-            rows.append((cur_speaker, s, ts))
+            rows.append((cur_speaker, s, line_ts))
+        i += 1
     return rows
 
 

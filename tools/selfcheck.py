@@ -902,6 +902,18 @@ CHECKS = [
     ("export/labels.py", '"list_sep"', "串名字用的分隔符跟著文件語言"),
     ("export/labels.py", "Citations not found in the transcript",
      "未驗證引文的警語不再有單複數問題"),
+
+    # --- Teams 匯出的 Word 逐字稿（cue 區塊格式）---
+    ("core/transcript.py", "def _looks_like_speaker",
+     "認得出「整行只有發言者名字」"),
+    ("core/transcript.py", 'ts = s.split("-->")[0].strip().split(".")[0]',
+     "整行時間碼收成 metadata，不佔行號"),
+    ("ui/tab_transcript.py", "ln.ts != prev_ts",
+     "逐字稿分頁看得到時間碼（存了要給人看）"),
+    ("tools/uitest_sources.py", "def test_teams_cue_blocks",
+     "有工具在守 Teams 的三行一組格式"),
+    ("tools/uitest_sources.py", "def test_evidence_speaker_comes_from_transcript",
+     "有工具在守「佐證的發言者來自逐字稿，不是 AI 說的」"),
 ]
 
 

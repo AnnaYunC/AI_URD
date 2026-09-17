@@ -137,6 +137,7 @@ class TranscriptTab(QWidget):
                 'font-size:%dpx; font-weight:600; border-bottom:1px solid %s;">%s</td></tr>'
                 % (T.S4, T.S2, T.TEXT_2, T.FS_SM, T.BORDER,
                    _esc(self._source_caption(sid, td))))
+            prev_ts = ""
             for ln in td.lines:
                 is_cited = ln.ref in self.cited
                 bar = ("border-left:2px solid %s;" % T.PRIMARY) if is_cited else \
@@ -144,13 +145,23 @@ class TranscriptTab(QWidget):
                 bg = ("background:%s;" % T.PRIMARY_SOFT) if is_cited else ""
                 speaker = ('<span style="color:%s;font-weight:600;">%s</span>　'
                            % (T.TEXT_2, _esc(ln.speaker))) if ln.speaker else ""
+                # 時間碼放在行號底下的第二行 —— 它不佔任何橫向寬度（那一欄
+                # 本來就只放一個 `T1-0030`），而它是「回到錄音聽那一段」唯一的
+                # 入口。`Line.ts` 早就存著，2026-09-17 之前卻沒有任何地方顯示
+                # 它：存了不給人看，等於沒有保留。
+                # 只在時間變動時印，同一個 cue 的續行不重複。
+                stamp = ""
+                if ln.ts and ln.ts != prev_ts:
+                    stamp = ('<br><span style="color:%s;">%s</span>'
+                             % (T.TEXT_3, _esc(ln.ts)))
+                prev_ts = ln.ts or prev_ts
                 rows.append(
                     '<tr id="%s"><td width="58" style="padding:5px 10px 5px 0; color:%s; '
                     'font-family:%s; font-size:%dpx; vertical-align:top; white-space:nowrap;">'
-                    '<a name="%s">%s</a></td>'
+                    '<a name="%s">%s</a>%s</td>'
                     '<td width="100%%" style="padding:5px 10px; %s %s color:%s; font-size:%dpx; '
                     'line-height:170%%;">%s%s</td></tr>'
-                    % (ln.ref, T.TEXT_3, T.FONT_MONO, T.FS_XS, ln.ref, ln.ref,
+                    % (ln.ref, T.TEXT_3, T.FONT_MONO, T.FS_XS, ln.ref, ln.ref, stamp,
                        bar, bg, T.TEXT, T.FS_MD, speaker, _esc(ln.text)))
         html = ('<table cellspacing="0" cellpadding="0" width="100%%">%s</table>'
                 % "".join(rows))
