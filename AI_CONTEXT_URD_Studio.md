@@ -60,6 +60,31 @@ python main.py --provider tgenie --selftest
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
 
+### 2026-09-17：對齊公司官方 URD template
+
+使用者提供了官方 template 的原文，存成 `docs/公司URD_Template.md`（權威來源，
+不要改它的內容）。**在那份檔案出現之前，`SECTIONS` 宣稱「對齊公司 template」
+而沒有任何東西可以核對** —— 於是 `User Roles` 的 `Headcount` / `Sites` 在
+工具裡活了很久，沒有人回答得出「這是 template 要求的，還是我們自己加的」。
+
+| 項目 | 改成 | 為什麼 |
+|---|---|---|
+| **User Roles 欄位** | `User Role` ／ `Group` ／ `Permission Levels` ／ `Notes`（四欄）| `Headcount` / `Sites` 不在 template 裡、**沒有任何程式讀它們**、提示詞自己就寫著「沒講就留空不要估算」，而且實測它們即使全空仍佔掉表格 30% 的橫向寬度。`Field.is_empty()` 對 table 只看有沒有列，所以那兩欄空著不影響任何品質訊號 —— 空得無聲無息 |
+| **一種角色可以多 group** | 提示詞要求多值回**陣列**，不要自己串標點 | 分隔符由 `schema._punct()` 依文件語言決定（英文 `; `、中文 `、`）。模型自己串的話，英文文件裡就會出現頓號 |
+| **Basic Information** | 補上 `Meta.department` | template 要 Requestor Name / **Department** / Date。送件給 IT 時「哪個部門開的需求」是分派的鍵，廠區代替不了。**`location` 保留** —— 權限與範圍常照廠區切，拿掉等於掉內容 |
+| **Expected completion date** | 表頭改 `Expected (Date & Reason)`，提示詞要求日期後面接理由，欄寬 78 → 150px | template 的範例是 `2025/12/E，The new regulation takes effect.`。少了理由，IT 分不出這個時程是法規硬性要求還是隨口說的。**資料型別不動**（仍是單一字串，與 template 的單一格一致），所以就地編輯與 Requirement Detail 都不用改 |
+
+**舊專案檔有做遷移。** `schema._migrate_roles()` 把五欄對位搬成四欄，
+並且**把 Headcount 與 Sites 併進 `Notes` 而不是丟掉** —— 那是使用者真的填過
+的內容。不做遷移的話 `coerce_value()` 會把多出來的格併進最後一欄，於是
+Permission 跟 Sites 一起擠進 `Notes`、Headcount 落到 `Permission Levels`：
+整列錯位而且不拋錯。`tools/uitest_shapes.test_roles_migration` 守這件事，
+含負向控制。
+
+**還沒對齊的差異**（都是我們刻意多做的，理由記在 `docs/公司URD_Template.md`
+第二節）：流程圖、Gap Summary、In/Out of Scope、Requirement Detail 的七個
+子欄位、整個 Appendix、以及四個追溯屬性。
+
 ### 2026-09-17：Teams 匯出的 Word 逐字稿 —— 佐證的發言者其實一直是 AI 說的
 
 使用者看了 Transcript 分頁，問「時間碼存成這樣是設計期待的結果嗎」。

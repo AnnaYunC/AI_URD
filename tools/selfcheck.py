@@ -914,6 +914,24 @@ CHECKS = [
      "有工具在守 Teams 的三行一組格式"),
     ("tools/uitest_sources.py", "def test_evidence_speaker_comes_from_transcript",
      "有工具在守「佐證的發言者來自逐字稿，不是 AI 說的」"),
+
+    # --- 對齊公司官方 URD template（2026-09-17）---
+    ("docs/公司URD_Template.md", "Basic Information",
+     "官方 template 有存查，schema 的差異可以核對"),
+    ("core/schema.py", '"User Role", "Group", "Permission Levels", "Notes"',
+     "User Roles 欄位對齊 template"),
+    ("core/schema.py", "def _migrate_roles", "舊的五欄專案檔對位搬過來"),
+    ("tools/uitest_shapes.py", "def test_roles_migration",
+     "有工具在守那段遷移（含負向控制）"),
+    ("core/schema.py", "department: str = \"\"", "Basic Information 有 Department"),
+    ("ui/w_upload.py", "self.in_dept", "Upload 頁填得了 Department"),
+    ("export/render.py", '("Department", m.department)', "匯出印得出 Department"),
+    ("ai/prompts/p3c_roles_nfr.md", "一種角色可以有多個 group",
+     "提示詞說明 Group 可以多值"),
+    ("ai/prompts/p2_consolidate.md", "日期後面接逗號再寫**為什麼是那個時間**",
+     "完成日要帶理由（template 的 Date & Reason）"),
+    ("export/render.py", "Expected (Date & Reason)",
+     "匯出的表頭講出那一欄要日期與理由"),
 ]
 
 

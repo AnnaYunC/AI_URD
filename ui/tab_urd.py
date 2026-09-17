@@ -885,7 +885,10 @@ class RequirementTable(QFrame):
     # (欄索引, 基準寬度)。REQUIREMENT（索引 1）是 Stretch，吃掉剩下的。
     # ID 欄要放得下 `REQ-01` 加上 QSS 的 item padding（左右各 12px）——
     # 70px 會被截成 `RE…`，而那是這份文件的識別碼，截不得。
-    COL_W = ((0, 86), (2, 126), (3, 78), (4, 104))
+    # EXPECTED 從 78 加寬到 150：官方 template 那一格要的是「日期**與理由**」
+    # （範例 `2025/12/E，The new regulation takes effect.`），78px 連日期都快放不下。
+    # 加寬的空間來自 User Roles 砍掉兩欄之後省下來的橫向預算。
+    COL_W = ((0, 86), (2, 126), (3, 150), (4, 104))
 
     def __init__(self, doc: URDDocument, parent=None):
         super().__init__(parent)
@@ -941,7 +944,11 @@ class RequirementTable(QFrame):
             exp = QTableWidgetItem(req.expected_completion_date or "")
             if not req.expected_completion_date:
                 exp.setForeground(QColor(T.TEXT_3))
-            exp.setToolTip(tr("雙擊可直接填寫預計完成日（AI 不會推測日期）"))
+            # 內容可能是一句話（日期＋理由），欄寬放不下時 Qt 會截斷 ——
+            # 所以有值就把全文放進 tooltip，沒值才顯示填寫說明。
+            exp.setToolTip(req.expected_completion_date or
+                           tr("雙擊填寫預計完成日與理由，例如「2025/12/E，"
+                              "新法規上路」。AI 不會推測日期，沒有就留空"))
             self.tb.setItem(r, 3, exp)
             self.tb.setCellWidget(r, 4, self._wrap(Pill.source(req.source)))
             self.tb.setRowHeight(r, self._row_height(r))
@@ -1287,7 +1294,8 @@ class RequirementDetailCard(QFrame):
         # （2026-09-02 回報「requirement list 好像不能編輯?」）。
         self._sub(lay, "Item", req.item, "item")
         self._sub(lay, "Description (User Story)", req.description, "description")
-        self._sub(lay, "Expected Completion Date", req.expected_completion_date,
+        self._sub(lay, "Expected Completion Date (Date & Reason)",
+                  req.expected_completion_date,
                   "expected_completion_date")
         self._sub(lay, "Scenario Description", req.scenario_description,
                   "scenario_description")

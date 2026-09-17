@@ -53,29 +53,33 @@ def check(ok: bool, what: str, detail: str = ""):
 # 「會讓 row[c] 出事」的方言都列進來。每一種都真的見過或合理可預期：
 # 物件列是 LLM 產表格最常見的形狀，字串列則是它把整列寫成一句話。
 DIALECTS = {
+    # 欄位是 `User Role / Group / Permission Levels / Notes`
+    # （2026-09-17 對齊公司官方 template，見 docs/公司URD_Template.md）。
     "每列一個物件": [
-        {"Role": "招募專員", "User Group": "HR", "Headcount": "22",
-         "Sites": "五個據點", "Permission": "Edit"},
-        {"Role": "用人主管", "User Group": "各部門", "Headcount": "180",
-         "Sites": "全廠", "Permission": "Approve"},
+        {"User Role": "招募專員", "Group": "HR", "Permission Levels": "Edit",
+         "Notes": "HQ 與四個海外廠區"},
+        {"User Role": "用人主管", "Group": "各部門", "Permission Levels": "Approve",
+         "Notes": "依部門層級"},
     ],
     "物件但欄位名大小寫底線不同": [
-        {"role": "薪酬專員", "user_group": "C&B", "head_count": "5",
-         "sites": "HQ", "permission": "Admin"},
+        {"user_role": "薪酬專員", "group": "C&B", "permission_levels": "Admin",
+         "notes": "HQ"},
     ],
     "物件多帶了表頭沒有的欄位": [
-        {"Role": "IT", "User Group": "資訊部", "Headcount": "3",
-         "Sites": "HQ", "Permission": "Admin", "Note": "負責 SSO 串接"},
+        {"User Role": "IT", "Group": "資訊部", "Permission Levels": "Admin",
+         "Notes": "HQ", "Extra": "負責 SSO 串接"},
     ],
     "整個欄位是一個物件": {
-        "Role": "系統管理員", "User Group": "IT", "Headcount": "2",
-        "Sites": "HQ", "Permission": "Admin"},
-    "每列一個字串": ["招募專員／HR／22／五個據點／Edit"],
+        "User Role": "系統管理員", "Group": "IT", "Permission Levels": "Admin",
+        "Notes": "HQ"},
+    "每列一個字串": ["招募專員／HR／Edit／HQ"],
+    # 這一列同時是「一種角色可以隸屬多個 group」的正路 —— 提示詞要求多個
+    # group 回陣列，由程式依文件語言挑分隔符（§_punct）。
     "欄位裡還有陣列": [
-        ["稽核", "稽核室", "4", ["HQ", "台中"], "View"],
+        ["稽核", ["稽核室", "風控"], "View", "HQ"],
     ],
     "列數比表頭多": [
-        ["法務", "法務室", "2", "HQ", "View", "只看不改"],
+        ["法務", "法務室", "View", "HQ", "只看不改"],
     ],
 }
 
@@ -97,14 +101,16 @@ def test_coerce():
     out = coerce_value(spec, DIALECTS["物件多帶了表頭沒有的欄位"])
     check("SSO" in "".join(out[0]), "表頭外的欄位沒有被丟掉", "得到 %r" % (out,))
     out = coerce_value(spec, DIALECTS["欄位裡還有陣列"])
-    check("台中" in "".join(out[0]), "巢狀陣列被攤平而不是丟掉", "得到 %r" % (out,))
+    check("風控" in "".join(out[0]),
+          "**多個 group 被攤平而不是丟掉**（一種角色可以多 group）",
+          "得到 %r" % (out,))
     out = coerce_value(spec, DIALECTS["列數比表頭多"])
     check("只看不改" in "".join(out[0]), "多出來的欄位併進最後一欄",
           "得到 %r" % (out,))
 
     # 欄位名對得上就照欄序放，不可以照物件自己的順序。
-    out = coerce_value(spec, [{"Permission": "View", "Role": "訪客"}])
-    check(out and out[0][0] == "訪客" and out[0][-1] == "View",
+    out = coerce_value(spec, [{"Permission Levels": "View", "User Role": "訪客"}])
+    check(out and out[0][0] == "訪客" and out[0][2] == "View",
           "照欄位名對位，不是照物件順序", "得到 %r" % (out,))
 
     # list 與 text 欄位同一套規則。
@@ -139,15 +145,69 @@ def test_coerce():
 
     # 表格儲存格裡的巢狀清單也要跟著語言。
     roles = FIELD_SPEC_BY_KEY["roles"]
-    cell_en = coerce_value(roles, [{"Role": "Manager",
-                                    "Permission": ["Edit", "Approve"]}], "en")
-    cell_zh = coerce_value(roles, [{"Role": "Manager",
-                                    "Permission": ["Edit", "Approve"]}], "zh-TW")
+    multi = [{"User Role": "Manager", "Group": ["Recruiting", "TA"],
+              "Permission Levels": "Approve"}]
+    cell_en = coerce_value(roles, multi, "en")
+    cell_zh = coerce_value(roles, multi, "zh-TW")
     flat_en, flat_zh = str(cell_en), str(cell_zh)
-    check("、" not in flat_en and "Edit; Approve" in flat_en,
+    check("、" not in flat_en and "Recruiting; TA" in flat_en,
           "英文表格儲存格用半角分號", flat_en)
-    check("Edit、Approve" in flat_zh,
+    check("Recruiting、TA" in flat_zh,
           "**中文照樣用頓號**（負向控制：不是把頓號一律拿掉）", flat_zh)
+    # 順帶釘住「用欄位名對位」：Group 一定落在第 2 欄，不是照物件順序。
+    check(cell_en and cell_en[0][0] == "Manager" and "Recruiting" in cell_en[0][1],
+          "多值的 Group 落在 Group 那一欄", repr(cell_en))
+
+
+def test_roles_migration():
+    """舊 `.urdproj` 的 User Roles 五欄要被**對位**搬到新的四欄。
+
+    2026-09-17 欄位改成 `User Role / Group / Permission Levels / Notes`
+    （對齊公司官方 template，Headcount 與 Sites 不在 template 裡）。
+
+    **不能就這樣交給 `coerce_value()`**：它對「格數多於表頭」的處理是把多的
+    併進最後一欄，於是 Headcount 落到 `Permission Levels`、Permission 跟
+    Sites 一起擠進 `Notes` —— 整列錯位，而且不拋錯。使用者打開舊專案只會
+    看到一張亂掉的表，不知道發生什麼事。
+
+    而且 Headcount / Sites **不可以丟掉**：那是使用者真的填過的內容，
+    併進 Notes（降級可以，掉內容不行）。
+    """
+    print("\n[舊 roles 五欄的遷移]")
+    from core.schema import URDDocument
+    old = {"meta": {"title": "舊專案"},
+           "fields": {"roles": {"value": [
+               ["招募專員", "Recruiting", "22", "HQ / AZ / JASM", "Edit"],
+               ["HRDS", "HR Digital Solutions", "4", "HQ", "Admin"]],
+               "source": "extracted", "confidence": "high", "evidence": []}}}
+    rows = URDDocument.from_dict(old).field("roles").value
+    check(all(len(r) == 4 for r in rows), "變成四欄", repr(rows))
+    check(rows[0][0] == "招募專員" and rows[0][1] == "Recruiting",
+          "角色與 group 對得上", repr(rows[0]))
+    check(rows[0][2] == "Edit",
+          "**Permission 落在 Permission Levels，不是被擠到 Notes**", repr(rows[0]))
+    check("22" in rows[0][3] and "AZ" in rows[0][3],
+          "Headcount 與 Sites 併進 Notes 而不是被丟掉", repr(rows[0]))
+
+    # 新格式（四欄）不可以被這段遷移動到。
+    fresh = {"meta": {}, "fields": {"roles": {"value": [
+        ["Manager", "各部門", "Approve", "依部門層級"]],
+        "source": "extracted", "confidence": "high", "evidence": []}}}
+    got = URDDocument.from_dict(fresh).field("roles").value
+    check(got == [["Manager", "各部門", "Approve", "依部門層級"]],
+          "新格式原樣載入", repr(got))
+
+    # 負向控制：拿掉遷移，整列必須錯位（證明上面那幾條不是白驗的）。
+    from core import schema as _schema
+    orig = _schema._migrate_roles
+    try:
+        _schema._migrate_roles = lambda v: v
+        bad = URDDocument.from_dict(old).field("roles").value
+        check(bad and bad[0][2] != "Edit",
+              "**負向控制**：少了遷移，Permission 就不在 Permission Levels 了",
+              repr(bad[0] if bad else bad))
+    finally:
+        _schema._migrate_roles = orig
 
 
 def test_engine_warns():
@@ -332,6 +392,7 @@ def main() -> int:
     app.setPalette(theme.palette())
 
     test_coerce()
+    test_roles_migration()
     test_engine_warns()
     test_five_consumers(app)
     test_export_language(app)

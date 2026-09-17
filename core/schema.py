@@ -419,8 +419,17 @@ SECTIONS: List[SectionSpec] = [
         key="roles_scope", title="User Roles & Scope",
         subtitle="使用者族群、角色與權限層級，以及本次範圍界線",
         fields=[
+            # 欄位對齊公司官方 template（見 docs/公司URD_Template.md）。
+            # 2026-09-17 之前是 `Role / User Group / Headcount / Sites /
+            # Permission`，而 Headcount 與 Sites **不在 template 裡**，也沒有
+            # 任何程式在讀它們 —— 真實逐字稿也幾乎不會講（提示詞自己就寫著
+            # 「沒講就留空，不要估算」）。實測它們即使全空仍佔掉表格 30% 的
+            # 橫向寬度，而 `Field.is_empty()` 對 table 只看有沒有列，
+            # 所以那兩欄空著完全不影響任何品質訊號 —— 空得無聲無息。
+            # **Group 一格可以放多個群組**（一種角色可以隸屬多個 group），
+            # 多值的分隔符跟著文件語言，見 `_punct()`。
             FieldSpec("roles", "User Roles", "table",
-                      columns=["Role", "User Group", "Headcount", "Sites", "Permission"]),
+                      columns=["User Role", "Group", "Permission Levels", "Notes"]),
             FieldSpec("in_scope", "In Scope", "list"),
             FieldSpec("out_of_scope", "Out of Scope", "list",
                       hint="明確寫出不做什麼，可避免下游 PRD 擴張"),
@@ -532,6 +541,35 @@ def _table_row(row: Any, columns: List[str], lang: str = "") -> List[str]:
             cells = cells[:n - 1] + ["　".join(cells[n - 1:])]
         return (cells + [""] * n)[:n]
     return ([_cell_text(row, lang)] + [""] * n)[:n]
+
+
+def _migrate_roles(value: Any) -> Any:
+    """舊的 User Roles 五欄 -> 新的四欄。
+
+    舊：`[Role, User Group, Headcount, Sites, Permission]`
+    新：`[User Role, Group, Permission Levels, Notes]`
+
+    **不能就這樣交給 `coerce_value()`。** 它對「格數多於表頭」的處理是把多的
+    併進最後一欄，於是 Headcount 會落到 `Permission Levels`、Permission 會跟
+    Sites 一起擠進 `Notes` —— 整列錯位，而且不拋錯。
+
+    所以這裡明確對位，並且**把 Headcount 與 Sites 併進 Notes** 而不是丟掉：
+    使用者真的填過的人數與廠區是內容，降級可以，掉內容不行。
+
+    只處理「剛好五格」的列 —— 存檔當時的欄位集是固定的，所以五格只可能是
+    舊格式。四格（新格式）或其他格數原樣交給 `coerce_value()`。
+    """
+    if not isinstance(value, list):
+        return value
+    out = []
+    for row in value:
+        if isinstance(row, (list, tuple)) and len(row) == 5:
+            role, group, headcount, sites, perm = [str(c or "").strip() for c in row]
+            notes = "　".join(x for x in (headcount, sites) if x)
+            out.append([role, group, perm, notes])
+        else:
+            out.append(row)
+    return out
 
 
 def coerce_value(spec: Optional[FieldSpec], value: Any, lang: str = "") -> Any:
@@ -655,6 +693,12 @@ class Meta:
     urd_id: str = ""
     title: str = ""
     requestor_name: str = ""
+    # 官方 template 的 Basic Information 要的是 Requestor Name / **Department**
+    # / Date of Request，而我們一直只有 location（廠區）。送件給 IT 時
+    # 「哪個部門開的需求」是分派與追蹤的鍵，廠區代替不了它。
+    # `location` 留著：這家公司是 HQ ＋ 四個海外廠，權限與範圍常常照廠區切，
+    # 那是真實會用到的資料，拿掉等於掉內容。
+    department: str = ""
     location: str = ""
     date: str = ""
     transcript_file: str = ""
@@ -798,6 +842,8 @@ class URDDocument:
         doc = URDDocument.blank(Meta(**d.get("meta", {})))
         for k, v in (d.get("fields") or {}).items():
             f = Field.from_dict(v)
+            if k == "roles":
+                f.value = _migrate_roles(f.value)
             # 載入時也收斂一次形狀。這一行不是多餘的防呆：2026-09-14 之前
             # 存下來的 `.urdproj` 裡已經有不合約的值（AI 回什麼就存什麼），
             # 只修 engine 的話那些舊檔一打開還是會在 `row[c]` 炸開。

@@ -279,6 +279,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
 
     from core import lang as _lang
     meta_rows = [["URD ID", m.urd_id], ["Requestor", m.requestor_name],
+                 ["Department", m.department],
                  ["Location", m.location], ["Date", m.date],
                  ["Version", m.version], ["Status", m.status]]
     meta_rows += [[k, v or "—"] for k, v in _render.source_rows(doc_model)]
@@ -369,7 +370,8 @@ def _req_list(d, doc_model: URDDocument):
         return
     rows = [[r.id, r.item, r.description, _prio(doc_model, r),
              r.expected_completion_date or "—"] for r in doc_model.requirements]
-    _table(d, ["ID", "Item", "Description (User Story)", "Priority", "Expected"],
+    _table(d, ["ID", "Item", "Description (User Story)", "Priority",
+                   "Expected (Date & Reason)"],
            rows, widths=[0.7, 1.3, 3.0, 0.9, 0.8])
 
 

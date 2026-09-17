@@ -4,9 +4,13 @@
 產出 User Roles & Scope 與 Non-Functional Requirements 兩節。
 
 【規則】
-- `roles`：表格 `[[Role, User Group, Headcount, Sites, Permission]]`。
-  Permission 只能是 `View` / `Edit` / `Approve` / `Admin`。
-  Headcount 逐字稿沒講就填空字串，不要估算。
+- `roles`：表格 `[[User Role, Group, Permission Levels, Notes]]`。
+  - `Permission Levels` 只能是 `View` / `Edit` / `Approve` / `Admin`，
+    一個角色有多種權限就用 `/` 串起來（例如 `Manage / Edit / View`）。
+  - `Group` 是這個角色隸屬的組織或群體。**一種角色可以有多個 group** ——
+    有多個就回一個字串陣列，不要自己用標點串起來（分隔符由程式依文件語言決定）。
+  - `Notes` 放限制或前提，例如 `IT only`、`依部門層級決定`。
+    逐字稿沒有提到就填空字串，**不要編**。
 - `in_scope` / `out_of_scope`：條列。**out_of_scope 特別重要**，
   逐字稿中任何「這次先不做」「先不要放進來」都要列出。
 - NFR 四欄各寫 2–4 句：`nfr_access`（登入與權限）、`nfr_security`（安全與法遵）、

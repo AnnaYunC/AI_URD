@@ -160,16 +160,20 @@ class UploadPage(QWidget):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
 
+        # 排法照官方 template 的 Basic Information：Requestor Name /
+        # Department / Date of Request 先來，其餘是我們自己加的。
+        # Department 與 Requestor Name 並排 —— 兩者回答的是同一個問題
+        # 「誰開的需求」，而它是 IT 收到單子之後分派的鍵。
         self.in_name = QLineEdit()
         self.in_name.setPlaceholderText(tr("例如：陳彥廷"))
         self.in_name.textChanged.connect(self._refresh)
         grid.addWidget(label("Requestor Name", "Label"), 0, 0)
         grid.addWidget(self.in_name, 1, 0)
 
-        self.in_loc = QComboBox()
-        self.in_loc.addItems(LOCATIONS)
-        grid.addWidget(label("Location", "Label"), 0, 1)
-        grid.addWidget(self.in_loc, 1, 1)
+        self.in_dept = QLineEdit()
+        self.in_dept.setPlaceholderText(tr("例如：HR Digital Solutions"))
+        grid.addWidget(label("Department", "Label"), 0, 1)
+        grid.addWidget(self.in_dept, 1, 1)
 
         self.in_date = QDateEdit()
         self.in_date.setCalendarPopup(True)
@@ -178,10 +182,15 @@ class UploadPage(QWidget):
         grid.addWidget(label("Date", "Label"), 2, 0)
         grid.addWidget(self.in_date, 3, 0)
 
+        self.in_loc = QComboBox()
+        self.in_loc.addItems(LOCATIONS)
+        grid.addWidget(label("Location", "Label"), 2, 1)
+        grid.addWidget(self.in_loc, 3, 1)
+
         self.in_title = QLineEdit()
         self.in_title.setPlaceholderText(tr("例如：Offer 核准流程數位化"))
-        grid.addWidget(label("Project Title", "Label"), 2, 1)
-        grid.addWidget(self.in_title, 3, 1)
+        grid.addWidget(label("Project Title", "Label"), 4, 0)
+        grid.addWidget(self.in_title, 5, 0)
 
         # 輸出語言與逐字稿語言刻意分開：可能拿德文逐字稿產出英文 URD 給德國廠。
         # 上傳檔案後會依偵測結果自動建議，但使用者隨時可以改。
@@ -190,11 +199,11 @@ class UploadPage(QWidget):
             self.in_lang.addItem(l.label, l.code)
         self.in_lang.activated.connect(
             lambda _i: setattr(self, "_lang_touched", True))
-        grid.addWidget(label("Output Language", "Label"), 4, 0)
-        grid.addWidget(self.in_lang, 5, 0)
+        grid.addWidget(label("Output Language", "Label"), 4, 1)
+        grid.addWidget(self.in_lang, 5, 1)
         hint = label(tr("URD 內文的語言；逐字稿的引文一律保留原文"), "Faint")
         hint.setWordWrap(True)
-        grid.addWidget(hint, 5, 1)
+        grid.addWidget(hint, 6, 0, 1, 2)
 
         bl.addLayout(grid)
         bl.addWidget(spacer(T.S1))
@@ -703,6 +712,7 @@ class UploadPage(QWidget):
         meta = Meta(
             title=self.in_title.text().strip() or "Untitled URD",
             requestor_name=self.in_name.text().strip(),
+            department=self.in_dept.text().strip(),
             location=self.in_loc.currentText(),
             date=self.in_date.date().toString("yyyy-MM-dd"),
             # 多份就全部列出來。匯出的「Source Transcript」是這份文件的出處，

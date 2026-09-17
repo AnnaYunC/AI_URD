@@ -83,6 +83,7 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
     L.append("|---|---|")
     from core import lang as _lang
     rows = [("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+            ("Department", m.department),
             ("Location", m.location), ("Date", m.date),
             ("Version", m.version), ("Status", m.status)]
     rows += source_rows(doc)
@@ -195,7 +196,7 @@ def _md_value(fs, f, doc) -> List[str]:
 def _md_req_list(doc: URDDocument) -> List[str]:
     if not doc.requirements:
         return ["_%s_" % LBL(doc, "no_requirements"), ""]
-    out = ["| ID | Item | Description (User Story) | Priority | Expected |",
+    out = ["| ID | Item | Description (User Story) | Priority | Expected (Date & Reason) |",
            "|---|---|---|---|---|"]
     for r in doc.requirements:
         out.append("| %s | %s | %s | %s | %s |" % (
@@ -365,6 +366,7 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
     P.append("<h1>%s</h1>" % _h(m.title or "User Requirements Document"))
     P.append('<div class="meta">')
     for k, v in ([("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+                  ("Department", m.department),
                   ("Location", m.location), ("Date", m.date),
                   ("Version", m.version)] + source_rows(doc)):
         P.append("<div><span>%s</span>%s</div>" % (_h(k), _h(v or "—")))
@@ -507,7 +509,7 @@ def _html_req_list(doc: URDDocument) -> str:
                               _h(r.expected_completion_date or "—"))
         for r in doc.requirements)
     return ("<table><thead><tr><th>ID</th><th>Item</th><th>Description (User Story)</th>"
-            "<th>Priority</th><th>Expected</th></tr></thead><tbody>%s</tbody></table>" % rows)
+            "<th>Priority</th><th>Expected (Date &amp; Reason)</th></tr></thead><tbody>%s</tbody></table>" % rows)
 
 
 def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
@@ -813,6 +815,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
     P.append(_qh(1, m.title or "User Requirements Document"))
     meta_rows = [[k, v or "—"] for k, v in
                  ([("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+                   ("Department", m.department),
                    ("Location", m.location), ("Date", m.date),
                    ("Version", m.version)] + source_rows(doc))]
     P.append(_qtable(["Field", "Value"], meta_rows))
@@ -828,7 +831,8 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
             if not doc.requirements:
                 P.append('<p style="color:#9AA0A6;"><i>%s</i></p>' % LBL(doc, "no_requirements"))
             else:
-                P.append(_qtable(["ID", "Item", "Description (User Story)", "Priority", "Expected"],
+                P.append(_qtable(["ID", "Item", "Description (User Story)", "Priority",
+                   "Expected (Date & Reason)"],
                                  [[r.id, r.item, r.description, _prio(doc, r),
                                    r.expected_completion_date or "—"] for r in doc.requirements]))
         elif spec.kind == "requirement_detail":

@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-17.22"
+BUILD = "2026-09-17.23"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "Teams 的 Word 逐字稿：時間碼不再佔行號也不再壞掉，發言者認得出來（佐證的發言者以前是 AI 說的）"
+BUILD_NOTE = "對齊官方 template：User Roles 四欄（Group 可多值）、Basic Info 補 Department、完成日要帶理由"
 
 
 def git_head() -> str:

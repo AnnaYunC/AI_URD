@@ -298,11 +298,16 @@ NARRATIVE = {
 
 ROLES_NFR = {
     "roles": {
+        # 欄位是 `User Role / Group / Permission Levels / Notes`。
+        # **第一列刻意讓 Group 回一個陣列** —— 一種角色可以隸屬多個 group，
+        # 而那條路徑（陣列 -> 依文件語言選分隔符）只有這裡驗得到。
+        # 第三列刻意留空 Notes：真實逐字稿多數時候不會講限制條件，
+        # mock 全部填滿的話，開發機永遠看不到空格長什麼樣子。
         "value": [
-            ["招募專員", "Recruiting", "22", "HQ / AZ / JASM / ESMC / NJ", "Edit"],
-            ["用人主管", "各事業單位", "約 180", "全廠區", "Approve"],
-            ["HR 薪酬", "C&B", "5", "HQ", "Approve"],
-            ["HRDS", "HR Digital Solutions", "4", "HQ", "Admin"],
+            ["招募專員", ["Recruiting", "TA"], "Edit", "HQ 與四個海外廠區"],
+            ["用人主管", "各事業單位", "Approve", "依部門層級決定可視範圍"],
+            ["HR 薪酬", "C&B", "Approve", ""],
+            ["HRDS", "HR Digital Solutions", "Admin", "IT only"],
         ],
         "source": "extracted", "confidence": "high",
         "evidence": [{"line_ref": "T1-0046", "speaker": "林PM", "quote": "招募這邊加起來二十二個人"}],
