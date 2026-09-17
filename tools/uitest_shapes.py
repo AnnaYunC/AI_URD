@@ -121,6 +121,34 @@ def test_coerce():
     check(coerce_value(spec, []) == [] and coerce_value(spec, None) == [],
           "空值仍然是空的")
 
+    # --- 攤平用的標點不可以固定是中文的 -------------------------------
+    #
+    # 2026-09-17 審視一份 output_lang=en 的 URD 時發現：NFR 四欄的三句英文
+    # 之間印著**全角頓號**（`...local hires.、Contracted workers...`）。
+    # 那個中文標點是**我們自己的程式**加上去的 —— 模型回的是陣列、欄位的
+    # kind 是 text，`coerce_value()` 就用頓號把它串起來。跟 Emma EN-06／
+    # EN-07 完全同一類：不是模型翻譯失敗，是我們把中文寫死在輸出路徑上。
+    nfr = FIELD_SPEC_BY_KEY["nfr_access"]
+    three = ["Access is limited to official employees.",
+             "Contractors are denied access.", "RBAC must be supported."]
+    en = coerce_value(nfr, three, "en")
+    check("、" not in en, "**英文文件的 text 欄位不出現全角頓號**", repr(en))
+    check(en.count("\n") == 2,
+          "三句話變三行（換行是語言中立的，而且那就是它原本的結構）", repr(en))
+    check(all(x in en for x in three), "一句都沒有掉", repr(en))
+
+    # 表格儲存格裡的巢狀清單也要跟著語言。
+    roles = FIELD_SPEC_BY_KEY["roles"]
+    cell_en = coerce_value(roles, [{"Role": "Manager",
+                                    "Permission": ["Edit", "Approve"]}], "en")
+    cell_zh = coerce_value(roles, [{"Role": "Manager",
+                                    "Permission": ["Edit", "Approve"]}], "zh-TW")
+    flat_en, flat_zh = str(cell_en), str(cell_zh)
+    check("、" not in flat_en and "Edit; Approve" in flat_en,
+          "英文表格儲存格用半角分號", flat_en)
+    check("Edit、Approve" in flat_zh,
+          "**中文照樣用頓號**（負向控制：不是把頓號一律拿掉）", flat_zh)
+
 
 def test_engine_warns():
     """形狀不合約時 engine 一定要留一則 warn，合約內的值則不吵。"""

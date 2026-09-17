@@ -334,6 +334,65 @@ def test_both_directions():
           "%r / %r" % (zh.btn_translate.text(), en.btn_translate.text()))
 
 
+def test_off_language():
+    """**產生路徑**也要抓得到「內容不是目標語言」。
+
+    上面那條 `test_no_chinese_left_in_english` 掃的是我們自己印上去的標籤。
+    這一條掃的是另一半：**AI 產出的內容本身**。2026-09-17 審視一份真實的
+    英文 URD 時發現，Appendix 三欄整段是中文，而畫面、統計、頁尾全部顯示
+    正常 —— 七份提示詞每一份都寫著「內文一律使用 {output_lang}」，但提示詞
+    不是保證（§4.3）。使用者會直接把那份檔案寄給 ESMC。
+
+    三件事一起驗，因為漏掉任何一件這條檢查就沒有價值：
+
+    1. 整段中文的欄位**要**抓到。
+    2. 英文句子裡夾一個中文人名／專有名詞**不可以**抓到 —— 那是合理的，
+       假警報會讓人學會忽略這個訊號。
+    3. 中文文件**一段都不可以**抓到（否則每一份中文 URD 都會跳警告）。
+    """
+    print("\n[產生路徑的語言一致性]")
+    from core import translate as TR
+    from core.schema import Meta, URDDocument
+
+    doc = URDDocument.blank(Meta(output_lang="en"))
+    doc.field("background").value = "招募團隊目前的核准流程橫跨三套工具，需要人工回寫。"
+    doc.field("purpose_objective").value = (
+        "Streamline the progression lifecycle for 陳子立's team at HQ.")
+    doc.field("open_questions").value = ["各組織自定義最低年資的上限由誰治理？"]
+    got = {p for p, _t in TR.off_language(doc)}
+    check("background" in got, "整段中文的欄位會被抓到", str(got))
+    check("open_questions[0]" in got, "Appendix 的中文也會被抓到", str(got))
+    check("purpose_objective" not in got,
+          "**英文句子裡夾中文專有名詞不算違規**（否則全是假警報）", str(got))
+
+    zh = URDDocument.blank(Meta(output_lang="zh-TW"))
+    zh.field("background").value = "全中文的文件不該被抓"
+    check(not TR.off_language(zh), "中文文件一段都不會被抓")
+
+    # 引文必須保留受訪者原話，中文引文出現在英文 URD 裡是正確的。
+    # `off_language` 走 `iter_paths()`，而它本來就排除 quote —— 這裡把那個
+    # 保證釘住，免得日後有人為了「掃得更乾淨」另外寫一套列舉。
+    from core.schema import Evidence
+    ev = URDDocument.blank(Meta(output_lang="en"))
+    ev.field("background").value = "All approvals are handled in the SSP system."
+    ev.field("background").evidence = [
+        Evidence(source_id="T1", line_ref="T1-0030", speaker="Ethan",
+                 quote="我們現在還是要走核准流程", verified=True)]
+    check(not TR.off_language(ev),
+          "**佐證引文不算違規**（引文必須維持原話）",
+          str(TR.off_language(ev)))
+
+    # 負向控制：門檻拿掉（改成「有中文就算」）之後，第 2 項必須開始誤報。
+    orig = TR.OFF_LANG_RATIO
+    try:
+        TR.OFF_LANG_RATIO = 0.0
+        loose = {p for p, _t in TR.off_language(doc)}
+        check("purpose_objective" in loose,
+              "**負向控制**：門檻歸零時夾中文的英文句子會被誤報", str(loose))
+    finally:
+        TR.OFF_LANG_RATIO = orig
+
+
 def main() -> int:
     test_paths()
     test_view_preserves_structure()
@@ -342,6 +401,7 @@ def main() -> int:
     test_verify_numbers_terms_residual()
     test_roundtrip()
     test_no_chinese_left_in_english()
+    test_off_language()
     test_both_directions()
     print()
     if FAILED:

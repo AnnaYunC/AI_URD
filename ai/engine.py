@@ -846,6 +846,7 @@ class PipelineWorker(QObject):
 
             # ---- 收尾 ----
             self._normalize_flows(doc)
+            self._check_output_lang(doc)
             # `others` 帶著附件（與日後的第二份逐字稿、回填的追問表）的正典
             # 文字一起存檔。少了它，`.urdproj` 就不是一組自足的證據集 ——
             # 重新開啟之後 `D1-0042` 這種行號再也對不回原文（鐵則 13）。
@@ -1167,7 +1168,7 @@ class PipelineWorker(QObject):
             f = doc.field(k)
             raw_val = item.get("value", f.value)
             spec = schema.FIELD_SPEC_BY_KEY.get(k)
-            f.value = schema.coerce_value(spec, raw_val)
+            f.value = schema.coerce_value(spec, raw_val, self.output_lang.code)
             note = _shape_note(spec, raw_val)
             if note:
                 # 提示詞寫得再清楚，模型還是會回別的形狀（§4.3）。本地收斂
@@ -1241,14 +1242,58 @@ class PipelineWorker(QObject):
 
         doc.analysis = a
 
-        for key, val in (("open_questions", data.get("open_questions")),
-                         ("assumptions", data.get("assumptions")),
-                         ("glossary", data.get("glossary"))):
-            if val:
-                f = doc.field(key)
-                f.value = val
-                f.source = schema.SRC_INFERRED if key != "open_questions" else schema.SRC_EXTRACTED
-                f.confidence = schema.CONF_MEDIUM
+        # --- Appendix 三欄 -------------------------------------------------
+        #
+        # **這一段以前是一條沒有守門的旁路**，2026-09-17 審視英文版輸出時發現：
+        # 它同時繞過了 `coerce_value()`（形狀收斂）與 source 的誠實性判定，
+        # 而主路徑 `_apply_fields()` 兩者都有。
+        #
+        # 1. `open_questions` 以前寫死成 `extracted`。但 `p4_review.md` 的
+        #    JSON 契約裡這三個 key 回的是**純陣列** —— 沒有 source、沒有
+        #    evidence、沒有 confidence。也就是說這裡**結構上不可能有任何
+        #    通過驗證的佐證**，卻掛著綠色的 Extracted 標籤。那正是
+        #    `_demote_unbacked()` 存在的理由（Emma #17），而它從來沒被套到
+        #    這三欄上。使用者看到 Extracted 就不會再去查證 —— 鐵則 5 被打穿。
+        #    三欄一律 `inferred`：內容是 AI 從【原始事實】推導出來的，
+        #    這是它誠實的標籤，而且語意上也對（Open Questions 本來就是
+        #    「訪談還沒解決的事」，標 Extracted 方向剛好相反）。
+        # 2. `f.value = val` 直接落檔，跳過 `coerce_value()`。`glossary` 是
+        #    table 欄位，模型回錯形狀就會繞過 `_table_row()` 直接進文件 ——
+        #    2026-09-14「User Roles 那一節整個打不開」是同一個坑。
+        for key in ("open_questions", "assumptions", "glossary"):
+            val = data.get(key)
+            if not val:
+                continue
+            f = doc.field(key)
+            spec = schema.FIELD_SPEC_BY_KEY.get(key)
+            f.value = schema.coerce_value(spec, val, self.output_lang.code)
+            note = _shape_note(spec, val)
+            if note:
+                self.log.emit("warn", "%s 的值形狀不合約：%s，已在本地收斂"
+                              % (key, note))
+            f.source = schema.SRC_INFERRED
+            f.confidence = schema.CONF_MEDIUM
+
+    def _check_output_lang(self, doc: URDDocument):
+        """輸出語言不是中日文時，檢查有沒有整段還是中文的欄位。
+
+        判定與門檻在 `core.translate.off_language()`，這裡只負責留下紀錄。
+        **只 log，不改內容** —— 我們不知道那段中文是模型偷懶還是它真的
+        只查得到中文資料，擅自刪掉就是掉內容（§7.1 的降級規則）。
+        使用者看得到的那一側由 Export 頁負責（匯出前擋一次）。
+        """
+        try:
+            from core import translate as _tr
+            bad = _tr.off_language(doc)
+        except Exception as e:                            # noqa: BLE001
+            self.log.emit("warn", "輸出語言檢查跳過：%s" % e)
+            return
+        if not bad:
+            return
+        self.log.emit("warn",
+                      "有 %d 段內容不是「%s」（模型沒有遵守輸出語言）：%s"
+                      % (len(bad), self.output_lang.prompt_name,
+                         "、".join(p for p, _t in bad[:8])))
 
     def _warn_empty_appendix(self, doc: URDDocument, facts: List[dict]):
         """Appendix 三欄全空時留一則 warn，並區分是「沒素材」還是「AI 沒做」。

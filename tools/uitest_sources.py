@@ -888,6 +888,62 @@ def test_transcript_tab_shows_all_sources():
               "%s 的行號 %s 在分頁裡定位得到" % (sid, ref))
 
 
+def test_export_maps_line_prefixes():
+    """**匯出的文件要說得出 `T1` 是哪一份檔案。**
+
+    匯出裡每一則佐證都寫著 `T1-0030`，而收到這份 URD 的人沒有工具可以查證 ——
+    他唯一能做的事是回頭翻那份逐字稿，前提是他知道那是哪一份。舊版的 meta
+    表只有一列 `Source Transcript`，值是 `m.transcript_file`（單一字串）：
+    只有一份來源時剛好夠用，**第二輪（T2）或帶參考資料（D1）時就完全對不
+    回去了**。2026-09-17 審視一份真實輸出時發現這個洞。
+
+    這件事比它看起來重要：逐行可追溯是這個工具唯一的核心價值（§11.1），
+    而一個解析不了的行號前綴等於沒有出處。
+
+    四種格式都要驗 —— 各自組一次 meta 表的話遲早有一份會漏掉（§4.2a）。
+    """
+    print("\n[匯出說得出行號前綴是哪一份來源]")
+    import tempfile
+    from core.schema import (Meta, Source, URDDocument, SRC_KIND_DOCUMENT,
+                             SRC_KIND_INTERVIEW)
+    from export import docx_writer, render
+
+    doc = URDDocument.blank(Meta(title="SSP", output_lang="en",
+                                 transcript_file="r1.docx"))
+    doc.sources = [
+        Source(id="T1", kind=SRC_KIND_INTERVIEW, title="r1.docx", round_no=1),
+        Source(id="T2", kind=SRC_KIND_INTERVIEW, title="r2.vtt", round_no=2),
+        Source(id="D1", kind=SRC_KIND_DOCUMENT, title="old_sop.pdf", round_no=1),
+    ]
+    rows = dict(render.source_rows(doc))
+    for sid, fname in (("T1", "r1.docx"), ("T2", "r2.vtt"), ("D1", "old_sop.pdf")):
+        check(sid in rows and fname in rows[sid],
+              "%s 對得回 %s" % (sid, fname), "得到 %r" % rows.get(sid))
+    check("Round 2" in rows.get("T2", ""), "第二輪標得出輪次",
+          "得到 %r" % rows.get("T2"))
+    check("、" not in "".join(rows.values()),
+          "**英文文件裡不出現全角頓號**", str(rows))
+
+    md = render.to_markdown(doc)
+    html = render.to_html(doc)
+    qt = render.to_qt_preview(doc)
+    path = docx_writer.write(doc, os.path.join(tempfile.mkdtemp(), "u.docx"))
+    import docx                                              # type: ignore
+    dx = " ".join(c.text for tb in docx.Document(path).tables
+                  for row in tb.rows for c in row.cells)
+    for name, body in (("Markdown", md), ("HTML", html),
+                       ("Qt 預覽", qt), ("DOCX", dx)):
+        missing = [s for s in ("T2", "r2.vtt", "D1", "old_sop.pdf")
+                   if s not in body]
+        check(not missing, "%s 印得出來源對照" % name, "少了 %r" % missing)
+
+    # 舊 .urdproj 沒有 sources，行為必須完全不變。
+    legacy = URDDocument.blank(Meta(transcript_file="legacy.txt"))
+    check(render.source_rows(legacy) == [("Source Transcript", "legacy.txt")],
+          "**舊專案檔（沒有 sources）退回原本那一列**",
+          str(render.source_rows(legacy)))
+
+
 def main() -> int:
     test_roundtrip()
     test_negative_control()
@@ -907,6 +963,7 @@ def main() -> int:
     test_qa_pipeline_round2()
     test_upload_page_qa()
     test_transcript_tab_shows_all_sources()
+    test_export_maps_line_prefixes()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

@@ -53,9 +53,10 @@ LABELS: Dict[str, Dict[str, str]] = {
     "evidence_unverified": {
         ZH: "⚠ AI 另外引用了 %d 句話，但在逐字稿裡找不到，已不列為佐證。"
             "採用這一欄之前請自行確認。",
-        EN: "⚠ The AI also cited %d passages that could not be found in the "
-            "transcript. They are not listed as evidence. Please verify this "
-            "field before relying on it.",
+        # 句型刻意避開單複數：`%d passages` 在 N=1 時會印出
+        # 「1 passages」，而這句話會出現在寄給 ESMC 的文件裡（2026-09-17）。
+        EN: "⚠ Citations not found in the transcript: %d. They are not listed "
+            "as evidence. Please verify this field before relying on it.",
     },
     "gap_no_content":    {ZH: "目前完全沒有內容", EN: "No content at all yet"},
     "ask_about":         {ZH: "請說明「%s」：%s", EN: "Please describe \"%s\": %s"},
@@ -119,6 +120,10 @@ LABELS: Dict[str, Dict[str, str]] = {
         EN: "The following comes from reference documents and has not been "
             "confirmed by anyone. Please check each item during the interview:",
     },
+    # 把好幾個名字串成一行時的分隔符。**中文用頓號、拉丁語系用分號** ——
+    # 一份英文文件裡出現全角頓號，是我們自己把中文印進去的（2026-09-17）。
+    "list_sep":          {ZH: "、", EN: "; "},
+    "src_round":         {ZH: "第 %d 輪", EN: "Round %d"},
     "qa_sources":        {ZH: "本次使用的來源", EN: "Sources used in this run"},
     "qa_src_id":         {ZH: "代號", EN: "ID"},
     "qa_src_kind":       {ZH: "種類", EN: "Kind"},

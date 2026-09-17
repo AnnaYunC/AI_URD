@@ -34,6 +34,36 @@ def footer_text(doc: URDDocument) -> str:
     # 之後，那句免責聲明就不必要了，也不該留著（留著等於在說我們還沒修）。
     return LBL(doc, "footer") % doc.meta.date
 
+
+def src_kind(doc: URDDocument, src) -> str:
+    """來源種類的顯示名稱，跟著文件語言走（`Source.kind_label` 是繁中的）。"""
+    return LBL(doc, {"interview": "src_interview",
+                     "qa": "src_qa",
+                     "req_doc": "src_req_doc"}.get(src.kind, "src_document"))
+
+
+def source_rows(doc: URDDocument) -> List[tuple]:
+    """meta 表裡的來源列 —— **每一份來源各一列，列名就是行號的前綴。**
+
+    匯出裡每一則佐證都寫著 `T1-0030`，而讀者要能查證就必須先知道 T1 是哪一
+    份檔案。舊版只有一列 `Source Transcript`，值是 `m.transcript_file`（單一
+    字串）：只有一份來源時剛好夠用，**第二輪（T2）或帶參考資料（D1）時就
+    完全對不回去了** —— 而逐行可追溯是這個工具唯一的核心價值（§11.1）。
+    2026-09-17 審視一份真實輸出時發現這個洞。
+
+    `sources` 是空的（舊 `.urdproj`）就退回原本那一列，行為完全不變。
+    四種格式共用這一個函式：各自組一次遲早會有一份漏掉（§4.2a 的教訓）。
+    """
+    if not doc.sources:
+        return [("Source Transcript", doc.meta.transcript_file)]
+    out = []
+    for s in doc.sources:
+        bits = [s.title or "—", src_kind(doc, s)]
+        if getattr(s, "round_no", 1) > 1:
+            bits.append(LBL(doc, "src_round") % s.round_no)
+        out.append((s.id, "　·　".join(bits)))
+    return out
+
 # QTextDocument 版面裡流程圖的預設最大寬度（畫面預覽用）。
 # PDF 另外給更窄的值 —— A4 扣掉左右邊界只剩約 500pt，見 `_qt_flow`。
 QT_FLOW_W = 620
@@ -54,8 +84,8 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
     from core import lang as _lang
     rows = [("URD ID", m.urd_id), ("Requestor", m.requestor_name),
             ("Location", m.location), ("Date", m.date),
-            ("Version", m.version), ("Status", m.status),
-            ("Source Transcript", m.transcript_file)]
+            ("Version", m.version), ("Status", m.status)]
+    rows += source_rows(doc)
     if getattr(m, "source_lang", ""):
         rows.append(("Transcript Language", _lang.label_of(m.source_lang)))
     for k, v in rows:
@@ -334,9 +364,9 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
     P: List[str] = []
     P.append("<h1>%s</h1>" % _h(m.title or "User Requirements Document"))
     P.append('<div class="meta">')
-    for k, v in (("URD ID", m.urd_id), ("Requestor", m.requestor_name),
-                 ("Location", m.location), ("Date", m.date),
-                 ("Version", m.version), ("Source Transcript", m.transcript_file)):
+    for k, v in ([("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+                  ("Location", m.location), ("Date", m.date),
+                  ("Version", m.version)] + source_rows(doc)):
         P.append("<div><span>%s</span>%s</div>" % (_h(k), _h(v or "—")))
     P.append("</div>")
     P.append('<div class="summary">%s</div>' % _h(completeness.summary_line(ds, doc)))
@@ -782,9 +812,9 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
          '\'PingFang TC\',sans-serif; color:#1F2328;">']
     P.append(_qh(1, m.title or "User Requirements Document"))
     meta_rows = [[k, v or "—"] for k, v in
-                 (("URD ID", m.urd_id), ("Requestor", m.requestor_name),
-                  ("Location", m.location), ("Date", m.date),
-                  ("Version", m.version), ("Source Transcript", m.transcript_file))]
+                 ([("URD ID", m.urd_id), ("Requestor", m.requestor_name),
+                   ("Location", m.location), ("Date", m.date),
+                   ("Version", m.version)] + source_rows(doc))]
     P.append(_qtable(["Field", "Value"], meta_rows))
     P.append('<p style="font-size:12px; color:#5F6368;">%s</p>'
              % _h(completeness.summary_line(ds, doc)))

@@ -473,18 +473,34 @@ def default_value(spec: FieldSpec) -> Any:
 # --------------------------------------------------------------------------
 # 形狀收斂：AI 回來的值不一定是 FieldSpec.kind 承諾的那個型別
 # --------------------------------------------------------------------------
-def _cell_text(v: Any) -> str:
+def _punct(lang: str) -> tuple:
+    """攤平用的標點，**跟著文件語言**。回傳 (清單分隔, 鍵值組分隔, 鍵值分隔)。
+
+    2026-09-17 審視一份 output_lang=en 的 URD 時發現：NFR 四欄的三句英文
+    之間印著全角頓號（`...local hires.、Contracted workers...`）。模型回的是
+    陣列、欄位的 kind 是 text，於是 `coerce_value()` 用頓號把它攤平 ——
+    **那個中文標點是我們自己的程式加上去的**，跟 Emma EN-06／EN-07 完全
+    同一類（不是模型翻譯失敗，是我們把中文寫死在輸出路徑上）。
+    """
+    if str(lang or "").lower().startswith(("zh", "ja")):
+        return "、", "；", "："
+    return "; ", "; ", ": "
+
+
+def _cell_text(v: Any, lang: str = "") -> str:
     """把任意一個 JSON 值變成一格看得懂的文字。
 
     巢狀的 list / dict 不是丟掉，是攤平 —— 掉內容比畫得醜嚴重得多。
     """
+    sep, pair_sep, kv = _punct(lang)
     if isinstance(v, dict):
         for k in ("text", "value", "name", "item", "title", "label"):
             if k in v:
-                return _cell_text(v[k])
-        return "；".join("%s：%s" % (k, _cell_text(x)) for k, x in v.items())
+                return _cell_text(v[k], lang)
+        return pair_sep.join("%s%s%s" % (k, kv, _cell_text(x, lang))
+                             for k, x in v.items())
     if isinstance(v, (list, tuple)):
-        return "、".join(_cell_text(x) for x in v)
+        return sep.join(_cell_text(x, lang) for x in v)
     return "" if v is None else str(v)
 
 
@@ -492,32 +508,33 @@ def _norm_col(s: Any) -> str:
     return "".join(str(s or "").lower().split()).replace("_", "").replace("-", "")
 
 
-def _table_row(row: Any, columns: List[str]) -> List[str]:
+def _table_row(row: Any, columns: List[str], lang: str = "") -> List[str]:
     """把一列收斂成「欄數固定的字串陣列」，欄序同 `FieldSpec.columns`。"""
     n = len(columns) or 1
     if isinstance(row, dict):
         got = {_norm_col(k): v for k, v in row.items()}
-        cells = [_cell_text(got.pop(_norm_col(c), "")) for c in columns] or [""]
+        cells = [_cell_text(got.pop(_norm_col(c), ""), lang) for c in columns] or [""]
         if not any(cells) and row:
             # 一個欄位名都對不上：照物件自己的順序當位置參數，
             # 至少內容還在，而且順序通常就是提示詞給的那個順序。
-            vals = [_cell_text(v) for v in row.values()]
+            vals = [_cell_text(v, lang) for v in row.values()]
             return (vals + [""] * n)[:n]
-        extra = "；".join("%s：%s" % (k, _cell_text(v))
-                         for k, v in got.items() if _cell_text(v).strip())
+        _sep, pair_sep, kv = _punct(lang)
+        extra = pair_sep.join("%s%s%s" % (k, kv, _cell_text(v, lang))
+                              for k, v in got.items() if _cell_text(v, lang).strip())
         if extra:
             # 多出來的 key 不可以就這樣消失（降級可以，掉內容不行）。
             cells[-1] = ("%s　%s" % (cells[-1], extra)).strip() if cells[-1] else extra
         return cells
     if isinstance(row, (list, tuple)):
-        cells = [_cell_text(c) for c in row]
+        cells = [_cell_text(c, lang) for c in row]
         if len(cells) > n:                       # 欄位多過表頭，尾巴併進最後一欄
             cells = cells[:n - 1] + ["　".join(cells[n - 1:])]
         return (cells + [""] * n)[:n]
-    return ([_cell_text(row)] + [""] * n)[:n]
+    return ([_cell_text(row, lang)] + [""] * n)[:n]
 
 
-def coerce_value(spec: Optional[FieldSpec], value: Any) -> Any:
+def coerce_value(spec: Optional[FieldSpec], value: Any, lang: str = "") -> Any:
     """把 AI 回來的值收斂成 `FieldSpec.kind` 承諾的形狀。
 
     `p3c_roles_nfr.md` 寫著 `roles` 要回 `[[Role, User Group, …]]`，而
@@ -537,18 +554,26 @@ def coerce_value(spec: Optional[FieldSpec], value: Any) -> Any:
             value = [value]
         elif not isinstance(value, (list, tuple)):
             value = [value] if str(value or "").strip() else []
-        rows = [_table_row(r, cols) for r in value if r not in (None, "")]
+        rows = [_table_row(r, cols, lang) for r in value if r not in (None, "")]
         return [r for r in rows if any(c.strip() for c in r)]
     if kind == "list":
         if isinstance(value, (str, bytes)):
-            one = _cell_text(value).strip()
+            one = _cell_text(value, lang).strip()
             return [one] if one else []
         if isinstance(value, dict):
             value = [value]
         elif not isinstance(value, (list, tuple)):
             value = [value] if value not in (None, "") else []
-        return [t for t in (_cell_text(x).strip() for x in value) if t]
-    return _cell_text(value)
+        return [t for t in (_cell_text(x, lang).strip() for x in value) if t]
+    if isinstance(value, (list, tuple)):
+        # **一段一行，不要用標點串起來。** 這條路徑最常見的來源是 NFR 四欄：
+        # 它們的 kind 是 text，而模型回的是三句獨立的敘述。串成一行的話
+        # 讀者看到的是一段又長又擠的文字，而且分隔符還得挑一個語言
+        # （2026-09-17 在英文 URD 裡看到全角頓號就是這樣來的）。
+        # 換行是語言中立的，而且它就是這些內容原本的結構。
+        parts = [t for t in (_cell_text(x, lang).strip() for x in value) if t]
+        return "\n".join(parts)
+    return _cell_text(value, lang)
 
 
 # --------------------------------------------------------------------------
@@ -776,7 +801,8 @@ class URDDocument:
             # 載入時也收斂一次形狀。這一行不是多餘的防呆：2026-09-14 之前
             # 存下來的 `.urdproj` 裡已經有不合約的值（AI 回什麼就存什麼），
             # 只修 engine 的話那些舊檔一打開還是會在 `row[c]` 炸開。
-            f.value = coerce_value(FIELD_SPEC_BY_KEY.get(k), f.value)
+            f.value = coerce_value(FIELD_SPEC_BY_KEY.get(k), f.value,
+                                   doc.meta.output_lang)
             doc.fields[k] = f
         doc.requirements = [Requirement.from_dict(r) for r in d.get("requirements", [])]
         doc.notes = [Note.from_dict(nt) for nt in (d.get("notes") or [])]

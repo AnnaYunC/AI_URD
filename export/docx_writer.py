@@ -17,6 +17,7 @@ from core import mermaid
 from core.schema import (SECTIONS, Requirement, URDDocument, SRC_INFERRED,
                          SRC_MISSING)
 from export.labels import label as LBL
+from export import render as _render
 from export.render import _prio, footer_text
 
 BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
@@ -279,8 +280,8 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
     from core import lang as _lang
     meta_rows = [["URD ID", m.urd_id], ["Requestor", m.requestor_name],
                  ["Location", m.location], ["Date", m.date],
-                 ["Version", m.version], ["Status", m.status],
-                 ["Source Transcript", m.transcript_file or "—"]]
+                 ["Version", m.version], ["Status", m.status]]
+    meta_rows += [[k, v or "—"] for k, v in _render.source_rows(doc_model)]
     if getattr(m, "source_lang", ""):
         meta_rows.append(["Transcript Language", _lang.label_of(m.source_lang)])
     _table(d, ["Field", "Value"], meta_rows, widths=[1.8, 4.6])
@@ -431,7 +432,6 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
     import docx
     from docx.shared import Inches, Pt
 
-    from export import render as _render
 
     d = docx.Document()
     _styles(d, getattr(doc_model.meta, "output_lang", "zh-TW"))
@@ -448,7 +448,8 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
         _para(d, LBL(doc_model, "qa_no_interview"), size=9, bold=True, color=C_MUTED)
     _para(d, LBL(doc_model, "qa_hint"), size=9, color=C_MUTED)
     _para(d, LBL(doc_model, "qa_howto"), size=9, color=C_MUTED)
-    src = "、".join(s.title for s in doc_model.sources) or m.transcript_file
+    src = (LBL(doc_model, "list_sep").join(s.title for s in doc_model.sources)
+           or m.transcript_file)
     _para(d, LBL(doc_model, "source_line") % (src, m.location, m.date),
           size=9, color=C_FAINT)
 
@@ -508,9 +509,7 @@ def _src_kind(doc_model: URDDocument, src) -> str:
     `Source.kind_label` 是繁中的，而它會印進追問表的「本次使用的來源」——
     那份表是拿去給受訪者填的，2026-09-15 實測英文版整張表只剩這一格是中文。
     """
-    return LBL(doc_model, {"interview": "src_interview",
-                           "qa": "src_qa",
-                           "req_doc": "src_req_doc"}.get(src.kind, "src_document"))
+    return _render.src_kind(doc_model, src)
 
 
 def _qa_columns(doc_model: URDDocument) -> List[str]:

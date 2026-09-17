@@ -63,6 +63,7 @@ class ExportPage(QWidget):
         self.checks = {}
         self.opts = {}
         self._pending = []          # 還沒複核的項目名稱，見 refresh_confirmation()
+        self._offlang = []          # 不是目標語言的段落，見 refresh_offlang()
         self._build()
 
     def _build(self):
@@ -117,6 +118,19 @@ class ExportPage(QWidget):
         self.btn_pending.clicked.connect(self._show_pending)
         self.btn_pending.setVisible(False)
         fl.addWidget(self.btn_pending, 0, Qt.AlignLeft)
+        # **輸出語言沒被遵守，要在匯出之前就看得到。**
+        # 2026-09-17 的實測：一份 output_lang=en 的 URD，Appendix 三欄整段是
+        # 中文，而畫面、統計、頁尾全部正常 —— 使用者會直接把它寄給 ESMC。
+        # 判定在 `core.translate.off_language()`（本地決定性），這裡只呈現。
+        self.lb_offlang = label("", "Faint")
+        self.lb_offlang.setWordWrap(True)
+        self.lb_offlang.setVisible(False)
+        fl.addWidget(self.lb_offlang)
+        self.btn_offlang = QPushButton(tr("查看不是目標語言的段落"))
+        self.btn_offlang.setObjectName("Pill")
+        self.btn_offlang.clicked.connect(self._show_offlang)
+        self.btn_offlang.setVisible(False)
+        fl.addWidget(self.btn_offlang, 0, Qt.AlignLeft)
         ll.addWidget(fc)
 
         oc, ol = card()
@@ -236,6 +250,7 @@ class ExportPage(QWidget):
         else:
             self.status.setText("")
         self.refresh_confirmation()
+        self.refresh_offlang()
 
     def refresh_confirmation(self):
         """更新「需要複核的內容確認了多少」——每次進這頁或文件有異動都要重算，
@@ -280,6 +295,51 @@ class ExportPage(QWidget):
         self.lb_confirm.setToolTip("\n".join(tip))
         self.lb_confirm.setStyleSheet(
             "color:%s; font-size:%dpx;" % (T.TEXT_3 if st.reviewed else T.AMBER, T.FS_XS))
+
+    def refresh_offlang(self):
+        """「有幾段內容不是目標語言」。每次進這頁或文件有異動都重算。
+
+        **看的是 canonical，不是目前選的語言視圖。** 問題出在產生的那一刻，
+        而翻譯視圖會把它蓋掉 —— 拿視圖去檢查等於永遠檢查不到。
+        """
+        self._offlang = []
+        if not self.project:
+            self.lb_offlang.setVisible(False)
+            self.btn_offlang.setVisible(False)
+            return
+        try:
+            self._offlang = tr_mod.off_language(self.project.doc)
+        except Exception:                                  # noqa: BLE001
+            self._offlang = []                             # 檢查壞掉不該擋住匯出
+        n = len(self._offlang)
+        self.lb_offlang.setVisible(bool(n))
+        self.btn_offlang.setVisible(bool(n))
+        if not n:
+            return
+        self.lb_offlang.setText(
+            tr("⚠ 有 %d 段內容不是「%s」——\nAI 沒有遵守輸出語言。"
+               "這幾段會原樣印進匯出的檔案裡。")
+            % (n, self._lang_name(self.project.doc.meta.output_lang)))
+        self.lb_offlang.setStyleSheet(
+            "color:%s; font-size:%dpx;" % (T.AMBER, T.FS_XS))
+
+    def _show_offlang(self):
+        if not self._offlang:
+            return
+        lines = [tr("這 %d 段的內容不是「%s」：")
+                 % (len(self._offlang),
+                    self._lang_name(self.project.doc.meta.output_lang)), ""]
+        for path, text in self._offlang[:20]:
+            lines.append("· %s" % path)
+            lines.append("    %s" % str(text).replace("\n", " ")[:90])
+        if len(self._offlang) > 20:
+            lines.append(tr("…另外還有 %d 段") % (len(self._offlang) - 20))
+        lines += ["",
+                  tr("佐證引文不列在這裡：引文必須保留受訪者的原話，"
+                     "中文引文出現在英文 URD 裡是正確的。"),
+                  tr("要修的話有兩條路：在工作台直接改掉那幾段，"
+                     "或用上面的翻譯功能產一份完整的目標語言版本。")]
+        QMessageBox.information(self, tr("不是目標語言的段落"), "\n".join(lines))
 
     def _show_pending(self):
         """列出還沒複核的項目，並說清楚這個數字的母體。

@@ -446,6 +446,55 @@ def test_digest():
           "Requirement List 排在最前面（截斷時最後才被切）")
 
 
+def test_appendix_source_honesty():
+    """Appendix 三欄不可以宣稱 `extracted`，而且要經過形狀收斂。
+
+    2026-09-17 審視一份真實輸出時發現，`_apply_review()` 寫這三欄的那一段
+    是**一條沒有守門的旁路**：
+
+    * `open_questions` 的 source 被寫死成 `extracted`。而 `p4_review.md` 的
+      JSON 契約裡這三個 key 回的是純陣列 —— 沒有 source、沒有 evidence。
+      也就是說這裡結構上不可能有任何通過驗證的佐證，卻掛著綠色標籤。
+      那正是 `_demote_unbacked()` 存在的理由（Emma #17），而它從來沒被套到
+      這三欄上。使用者看到 Extracted 就不會再去查證 —— 鐵則 5 被打穿。
+    * `f.value = val` 直接落檔，跳過 `coerce_value()`。`glossary` 是 table
+      欄位，模型回錯形狀就會繞過 `_table_row()` 直接進文件。
+
+    兩件事都不拋錯，畫面看起來完全正常。
+    """
+    print("\n[Appendix 三欄的 source 誠實性與形狀]")
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as _tr
+    from core.schema import Meta, URDDocument, SRC_EXTRACTED
+
+    t = _tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    w = PipelineWorker(Meta(title="x"), t, MockProvider(delay=0))
+    doc = URDDocument.blank(Meta())
+    w._apply_review(doc, {
+        "open_questions": ["誰負責治理最低年資的上限？"],
+        "assumptions": ["假設 HR 核心系統即時提供職等。"],
+        # 刻意回**物件**而不是 [[term, def]] —— 契約寫的是後者。
+        "glossary": [{"Term": "SSP", "Definition": "Specialist Skill Program"}],
+        "subscores": {}, "summary": "", "suggestions": [], "strategy": [],
+    })
+
+    for key in ("open_questions", "assumptions", "glossary"):
+        f = doc.field(key)
+        check(f.source != SRC_EXTRACTED,
+              "%s 沒有宣稱 extracted" % key,
+              "source=%s，而這一欄結構上不可能有佐證" % f.source)
+
+    g = doc.field("glossary").value
+    check(isinstance(g, list) and g and isinstance(g[0], list) and len(g[0]) == 2,
+          "**glossary 收到物件也被收斂成 table**（跟其他欄位走同一條路）",
+          "得到 %r" % (g,))
+    check(g and g[0][0] == "SSP" and "Specialist" in g[0][1],
+          "收斂沒有掉內容", "得到 %r" % (g,))
+
+
 def test_appendix_guidance():
     """Appendix 三欄：提示詞有說明，而且全空時會留下可判讀的 warn。
 
@@ -588,6 +637,7 @@ def main() -> int:
     test_search(doc)
     test_progress()
     test_digest()
+    test_appendix_source_honesty()
     test_appendix_guidance()
     test_extracted_needs_evidence()
     test_detail_needs_main_flow()
