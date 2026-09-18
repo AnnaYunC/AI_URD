@@ -997,23 +997,26 @@ def test_evidence_speaker_comes_from_transcript():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_version_tracks_round():
-    """**版本號要跟著訪談輪次走。**
+def test_no_version_field():
+    """**`Meta` 沒有 `version` 欄位，不管補幾輪訪談。**
 
-    2026-09-17 使用者問「Version: 0.1 是什麼意思？它應該不會變吧」——
-    會問就代表它沒有意義。實測 `Meta.version` 全程**只有被讀、從來沒有被
-    寫過**，於是每一份 URD 都印著 0.1，連第二輪重跑出來的也是。
-    那比不顯示更糟：讀的人會以為那是版本資訊，而它其實是個常數。
-
-    輪次是手上唯一真實的版本訊號，而且是本地算的（鐵則 6）。
+    2026-09-17 曾經做過「版本號跟著輪次走」（R1=0.1、R2=0.2…），
+    2026-09-18 使用者直接拿掉：「一個需求只需要一個 URD，不管匯入幾份
+    逐字稿」。重跑、補訪談產出的都還是同一份文件，不是第二個版本 ——
+    「這一輪補了什麼」該問 `doc.sources` 各自的 `round_no`，不該假裝整份
+    文件有一個遞增的版本號。這裡驗證拿掉之後三輪跑起來還是正常的，
+    而且 `Meta` 真的沒有這個屬性了（不是留著沒人填的殭屍欄位）。
     """
-    print("\n[版本號跟著輪次]")
+    print("\n[Meta 沒有 version 欄位]")
     from ai.engine import PipelineWorker
     from ai.provider import MockProvider
     from core import transcript as tr
     from core.schema import Meta
 
-    for n, want in ((1, "0.1"), (2, "0.2"), (3, "0.3")):
+    check(not hasattr(Meta(), "version"),
+          "Meta 本身沒有 version 屬性")
+
+    for n in (1, 2, 3):
         docs = []
         for i in range(n):
             d = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
@@ -1024,10 +1027,10 @@ def test_version_tracks_round():
         w.terms_proposed.connect(w.set_terms)
         w.finished.connect(lambda p: box.__setitem__("p", p))
         w.run()
-        got = box["p"].doc.meta.version if "p" in box else "(pipeline 失敗)"
-        check(got == want, "%d 輪 -> version %s" % (n, want), "得到 %r" % got)
-    # **永遠留在 0.x**：定案與 1.0 是人決定的事，不是工具。
-    check(got.startswith("0."), "版本號永遠是 0.x（這份文件是草稿）", got)
+        check("p" in box, "%d 輪訪談的 pipeline 正常跑完" % n)
+        if "p" in box:
+            check(not hasattr(box["p"].doc.meta, "version"),
+                  "%d 輪之後 meta 上還是沒有 version" % n)
 
 
 def test_export_maps_line_prefixes():
@@ -1107,7 +1110,7 @@ def main() -> int:
     test_transcript_tab_shows_all_sources()
     test_teams_cue_blocks()
     test_evidence_speaker_comes_from_transcript()
-    test_version_tracks_round()
+    test_no_version_field()
     test_export_maps_line_prefixes()
     print()
     if FAILED:

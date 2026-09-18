@@ -84,7 +84,7 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
     from core import lang as _lang
     rows = [("URD ID", m.urd_id), ("Requestor", m.requestor_name),
             ("Department", m.department), ("Date", m.date),
-            ("Version", m.version), ("Status", m.status)]
+            ("Status", m.status)]
     rows += source_rows(doc)
     if getattr(m, "source_lang", ""):
         rows.append(("Transcript Language", _lang.label_of(m.source_lang)))
@@ -365,8 +365,8 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
     P.append("<h1>%s</h1>" % _h(m.title or "User Requirements Document"))
     P.append('<div class="meta">')
     for k, v in ([("URD ID", m.urd_id), ("Requestor", m.requestor_name),
-                  ("Department", m.department), ("Date", m.date),
-                  ("Version", m.version)] + source_rows(doc)):
+                  ("Department", m.department), ("Date", m.date)]
+                 + source_rows(doc)):
         P.append("<div><span>%s</span>%s</div>" % (_h(k), _h(v or "—")))
     P.append("</div>")
     P.append('<div class="summary">%s</div>' % _h(completeness.summary_line(ds, doc)))
@@ -813,8 +813,8 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
     P.append(_qh(1, m.title or "User Requirements Document"))
     meta_rows = [[k, v or "—"] for k, v in
                  ([("URD ID", m.urd_id), ("Requestor", m.requestor_name),
-                   ("Department", m.department), ("Date", m.date),
-                   ("Version", m.version)] + source_rows(doc))]
+                   ("Department", m.department), ("Date", m.date)]
+                  + source_rows(doc))]
     P.append(_qtable(["Field", "Value"], meta_rows))
     P.append('<p style="font-size:12px; color:#5F6368;">%s</p>'
              % _h(completeness.summary_line(ds, doc)))

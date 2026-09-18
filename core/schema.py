@@ -697,9 +697,18 @@ class Meta:
     department: str = ""
     date: str = ""
     transcript_file: str = ""
-    # 跟著訪談輪次走：第二輪＝0.2，見 `ai/engine.py` 建立 sources 的那一段。
-    # **永遠留在 0.x** —— 這份文件是草稿，要不要叫 1.0 是人決定的事。
-    version: str = "0.1"
+    # **沒有 `version` 欄位，這是刻意的。**
+    #
+    # 曾經有過（`0.1`、跟著訪談輪次走的 `0.2`…），2026-09-18 使用者拿掉：
+    # 「一個需求只需要一個 URD，不管匯入幾份逐字稿」。一份文件重跑幾次、
+    # 補幾輪訪談，產出的都還是**同一份** URD——不是 URD 的第二個版本。
+    # 「這一輪補了什麼」該問 `doc.sources`（每份輸入各自的 round_no），
+    # 不該假裝整份文件有一個遞增的版本號；官方 template 也沒有這一欄
+    # （見 `docs/公司URD_Template.md`）。
+    #
+    # 舊的 `.urdproj` 裡可能還帶著 `version` 這個 key，`Meta.from_dict()`
+    # 本來就只收 dataclass 認得的欄位，所以那些檔案照樣打得開，值直接丟掉。
+    #
     # 這個工具產出的永遠是草稿，所以它是常數而不是狀態。留著是因為它對
     # 讀者有意義（「這不是定稿」），不是因為有人會去改它。
     status: str = "Draft"

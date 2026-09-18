@@ -958,9 +958,6 @@ CHECKS = [
      "語言不符的段落分成「改得動」與「只能重跑」兩類"),
 
     # --- 2026-09-17 第四批：三個小問題 ---
-    ("ai/engine.py", 'doc.meta.version = "0.%d"', "版本號跟著訪談輪次走"),
-    ("tools/uitest_sources.py", "def test_version_tracks_round",
-     "有工具在守版本號"),
     ("ui/widgets/common.py", "d.setWordWrap(True)",
      "MiniBar 的說明會換行（不換行會把同一列另一欄壓窄）"),
     ("tools/uitest_scale.py", "def _audit_score_grid",
@@ -977,6 +974,12 @@ CHECKS = [
      "稽核也掃 Processing 頁（它不是分頁，早期整頁漏掉）"),
     ("ui/w_export.py", "self.btn_translate.setVisible(False)",
      "翻好且沒過期時收起翻譯鈕"),
+
+    # --- 2026-09-18：拿掉 Meta.version ---
+    ("core/schema.py", "沒有 `version` 欄位，這是刻意的",
+     "版本欄位已拿掉，且墓碑註解說明為什麼"),
+    ("tools/uitest_sources.py", "def test_no_version_field",
+     "有工具在守它不會被加回來"),
 ]
 
 
@@ -1238,6 +1241,47 @@ def _contract_no_model_switch():
     return out
 
 
+def _contract_no_meta_version():
+    """`Meta` 不可以再長出 `version` 欄位。
+
+    2026-09-18 使用者的理由很直接：「一個需求只需要一個 URD，不管匯入
+    幾份逐字稿」——重跑、補幾輪訪談，產出的都還是同一份文件，不是它的
+    另一個版本。這條會被加回來的方式跟模型選擇那條一樣：「文件應該要有
+    版本號吧」聽起來很合理，而且只要加一行 dataclass 欄位。
+
+    **用 AST 而不是字串比對**：`Meta` 以外的地方（例如 `URDDocument.
+    schema_version`、`core/version.py` 的 `BUILD`）本來就合法帶著
+    `version` 這個詞，字串比對會把它們也當成違規。
+    """
+    import ast
+    out = []
+    src = _read("core/schema.py")
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        return ["core/schema.py 解析失敗：%s" % e]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == "Meta":
+            for stmt in node.body:
+                target = None
+                if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                    target = stmt.target.id
+                elif isinstance(stmt, ast.Assign):
+                    for t in stmt.targets:
+                        if isinstance(t, ast.Name) and t.id == "version":
+                            target = "version"
+                if target == "version":
+                    out.append("core/schema.py 的 Meta 又長出 version 欄位"
+                              "（第 %d 行）—— 已於 2026-09-18 拿掉，"
+                              "理由見 Meta 裡的「沒有 version 欄位」墓碑註解"
+                              % getattr(stmt, "lineno", 0))
+    for path in ("export/render.py", "export/docx_writer.py"):
+        text = _read(path)
+        if "m.version" in text or "meta.version" in text:
+            out.append("%s 還在讀 m.version / meta.version" % path)
+    return out
+
+
 def _contract_tab_order():
     """URD 必須是第一格，而且沒有人寫死分頁索引。
 
@@ -1496,6 +1540,7 @@ CONTRACTS = [
     ("引用的函式必須存在（抓貼到舊檔案）", _contract_no_stale_api_refs),
     ("分頁順序與索引", _contract_tab_order),
     ("模型選擇必須維持移除", _contract_no_model_switch),
+    ("Meta 不可以長出 version 欄位", _contract_no_meta_version),
     ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
     ("tooltip 字典不得含 Markdown", _contract_no_markdown_in_tooltips),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),

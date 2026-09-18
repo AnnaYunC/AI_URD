@@ -654,18 +654,6 @@ class PipelineWorker(QObject):
             for att in self.attachments:
                 doc.sources.append(Source(id=att.source_id, kind=att.kind or SRC_KIND_DOCUMENT,
                                           title=att.filename))
-            # **版本號跟著訪談輪次走。**
-            #
-            # 2026-09-17 使用者問「Version: 0.1 是什麼意思？它應該不會變吧」——
-            # 會問就代表它沒有意義。實測：`Meta.version` 全程**只有被讀，
-            # 從來沒有被寫過**，所以每一份 URD 都印著 0.1，連第二輪重跑出來的
-            # 也是。那比不顯示更糟：讀的人會以為那是版本資訊，而它其實是個常數。
-            #
-            # 輪次是我們手上唯一真實的版本訊號，而且是本地算的（鐵則 6）。
-            # 第二輪＝0.2。小數點後仍然留在 0.x：這份文件永遠是草稿，
-            # 定案與 1.0 是人決定的事，不是工具。
-            rounds = [s.round_no for s in doc.sources if s.is_interview]
-            doc.meta.version = "0.%d" % max(rounds or [1])
 
             # ---- 0 Preprocess ----
             self.step_started.emit(ST_PRE, STEPS[ST_PRE][0])

@@ -280,7 +280,7 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
     from core import lang as _lang
     meta_rows = [["URD ID", m.urd_id], ["Requestor", m.requestor_name],
                  ["Department", m.department], ["Date", m.date],
-                 ["Version", m.version], ["Status", m.status]]
+                 ["Status", m.status]]
     meta_rows += [[k, v or "—"] for k, v in _render.source_rows(doc_model)]
     if getattr(m, "source_lang", ""):
         meta_rows.append(["Transcript Language", _lang.label_of(m.source_lang)])
