@@ -174,6 +174,11 @@ class UploadPage(QWidget):
         grid.addWidget(self.in_name, 1, 0)
 
         self.in_dept = QLineEdit()
+        # 預設填好而不是只給 placeholder：這個工具的使用者幾乎都在 HRDS，
+        # 每開一份 URD 都要重打一次同樣三個字是純粹的摩擦。它是可編輯的
+        # 一般欄位，別的部門直接改掉即可（與 `IntakeMeta.team` 預設
+        # "War Room Team" 同一個判斷：預設值是省事，不是身分閘門）。
+        self.in_dept.setText("HRDS")
         self.in_dept.setPlaceholderText(tr("例如：HR Digital Solutions"))
         grid.addWidget(label("Department", "Label"), 0, 1)
         grid.addWidget(self.in_dept, 1, 1)

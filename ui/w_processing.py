@@ -56,6 +56,13 @@ class StepRow(QWidget):
 
 class ProcessingPage(QWidget):
     cancel_requested = pyqtSignal()
+
+    # 這顆按鈕的**預設**文字。`set_failed()` 會把它改成「回到 Upload」，
+    # 所以 `reset()` 必須有一個地方把它改回來 —— 兩處各寫一份字串遲早
+    # 會分岔，而分岔的症狀是按鈕文字跟它的行為對不上。
+    # 沒有 `tr()`：跟 Export / Save / New 一樣維持英文（也因此放在
+    # class 層級是安全的，模組層級的 `tr()` 會凍結在 import 當下的語言）。
+    CANCEL_TEXT = "Cancel"
     open_requested = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -115,7 +122,7 @@ class ProcessingPage(QWidget):
 
         head = QVBoxLayout(); head.setSpacing(T.S1)
         self.h_title = label("Analyzing Transcript", "H2")
-        self.h_sub = label(tr("AI 正在逐段擷取與收斂，過程中可以離開此畫面之外的其他操作"), "Muted")
+        self.h_sub = label(self._subtitle_running(), "Muted")
         head.addWidget(self.h_title); head.addWidget(self.h_sub)
         rr.addLayout(head)
 
@@ -312,6 +319,13 @@ class ProcessingPage(QWidget):
         bar.setValue(bar.maximum())
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _subtitle_running() -> str:
+        """「正在跑」時的副標。**做成方法而不是常數**：`tr()` 寫在模組或
+        class 層級會在 import 當下就求值，而那發生在 `i18n.set_language()`
+        之前 —— 那句話會永遠凍結在繁體中文（CLAUDE.md §3 第五條）。"""
+        return tr("AI 正在逐段擷取與收斂，過程中可以離開此畫面之外的其他操作")
+
     def reset(self, want_intake: bool = False):
         """歸零，並依這次的設定決定哪些步驟列要出現。
 
@@ -334,8 +348,21 @@ class ProcessingPage(QWidget):
         for v in self.counters.values():
             v.setText("0")
         self.btn_open.setVisible(False)
+        # **`set_failed()` 與 `set_ready()` 動過的每一個東西，這裡都要還原。**
+        #
+        # 2026-09-18 使用者回報：跑到一半按 Cancel、回到 Upload、重新開始
+        # 之後，按鈕還是寫著「回到 Upload」，副標還停在「已取消」。根因是
+        # 這一段以前只還原了**可見性**，沒有還原 `set_failed()` 改掉的
+        # 按鈕文字與副標 —— 那顆按鈕於是變成「寫著回到 Upload、按下去卻是
+        # 取消」的東西，而畫面同時在說「已取消」跟「正在分析」。
+        #
+        # 同一個洞對 `set_ready()` 也成立（副標會留著「URD 草稿已產生」）。
+        # 這一類 bug 不會拋錯，所以 `tools/uitest_editing.py` 有一條通則
+        # 檢查：set_failed / set_ready 之後 reset，狀態必須逐項回到初始值。
         self.btn_cancel.setVisible(True)
+        self.btn_cancel.setText(self.CANCEL_TEXT)
         self.h_title.setText("Analyzing Transcript")
+        self.h_sub.setText(self._subtitle_running())
         self._done, self._total = 0, 1
         self._t0 = QTime.currentTime()
         self._elapsed.start()

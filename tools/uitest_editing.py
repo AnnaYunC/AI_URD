@@ -999,6 +999,103 @@ def test_export_defaults(win):
     check(not on, "三個選項預設都不勾", "被勾起來的：%s" % on)
 
 
+def test_processing_reset_restores_everything(app):
+    """**Processing 頁的兩個終態之後，`reset()` 必須逐項回到初始值。**
+
+    這是一條**通則檢查**，不是針對某一個欄位：做法是把 `reset()` 之後的
+    狀態整組拍下來當基準，跑完 `set_failed()` / `set_ready()` 再 `reset()`，
+    然後比對每一項。任何人日後在終態裡多動一個東西卻忘了還原，這裡就會叫。
+
+    2026-09-18 使用者實際踩到的版本：跑到一半按 Cancel、回到 Upload、
+    重新開始之後，**按鈕還寫著「回到 Upload」、副標還停在「已取消」**——
+    也就是畫面同時在說「已取消」和「正在分析」，而那顆按鈕的文字跟它按下
+    去的行為（送出取消）對不上。根因是 `reset()` 當時只還原了可見性。
+
+    這一類 bug 不拋錯、離屏截圖也看不出來（那邊沒有字型），只能靠這種
+    「狀態機回得去嗎」的檢查攔。
+    """
+    print("\n[Processing：終態之後 reset 要完全回得去]")
+    from ui.w_processing import ProcessingPage
+    page = ProcessingPage()
+
+    def snapshot():
+        return {
+            "cancel_text": page.btn_cancel.text(),
+            "cancel_visible": page.btn_cancel.isVisible(),
+            "open_visible": page.btn_open.isVisible(),
+            "title": page.h_title.text(),
+            "title_style": page.h_title.styleSheet(),
+            "subtitle": page.h_sub.text(),
+            "status": page.status.text(),
+        }
+
+    page.reset()
+    app.processEvents()
+    base = snapshot()
+    check(base["cancel_text"] == ProcessingPage.CANCEL_TEXT,
+          "基準：按鈕是 Cancel", base["cancel_text"])
+
+    page.set_failed("已取消")
+    app.processEvents()
+    hurt = snapshot()
+    check(hurt != base, "前提：set_failed 真的改變了畫面（不然這條沒有意義）")
+    page.reset()
+    app.processEvents()
+    after = snapshot()
+    for k in base:
+        check(after[k] == base[k],
+              "set_failed -> reset 之後 %s 回到初始值" % k,
+              "%r != %r" % (after[k], base[k]))
+
+    page.set_ready()
+    app.processEvents()
+    page.reset()
+    app.processEvents()
+    after2 = snapshot()
+    for k in base:
+        check(after2[k] == base[k],
+              "set_ready -> reset 之後 %s 回到初始值" % k,
+              "%r != %r" % (after2[k], base[k]))
+
+    # 負向控制：把還原按鈕文字那一行拿掉，確認這條檢查真的會抓到。
+    orig = ProcessingPage.reset
+
+    def half_reset(self, want_intake=False):
+        orig(self, want_intake)
+        self.btn_cancel.setText("回到 Upload")           # 模擬「忘了還原」
+    ProcessingPage.reset = half_reset
+    try:
+        page.set_failed("x")
+        page.reset()
+        app.processEvents()
+        broken = snapshot()
+    finally:
+        ProcessingPage.reset = orig
+    check(broken["cancel_text"] != base["cancel_text"],
+          "負向控制：忘了還原按鈕文字時，這條檢查真的會抓到")
+    page.reset()
+
+
+def test_cancel_message_is_translatable(app):
+    """「已取消」會顯示在畫面上，所以它必須走 `tr()`。
+
+    `ai/engine.py` 的通則是「log 與例外訊息不走 `ui_text()`」—— 那是對的，
+    因為讀它們的是我們，翻了反而對不回原始碼。但 `failed` 這個 signal 的
+    內容會被 `set_failed()` 直接放進副標，所以它是**介面字串**。
+    使用者 2026-09-18 在英文介面下看到中文的「已取消」。
+    """
+    print("\n[取消訊息要能翻譯]")
+    src = open(os.path.join(ROOT, "ai", "engine.py"), encoding="utf-8").read()
+    check('self.failed.emit(ui_text("已取消"))' in src,
+          "**InterruptedError 的訊息走 ui_text()**（它會顯示在副標上）")
+    check('self.failed.emit("已取消")' not in src,
+          "負向控制：沒有留下沒包 tr 的舊寫法")
+    import json
+    with open(os.path.join(ROOT, "config", "i18n", "en.json"), encoding="utf-8") as f:
+        en = json.load(f)
+    check("已取消" in en, "而且英文翻譯檔裡有這一條", str("已取消" in en))
+
+
 def test_filename(project):
     """檔名要讓人在檔案總管裡認得出來。"""
     print("\n[專案檔的檔名]")
@@ -1068,6 +1165,8 @@ def main() -> int:
     test_role_label(win, app)
     test_panel_labels(win)
     test_export_defaults(win)
+    test_processing_reset_restores_everything(app)
+    test_cancel_message_is_translatable(app)
     test_filename(project)
     win.close()
 

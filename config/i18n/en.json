@@ -160,6 +160,7 @@
   "展開每條需求的細節": "Expand the detail of each requirement",
   "已儲存：%s": "Saved: %s",
   "已匯出：%s": "Exported: %s",
+  "已取消": "Cancelled",
   "已填 Title，可以匯出給 IT 或直接建立 URD。": "Title filled in. You can export this for IT or create a URD directly.",
   "已存檔：%s": "Saved to: %s",
   "已從 Intake Form %s 建立 URD 草稿（未經訪談確認）。": "URD draft created from Intake Form %s (not confirmed in an interview).",

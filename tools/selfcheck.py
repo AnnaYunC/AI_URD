@@ -1007,6 +1007,22 @@ CHECKS = [
     ("tools/uitest_intake.py", "def test_human_fields_stay_empty",
      "人工欄位不被 AI 填有回歸測試"),
 
+    # --- 2026-09-18：取消之後重新開始，畫面要完全回得去 ---
+    # 使用者回報：跑到一半按 Cancel、回到 Upload、重新開始之後，按鈕還寫著
+    # 「回到 Upload」、副標還停在「已取消」。根因是 reset() 只還原了可見性，
+    # 沒還原 set_failed() 改掉的文字。
+    ("ui/w_processing.py", "self.btn_cancel.setText(self.CANCEL_TEXT)",
+     "reset 會還原按鈕文字，不是只還原可見性"),
+    ("ui/w_processing.py", "self.h_sub.setText(self._subtitle_running())",
+     "reset 會還原副標（否則「已取消」會留在畫面上）"),
+    ("ui/w_processing.py", "def _subtitle_running",
+     "副標文字只有一個來源，而且不在模組層級求值"),
+    ("ai/engine.py", 'self.failed.emit(ui_text("已取消"))',
+     "取消訊息會顯示在副標上，所以要能翻譯"),
+    ("tools/uitest_editing.py", "def test_processing_reset_restores_everything",
+     "終態之後 reset 回得去，有通則檢查在守"),
+    ("ui/w_upload.py", 'self.in_dept.setText("HRDS")', "Department 預設 HRDS"),
+
     # --- 2026-09-18：拿掉 Meta.version ---
     ("core/schema.py", "沒有 `version` 欄位，這是刻意的",
      "版本欄位已拿掉，且墓碑註解說明為什麼"),

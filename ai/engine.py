@@ -958,7 +958,15 @@ class PipelineWorker(QObject):
             self.finished.emit(p)
 
         except InterruptedError:
-            self.failed.emit("已取消")
+            # **這一則走 `ui_text()`。** `failed` 的內容會直接顯示在
+            # Processing 頁的副標上（`set_failed()` 的 `h_sub`），所以它是
+            # 介面字串，不是 log ——「已取消」出現在英文介面裡是使用者
+            # 2026-09-18 回報的第二件事。
+            #
+            # 下面兩支**刻意不翻**：那是例外訊息與 provider 的錯誤內容，
+            # 翻了會對不回原始碼，而讀它的人是我們，不是使用者（§engine
+            # 開頭對 `ui_text` 的說明）。
+            self.failed.emit(ui_text("已取消"))
         except ProviderError as e:
             self.failed.emit(str(e))
         except Exception as e:                                  # noqa: BLE001
