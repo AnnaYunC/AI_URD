@@ -126,6 +126,99 @@ python main.py --provider tgenie --selftest
 crash —— 同樣的程式碼直接寫在腳本裡（app 是模組層級變數）永遠是好的，
 所以這個 bug 只在「包成函式」之後才出現。
 
+### 2026-09-18（下午）：三項修正
+
+| commit | 回報 / 內容 | 一句話根因 |
+|---|---|---|
+| `08287b4` | 翻譯呼叫 t-Genie 之後沒有自動刪對話 | `TranslateWorker` 是照抄 `PipelineWorker` 的 `provider.start/send/close` 那一段寫的，而清理不在那段程式碼裡。抽成共用的 `_cleanup_tgenie_conversations()` |
+| `0fa2bf2` | **拿掉 `Meta.version`** | 「一個需求只需要一份 URD，不管匯入幾份逐字稿」。曾經跟著訪談輪次走（R1=0.1、R2=0.2），但那個語意本身就不成立，官方 template 也沒有這一欄。加 AST 契約 `_contract_no_meta_version` 擋它被加回來 |
+| `ad5bb7f` | 取消分析 -> 回 Upload -> 重新開始，按鈕還寫著「回到 Upload」、副標還停在「已取消」 | `ProcessingPage.reset()` 只還原了**可見性**，沒還原 `set_failed()` 改掉的文字。順帶：那一則「已取消」會被放進副標，所以它是介面字串、要走 `ui_text()`（另外兩支錯誤訊息維持不翻） |
+| `a64de6c` | Export 頁 LANGUAGE 說明太長 | 同一句話在同一張卡片裡講了兩次（範圍說明與狀態說明各一次）。四行縮成兩行，**理由**移進翻譯鈕的 tooltip |
+
+`ad5bb7f` 順帶把 Department 的預設值填成 `HRDS`（使用者幾乎都在這個部門，
+每開一份 URD 重打一次是純粹的摩擦；可編輯，別的部門直接改掉）。
+
+**`ad5bb7f` 的修法值得單獨記**：沒有去補那兩行 `setText`，而是加了一條
+**通則檢查**（`uitest_editing.test_processing_reset_restores_everything`）——
+把 `reset()` 之後的狀態整組拍下來當基準，跑完 `set_failed()` / `set_ready()`
+再 `reset()`，逐項比對。日後任何人在終態裡多動一個東西卻忘了還原，它就會叫。
+這一類「兩個函式改同一組狀態，只有一邊記得全部還原」的 bug 不拋錯，
+離屏截圖也看不出來。
+
+`a64de6c` 還暴露了一件事：`selfcheck` 有兩條標記挑的是**整句文案**，
+所以文案一被改寫就失配。CLAUDE.md 早就寫過「不要挑會被改寫的註解或訊息
+文字」，那兩條正是反例 —— 已改成挑結構（變數名、關鍵片語），它們守的本來
+就是「這個資訊有沒有出現在畫面上」，不是「那句話一個字都不能動」。
+
+### 2026-09-18（下午）：PRD 交接完善 / Solution Preview —— **討論中，尚未定案**
+
+> **接手的人：這一節是還沒開工的東西。** 下面第三點的三個問題沒有答案之前
+> 不要動工 —— 特別是 ❶，猜錯的話提示詞與詞彙表整個要重來。
+
+**使用者要的是什麼**：URD 產完之後會進開發團隊（**不一定做成 PRD**）。
+他希望使用者在真的走公司送件流程**之前**，就能先看到這個需求大概會以什麼
+方式被實現 —— AI 建議的解法、業界最佳實務、會進入哪一種 solution、
+有沒有用 AI 工具的可能性，而且**要考量公司內部環境的限制**。
+他提議做成 pipeline 的最後一步（產完 URD 之後把關鍵資訊再丟一次給 AI）。
+
+#### 一、已查明的事實
+
+**現有的「PRD 交接註記」跟 solution 完全無關。** `export/render.py` 的
+`_handoff_block(doc, ds)` 產出一段 HTML 註解（render 後人看不到、下游 AI
+讀得到），只有六個 key：`completeness` / `inferred_fields` / `open_questions` /
+`assumptions` / `out_of_scope` / `human_notes`。它**只有 Markdown 有**
+（HTML / DOCX / PDF 都沒有），UI 入口是 Export 頁的「包含 PRD 交接註記」，
+**預設不勾**。
+
+**全 repo 沒有任何 solution / 選型 / buy-vs-build 的結構。** 搜過
+`solution|導入方式|系統選型|自建|buy|vendor|COTS|套裝軟體`，只命中部門名稱
+字串（`HR Digital Solutions`）與樣本逐字稿內容。最接近的是 `core/intake.py`
+的 `wish_hris_integration` / `wish_lifecycle_implementation`，但那是時程不是選型。
+
+**P6 Intake 是現成可抄的樣板**（`engine._run_intake()` / `_build_intake()`）：
+獨立一步不動核心提示詞、只在勾選時跑、失敗不中斷、本地守門、沒有訪談時
+直接跳過、mock 假資料刻意扮演「不聽話的模型」、帶負向控制的驗收工具。
+
+#### 二、我的設計判斷（供討論）
+
+1. **做成 P7，完全比照 P6**：只在勾選時跑、一次呼叫、讀已收斂的 URD ＋ facts、
+   失敗不中斷。不要求這個功能的人，URD 品質零風險。
+2. **「會進入哪一種 solution」是分類題，不是生成題** —— 只能從外置詞彙表
+   （`config/solution_scheme.json`，比照 `aspect_scheme.json` 的形狀）的封閉
+   清單挑，認不出來落 `other`，本地守門比照 `_build_intake()` 的 `_pick()`。
+   這是可重現性最高的形狀。
+3. **「業界最佳實務」與「AI 工具可能性」是自由文字**，只能標明是 AI 的判斷，
+   **不可以給它任何看起來像佐證的東西**（不給行號、不給引文）。
+4. **絕對不能進 URD 文件本身**（鐵則 5）。這個產出**不可追溯** —— 它是 AI 的
+   判斷，不是訪談裡有人講的。混進 URD 欄位就會變成掛著 `Extracted` 標籤的
+   AI 推測，那正是這個工具唯一的核心價值被打穿的樣子。
+5. **產出存在 `Project` 的新欄位**，跟 URD 存在同一個 `.urdproj`（鐵則 13：
+   同一次執行的產出，不是另一份文件）—— 比照 `Project.intake`。
+6. `_handoff_block()` 可以順便補上這一段（它本來就是給下游 AI 讀的 context），
+   **但要跟 `human_notes` / `inferred_fields` 一樣分開列並標明是 AI 推測**。
+
+**最大的 UX 風險不是放在哪裡，是措辭**：使用者拿著「AI 建議用 X」去跟 IT 說
+「AI 說要用 X」。定位必須框成**送件前的心理準備／討論起點**，不是建議書。
+
+#### 三、必須先問使用者的三件事
+
+**❶ 那「4 種選項」是什麼（阻塞項）。** 使用者說「4 種選項可參考之前的說明，
+如果缺失再跟我說」—— **已確認缺失**：`AI_CONTEXT` / `CLAUDE.md` / `docs/*.md`
+裡「四種」全部是講匯出格式；`C:\Users\User\Projects\URD\export_chat_claude\
+conversations.json`（9.9MB、10 個對話，中文是 `\uXXXX` escape，要 `json.load`
+之後再搜）裡「四種」24 次也**全是匯出格式**。該檔裡「解法」98 次、「業界」
+9 次、「現成」10 次還沒逐一看過，下一個 session 可以再試，但**直接問使用者
+最快**。
+
+**❷ 公司內部環境限制的事實來源。** 建議做成外置 JSON（使用者自己維護、
+隨程式散佈），不要每次在 Upload 頁填，也不要當成參考附件丟進去（那會被
+當成 evidence 來源，語意不對）。但那份清單的內容只有使用者拿得到。
+
+**❸ 落點**：AI Analysis 分頁的第三區塊（同類東西，但那頁現在講的是「訪談
+品質」，會變成兩個主題）／獨立分頁（定位清楚，但 Intake 也開著就六個分頁）
+／只做成匯出格式（零 UI 成本，但看不到就不會用，而這功能的價值正是
+「送出前先看一眼」）。
+
 ### 2026-09-17（第五批）：模組層級的 tr() —— 整個 Export 左欄永遠是中文
 
 | 回報 | 根因 |
@@ -1396,6 +1489,12 @@ QPushButton 都必須至少有一個接收者（`receivers(clicked) > 0`）。
 6. **Windows 打包**（§10 第 1 項，beta 唯一阻塞項）。
 
 ### 下一步
+
+**手上有一件討論到一半的功能**：PRD 交接完善 / Solution Preview
+（讓使用者在送件前先看到「這個需求大概會以什麼方式被實現」）。
+設計判斷與已查明的事實都寫在上面 2026-09-18 那一節，**但有三個問題沒有
+答案之前不要動工** —— 其中❶「那 4 種選項是什麼」是阻塞項，已確認 repo、
+memory、對話匯出檔裡都沒有，**直接問使用者最快**。
 
 **唯一擋住 beta 的是 §10 第 1 項：Windows 打包實測**，而且現在多了 `pypdf`
 這個新相依（已加進 `.spec` 的 hiddenimports，但沒在乾淨機器驗過）。
