@@ -189,14 +189,16 @@ class ExportPage(QWidget):
         # 所以它放在匯出這裡，而不是做成「再跑一次分析」。
         lc, lcl = card()
         lcl.addWidget(label("LANGUAGE", "Overline"))
-        # **翻譯的範圍要寫在畫面上。** 2026-09-17 使用者直接問「翻譯是針對
-        # URD Template 還是內容，還是逐字稿？」—— 那是一個必須在按下按鈕
-        # **之前**就回答的問題：翻完才發現範圍不對，等於白花一次 AI 呼叫，
-        # 而且會讓人懷疑那份英文檔到底能不能拿去用。
+        # **翻譯的範圍要寫在畫面上**（2026-09-17 使用者直接問過「翻譯是針對
+        # URD Template 還是內容，還是逐字稿？」），但**一行就夠**
+        # （2026-09-18 使用者回報太長）。
+        #
+        # 保留的是兩個必要事實：翻什麼、什麼不翻。拿掉的是理由那一句
+        # （「翻過的引文對不回逐字稿，就不能當佐證」）—— 它解釋的是我們的
+        # 設計決定，而使用者在這個當下要的是「這顆按鈕會做什麼」。
+        # 理由移到翻譯鈕的 tooltip，想知道的人查得到。
         self.lb_scope = label(
-            tr("翻譯的是這份 URD 的內容（含 Appendix）與版面標籤。\n"
-               "逐字稿分頁與佐證引文一律保留原文：翻過的引文對不回逐字稿，"
-               "就不能當佐證。"), "Faint")
+            tr("翻譯 URD 內容與版面標籤；逐字稿與佐證引文保留原文。"), "Faint")
         self.lb_scope.setWordWrap(True)
         lcl.addWidget(self.lb_scope)
         self.lang_combo = QComboBox()
@@ -515,24 +517,31 @@ class ExportPage(QWidget):
         self._refresh_preview_tag()
 
     def _translate_tip(self, tgt: str, name: str) -> str:
+        # **理由寫在這裡，不寫在畫面上。** 卡片上那一行只說「引文保留原文」，
+        # 為什麼保留是設計決定的說明 —— 想知道的人 hover 得到，
+        # 不想知道的人不必每次都讀一遍（2026-09-18 精簡）。
+        why = tr("引文保留原文是刻意的：翻過的引文對不回逐字稿，就不能當佐證。")
         if tgt not in (self.project.doc.translations if self.project else {}):
             return tr("呼叫 AI 把這份 URD 翻成%s，產生一個可以切換的視圖。\n"
-                      "原文不會被覆蓋。") % name
+                      "原文不會被覆蓋。") % name + "\n" + why
         return tr("%s版已經產好了，在上面的下拉可以切換檢視。\n"
                   "只有在翻譯之後又改了 URD、或有段落沒翻到時，才需要再按一次。")\
-            % name
+            % name + "\n" + why
 
     def _lang_note(self) -> str:
         if not self.project:
             return ""
         doc = self.project.doc
+        # **每一種狀態一行**（2026-09-18 使用者回報這一區太長）。
+        # 留下來的都是「看不到就會誤解」的資訊：現在匯出的是哪一版、
+        # 切得回去、以及譯文不完整的警訊。拿掉的是「引文保留原話」那一句 ——
+        # 上面的 `lb_scope` 已經講過，同一件事在同一張卡片裡講兩次。
         if not self.lang:
             if doc.translations:
-                # **「怎麼切回去」要在切走之前就講。** 使用者回報「翻譯後
-                # 就不能切換看原文」—— 切換鍵一直都在，但翻完會自動跳到譯文，
-                # 而畫面上沒有任何一句話說那個下拉可以切回來。
-                note = tr("目前預覽與匯出的是原文（%s）。"
-                          "用上面的下拉可以切換到翻譯版本。") \
+                # **「切得回去」要講。** 使用者回報過「翻譯後就不能切換看
+                # 原文」—— 下拉一直都在，但翻完會自動跳到譯文，而畫面上
+                # 沒有任何一句話說它可以切回來。
+                note = tr("目前：原文（%s）。下拉可切換譯文。") \
                     % self._lang_name(doc.meta.output_lang)
                 # 翻譯鈕在「已完整翻好」時是收起來的，所以那個狀態要有人講 ——
                 # 不講的話畫面上只剩一個下拉，使用者不知道翻譯好了沒有。
@@ -540,17 +549,15 @@ class ExportPage(QWidget):
                     note = tr("✓ %s版已就緒。") % self._lang_name(
                         self._target_lang()) + note
                 return note
-            return tr("目前預覽與匯出的是原文（%s）。") \
-                % self._lang_name(doc.meta.output_lang)
+            return tr("目前：原文（%s）。") % self._lang_name(doc.meta.output_lang)
         st = tr_mod.status(doc, self.lang)
-        head = tr("目前預覽與匯出的是%s翻譯。選「原文」可以切回去。") \
-            % self._lang_name(self.lang)
+        head = tr("目前：%s翻譯。選「原文」可切回。") % self._lang_name(self.lang)
         if st["missing"] or st["stale"]:
+            # 這一則是**警訊**，不是說明，所以它值得第二行。
             return head + "\n" + tr(
-                "這個語言還不完整：%d 段沒有翻到、%d 段在翻譯後被改過。"
-                "這些段落會保留原文。") % (len(st["missing"]), len(st["stale"]))
-        return head + "\n" + tr("引文保留受訪者的原話，未翻譯 —— "
-                                "翻過的引文對不回逐字稿，就不能當佐證。")
+                "還不完整：%d 段沒翻到、%d 段翻譯後被改過，這些會保留原文。") \
+                % (len(st["missing"]), len(st["stale"]))
+        return head
 
     def _refresh_preview_tag(self):
         """預覽標題列要講出「現在看的是哪一版」。
