@@ -254,9 +254,16 @@ CHECKS = [
     ("tools/report.py", "from core.version import stamp", "診斷報告帶版本戳記"),
     ("ai/tgenie.py", "HOTSPOT_ZONE", "只看列右端，避開標題左邊的裝飾圖示"),
     ("ai/engine.py", "def _auto_cleanup", "跑完自動清理對話"),
-    ("ai/engine.py", "if not getattr(self, \"_ok\", False):", "只在成功結束時才清理"),
+    ("ai/engine.py", "def _cleanup_tgenie_conversations", "清理邏輯抽成共用函式"),
+    ("ai/engine.py", "if not ok:", "只在成功結束時才清理"),
     ("config/tgenie_profile.json", "\"auto_delete_conversations\": true", "預設開啟自動清理"),
     ("tools/uitest_cleanup.py", "def test_auto_cleanup", "自動清理有回歸測試"),
+    # 2026-09-18：翻譯功能一直沒接自動清理，每翻譯一次就多一個洗不掉的
+    # t-Genie 對話。PipelineWorker 與 TranslateWorker 現在共用同一個清理函式。
+    ("ai/engine.py", "_cleanup_tgenie_conversations(self.provider, self.log.emit,\n                                          not interrupted)",
+     "翻譯跑完也會清 t-Genie 對話，不是只有 pipeline"),
+    ("tools/uitest_cleanup.py", "def test_translate_worker_cleans_up",
+     "翻譯的自動清理有回歸測試"),
     ("ui/theme.py", "def palette", "明確的淺色調色盤（深色 Windows 才不會變黑）"),
     ("main.py", "app.setPalette(theme.palette())", "啟動時真的套用調色盤"),
     ("ui/widgets/priority_editor.py", "def _defer", "下拉的收尾延到事件迴圈下一輪"),

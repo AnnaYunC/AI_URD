@@ -286,6 +286,80 @@ def test_auto_cleanup():
           "隨程式散佈的設定檔預設是開的", str(shipped.get("auto_delete_conversations")))
 
 
+def test_translate_worker_cleans_up():
+    """翻譯跟 pipeline 一樣會在 t-Genie 開新對話，跑完也要清掉。
+
+    2026-09-18 發現：`TranslateWorker.run()` 是照抄 `PipelineWorker.run()`
+    的 `provider.start/send/close` 那一段寫的，但清理那一步不在那段程式碼
+    範圍內，於是複製的時候漏掉了 —— 每按一次「翻譯」，t-Genie 側欄就多一個
+    洗不掉的 `[URD Studio]` 對話，而且沒有任何錯誤訊息（跟這支檔案開頭講的
+    那一類「不拋錯的失敗」一模一樣）。
+
+    這裡做**負向控制**：先確認舊行為（不呼叫 cleanup）真的會被這條檢查抓到，
+    再確認修好之後的行為過關。
+    """
+    print("\n[翻譯完也要清 t-Genie 對話]")
+    import json as _json
+    from ai import contract
+    from ai.engine import TranslateWorker
+    from core.schema import URDDocument
+
+    class FakeCfg:
+        auto_delete_conversations = True
+
+    class FakeProvider:
+        name = "fake"
+
+        def __init__(self):
+            self.cfg = FakeCfg()
+            self.cleanup_calls = 0
+            self.started = False
+            self.closed = False
+
+        def start(self):
+            self.started = True
+
+        def send(self, prompt, tag="", new_conversation=True):
+            return "%s%s%s" % (contract.BEGIN,
+                               _json.dumps({"items": [{"id": 1, "text": "Hello"}]}),
+                               contract.END)
+
+        def close(self):
+            self.closed = True
+
+        def cleanup_conversations(self, force=False):
+            self.cleanup_calls += 1
+            return 1
+
+    def run_once():
+        doc = URDDocument.blank()
+        doc.field("background").value = "哈囉世界"
+        provider = FakeProvider()
+        w = TranslateWorker(doc, "en", provider)
+        outs = []
+        w.finished.connect(lambda m: outs.append(m))
+        w.run()
+        return provider, outs
+
+    provider, outs = run_once()
+    check(provider.started and provider.closed, "provider 有正常啟動與關閉")
+    check(bool(outs and outs[0]), "翻譯真的有產出內容（不是空跑）", str(outs))
+    check(provider.cleanup_calls == 1,
+          "**翻完會呼叫 cleanup_conversations，跟 pipeline 一樣**")
+
+    # 負向控制：**重現 2026-09-18 之前的行為**（清理那一段根本沒被呼叫），
+    # 確認上面那條檢查真的抓得到問題 —— 不然它就是一支永遠通過的檢查。
+    import ai.engine as engine_mod
+    orig_cleanup_fn = engine_mod._cleanup_tgenie_conversations
+    engine_mod._cleanup_tgenie_conversations = lambda *a, **k: None
+    try:
+        provider2, _ = run_once()
+    finally:
+        engine_mod._cleanup_tgenie_conversations = orig_cleanup_fn
+    check(provider2.cleanup_calls == 0,
+          "負向控制成立：拿掉共用的清理函式之後，這支測試真的會抓到 0 次呼叫")
+
+
 def test_prune_runs():
     """執行紀錄的保留上限。**這是專案裡第二個會刪檔案的功能**，
     所以跟對話清理放在同一支驗收裡：判準一樣是「寧可少刪，絕不誤刪」。
@@ -339,6 +413,7 @@ def main() -> int:
     test_confirm_is_in_place()
     test_log_sink()
     test_auto_cleanup()
+    test_translate_worker_cleans_up()
     test_prune_runs()
     print()
     if FAILED:

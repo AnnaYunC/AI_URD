@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-17.27"
+BUILD = "2026-09-18.1"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "Export 頁的格式與選項終於會跟著介面語言（模組層級 tr 凍結在 import 當時）；翻好就收起翻譯鈕"
+BUILD_NOTE = "翻譯（Export 頁的 LANGUAGE）跑完也會清 t-Genie 對話了，之前只有主流程會清"
 
 
 def git_head() -> str:
