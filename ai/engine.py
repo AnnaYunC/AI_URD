@@ -42,14 +42,27 @@ STEPS = [
     ("Narrative", "撰寫 Background 與 Overview"),
     ("Roles & NFR", "角色權限與非功能性需求"),
     ("Review", "品質評分與訪談策略"),
+    # **只有使用者勾了「同時產出 Intake Form」時才會跑**（見 `want_intake`）。
+    # 沒勾的時候這一列在 Processing 頁根本不會出現 —— 一個永遠停在灰色的
+    # 步驟列，會讓人以為是壞掉了。
+    ("Intake Form", "整理送 IT 的初步需求單"),
 ]
 # 用具名常數而非字面數字：日後再插入步驟時不會產生 off-by-one。
 (ST_PRE, ST_TERMS, ST_EXTRACT, ST_CONSOLIDATE,
- ST_DETAIL, ST_NARRATIVE, ST_ROLES, ST_REVIEW) = range(len(STEPS))
+ ST_DETAIL, ST_NARRATIVE, ST_ROLES, ST_REVIEW, ST_INTAKE) = range(len(STEPS))
 
 # 分數門檻。MiniBar 的顏色也用同一組（ui/widgets/common.py），
 # 改這裡要同步改那裡 —— 兩邊不一致會出現「綠色的條配一則 high 建議」。
 SCORE_GOOD, SCORE_FAIR = 80, 60
+
+# 一次分析**至少**會有幾次 AI 呼叫：Terms / Extract（至少一段）/ Consolidate /
+# Requirement Detail（至少一批）/ Narrative / Roles & NFR / Review。
+# Preprocess 不呼叫 AI，Intake Form 是選配，兩者都不算在裡面。
+#
+# 這個值只是進度條在 Preprocess 之前的初始估計，`_plan()` 一算出真正的
+# 段數就會往上修。**寧可小，不可以大** —— 進度只往上修不往下，
+# 高估的值會讓進度條永遠到不了 100%。
+MIN_AI_CALLS = 7
 
 DETAIL_BATCH = 3
 TERMS_SAMPLE_CHARS = 12000      # 詞語辨識只需要看到足夠的上下文，不必送全文
@@ -455,9 +468,14 @@ class PipelineWorker(QObject):
     def __init__(self, meta: Meta, doc_transcript: Optional[tr.TranscriptDoc],
                  provider: AIProvider,
                  attachments: Optional[List[tr.TranscriptDoc]] = None,
-                 qa_docs: Optional[List[tr.TranscriptDoc]] = None):
+                 qa_docs: Optional[List[tr.TranscriptDoc]] = None,
+                 want_intake: bool = False):
         super().__init__()
         self.meta = meta
+        # 要不要順便產出 Intake Form。**預設 False，而且預設值很重要**：
+        # URD 才是主產出，附加產出要多花一次 AI 呼叫，不該讓沒要求的人
+        # 默默付這個成本。勾選與否是 Upload 頁的個人偏好（settings.want_intake）。
+        self.want_intake = bool(want_intake)
         # `doc_transcript` 收斂型別：單一逐字稿、None、或**一串**逐字稿都吃。
         # 收斂而不是新增第二個參數，是這個檔案既有的做法（§4.3 的 `_ev()` /
         # `_text_of()` 同一個模式）—— 十幾個呼叫端傳的是單數，多加一個參數
@@ -513,7 +531,14 @@ class PipelineWorker(QObject):
         # 預估的 AI 呼叫總數。開跑前不可能知道確切值（需求條數要等 P2），
         # 所以先給一個保守估計，之後每次知道更準的數字就往上修
         # —— **只往上修，不往下**：進度條倒退比不準更難看。
-        self._calls_total = len(STEPS)
+        #
+        # **不可以用 `len(STEPS)`。** 步驟數與呼叫數本來就不相等
+        # （Preprocess 一次 AI 都不呼叫），綁在一起的後果是：新增一個步驟
+        # 就讓初始估計多算一次呼叫，而「只往上修」讓那個多算的值再也降不
+        # 回來 —— 進度條於是永遠停在 8/9，跑完也到不了 100%。
+        # 2026-09-18 加 Intake 那一步時當場踩到，`uitest_analysis` 抓到。
+        # 這是 §4「不要用字面數字／不要跟步驟數綁在一起」的同一類坑。
+        self._calls_total = MIN_AI_CALLS
 
     # -- 來源 ------------------------------------------------------------
     @property
@@ -662,7 +687,7 @@ class PipelineWorker(QObject):
             # 逐字稿段數 + 附件段數 + Consolidate + Detail（先估 2 批）
             # + Narrative + Roles + Review。Detail 的實際批數等 P2 收斂完才知道。
             self._plan(len(chunks) + sum(len(a.chunks()) for a in self.attachments)
-                       + 1 + 2 + 3)
+                       + 1 + 2 + 3 + (1 if self.want_intake else 0))
             self.log.emit("info", "逐字稿 %d 份、共 %d 行 / %d 字，切為 %d 段"
                                   "（語言：%s，輸出：%s）"
                           % (len(self.transcripts),
@@ -910,6 +935,11 @@ class PipelineWorker(QObject):
             self.counters.emit(dict(self._counts))
             self.step_finished.emit(ST_REVIEW, bool(d), "Score %d" % doc.analysis.total)
 
+            # ---- 7 Intake Form（選配）----
+            intake_form = None
+            if self.want_intake:
+                intake_form = self._run_intake(doc, urd_txt, facts_txt)
+
             # ---- 收尾 ----
             self._normalize_flows(doc)
             self._check_output_lang(doc)
@@ -919,6 +949,7 @@ class PipelineWorker(QObject):
             p = proj.Project(doc=doc, transcript=self.transcript,
                              others=(list(self.transcripts[1:]) + list(self.qa_docs)
                                      + list(self.attachments)),
+                             intake=intake_form,
                              run_dir=self.run_dir)
             p.save()
             ds = completeness.compute(doc)
@@ -952,6 +983,139 @@ class PipelineWorker(QObject):
     def _emit_overall(self):
         done = self._counts["calls"]
         self.overall.emit(done, max(self._calls_total, done))
+
+    # -- P6 Intake Form ----------------------------------------------------
+    def _run_intake(self, doc: URDDocument, urd_txt: str, facts_txt: str):
+        """把這次分析整理成一張送 IT 的 Intake Form。**只在使用者勾選時跑。**
+
+        設計上刻意是**獨立的一步，而不是塞進 P1/P3 的提示詞**：
+
+        * 沒勾的人，核心 pipeline 一行都沒動 —— URD 的品質完全不受這個
+          附加功能影響。2026-09-04 擱置這件事時，評估的成本正是「要動
+          P1/P3 的提示詞架構」，那個成本現在不必付。
+        * 它讀的是**已經收斂好的 URD ＋ 原始事實**（跟 P4 同一組輸入），
+          所以拿得到全部的資訊，卻不需要更早介入。
+
+        **失敗絕不中斷 pipeline**（鐵則 3）：URD 已經產好了，Intake Form
+        產不出來就回 None，使用者照樣拿得到主產出。
+        """
+        from core import intake as intake_mod
+        self.step_started.emit(ST_INTAKE, STEPS[ST_INTAKE][0])
+
+        # **沒有訪談就不產這張單子**，即使使用者勾了。
+        #
+        # Intake Form 問的是「這是什麼問題、影響多大、誰要批」——
+        # `pain_points`、`benefit_kpi`、期望時程**全部是人的判斷**，
+        # 而文件只說得出現況（§11.5 的認知範疇分界：SOP 告訴你流程現在
+        # 長什麼樣，不告訴你誰覺得哪裡不好、想改成什麼）。
+        #
+        # 硬產出來的後果比留白嚴重得多：那張單子會被送進 IT 的收件流程，
+        # 而收單的人**沒有工具可以查證**，會把它當成「有人提出過這個需求」。
+        # 這正是 §11.6 禁止的「變弱而畫面照舊」。
+        #
+        # 這時候使用者真正該拿的是訪談大綱（§11.6a），那個已經在
+        # AI Analysis 分頁，而且 Export 頁會主動指出來。
+        if not doc.has_interview():
+            self.log.emit("warn", "本次沒有訪談逐字稿，不產出 Intake Form —— "
+                                  "那張單子的痛點、效益與期望時程都是人的判斷，"
+                                  "文件佐證不出來。請先用訪談大綱問過再送單")
+            self.step_finished.emit(ST_INTAKE, False, ui_text("略過（沒有訪談）"))
+            return None
+
+        try:
+            d = self._call(load_prompt(
+                "p6_intake",
+                urd=urd_txt,
+                facts=facts_txt,
+                scope_options="\n".join("- " + o for o in intake_mod.scope_options()),
+                pain_point_options="\n".join(
+                    "- " + o for o in intake_mod.pain_point_options()),
+                output_lang=self.output_lang.prompt_name), "p6_intake")
+        except InterruptedError:
+            raise
+        except Exception as e:                                  # noqa: BLE001
+            self.log.emit("warn", "Intake Form 產生失敗（不影響 URD）：%s" % e)
+            self.step_finished.emit(ST_INTAKE, False, "略過")
+            return None
+        if not isinstance(d, dict):
+            self.log.emit("warn", "Intake Form 沒有回傳可用的內容，這一份略過")
+            self.step_finished.emit(ST_INTAKE, False, "略過")
+            return None
+
+        form = self._build_intake(doc, d)
+        n = sum(1 for v in (form.background, form.scope, form.pain_points,
+                            form.benefit_kpi) if v)
+        self.step_finished.emit(ST_INTAKE, True, ui_text("%d 欄位") % n)
+        return form
+
+    def _build_intake(self, doc: URDDocument, data: dict):
+        """把 AI 回的內容收斂成 `IntakeForm`。**本地守門，不採信提示詞。**
+
+        兩件事一定要在這裡做（鐵則 6：能本地驗證的就不要問 AI）：
+
+        1. **`scope` 與 `pain_points` 只收詞彙表裡有的選項。** 它們是 IT 端
+           認得的固定詞彙，AI 自己造一個近似詞（`Taiwan Region`、`All HR
+           Department`）不會拋錯，只會讓收單系統對不上。認不得的值不丟掉，
+           改成 Others 那一組 —— 內容可能是對的，只是不在清單裡。
+        2. **`wish_priority` 與 `approving_manager` 一律清空。** 提示詞已經
+           明文禁止，但提示詞不是保證（§4.3）；這兩個欄位是送件的人自己要
+           下的判斷，AI 填了會讓使用者以為「有人講過」。這跟 `_strip_doc_wants()`
+           是同一個模式：本地丟掉兩個 key 是純運算，沒有理由交給 AI 自律。
+        """
+        from core import intake as intake_mod
+        from core.intake import IntakeForm, IntakeMeta
+
+        def _texts(raw, limit):
+            out = []
+            for x in (raw if isinstance(raw, (list, tuple)) else [raw]):
+                s = _text_of(x).strip()
+                if s:
+                    out.append(s)
+            return out[:limit]
+
+        def _pick(raw, options):
+            """回傳 (清單裡認得的, 認不得的)。比對忽略大小寫與前後空白，
+            但**回傳詞彙表的原始寫法** —— 大小寫不同的同一個選項送到 IT
+            端可能就對不上了。"""
+            known, others = [], []
+            by_norm = {o.strip().lower(): o for o in options}
+            for s in _texts(raw, 12):
+                hit = by_norm.get(s.strip().lower())
+                if hit is not None:
+                    if hit not in known:
+                        known.append(hit)
+                elif s not in others:
+                    others.append(s)
+            return known, others
+
+        scope_ok, scope_other = _pick(data.get("scope"), intake_mod.scope_options())
+        pain_ok, pain_other = _pick(data.get("pain_points"),
+                                    intake_mod.pain_point_options())
+        if scope_other or pain_other:
+            self.log.emit("info", "Intake Form 有 %d 項不在詞彙表裡，已歸到 Others"
+                          % (len(scope_other) + len(pain_other)))
+
+        form = IntakeForm(
+            meta=IntakeMeta(title=doc.meta.title,
+                            requestor_name=doc.meta.requestor_name),
+            background=_texts(data.get("background"), 3),
+            scope=scope_ok + scope_other,
+            pain_points=pain_ok + pain_other,
+            benefit_kpi=_texts(data.get("benefit_kpi"),
+                               intake_mod.KPI_POINT_COUNT),
+            wish_hris_integration=_text_of(data.get("wish_hris_integration")).strip(),
+            wish_lifecycle_implementation=_text_of(
+                data.get("wish_lifecycle_implementation")).strip(),
+        )
+        # **這兩個永遠是空的**，由人在 Intake Form 分頁自己填。
+        # AI 違規回傳時要 log —— 那是唯一會發現「模型開始不聽話」的管道。
+        if str(data.get("wish_priority") or "").strip() \
+                or str(data.get("approving_manager") or "").strip():
+            self.log.emit("warn", "Intake Form：模型回傳了優先序或核決主管，"
+                                  "已在本地清空（那兩欄由送件的人自己填）")
+        form.wish_priority = ""
+        form.approving_manager = ""
+        return form
 
     def _auto_cleanup(self):
         """跑完就把這次建立的對話清掉 —— **但只在成功結束時**。

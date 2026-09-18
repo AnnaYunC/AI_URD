@@ -15,10 +15,19 @@
 `Source(kind=document)` 機制），**不自動長成需求**——跟「SOP 不得產出
 pain_points」是同一條鐵則：Intake Form 也是人寫的，不是訪談逐字稿。
 
-**曾經考慮過反方向**（URD 分析完成後投影出 Intake Form 摘要，見本檔
-`build_urd_seed()` 之後的墓碑註解與 `AI_CONTEXT_URD_Studio.md` §0.1
-2026-09-04），但因為 `scope` 欄位沒有對應的 URD 資料、要填得出來得動
-AI pipeline 的提示詞架構，使用者決定先不做，程式碼已移除。
+**反方向有兩種，分清楚**（詳見 `build_urd_seed()` 之後的墓碑註解）：
+
+* ❌ URD 分析完 -> **本地映射 URD 欄位** -> Intake Form。2026-09-04 評估
+  後移除：`scope` 問的是組織/地理範圍，URD 裡沒有這個資料。
+* ✅ 逐字稿 -> **P6 直接產** -> Intake Form（2026-09-18 落地）。
+  資訊一直在逐字稿裡，只是前一條路的中介物把它濾掉了。實作在
+  `ai/prompts/p6_intake.md` ＋ `ai/engine.py` 的 `_run_intake()`，
+  產出存在 `.urdproj` 裡（`core/project.Project.intake`），
+  畫面在 `ui/tab_intake.py`。**那條路不經過這個模組的 `IntakeForm.save()`**
+  —— 它跟 URD 是同一次執行的兩種產出，不是另一份獨立文件（鐵則 13）。
+
+這個模組仍然負責：資料模型、選項詞彙表、獨立的 `.intakeform` 存讀
+（手填那條路），以及 `build_urd_seed()`。
 
 入口是任務導向，不是身分導向：不問「你是不是 War Room Team」，
 只問「這次要開 URD 還是 Intake Form」（見 ui/w_upload.py 的切換）。
@@ -278,19 +287,20 @@ def build_urd_seed(form: IntakeForm) -> URDDocument:
 
 
 # --------------------------------------------------------------------------
-# intake_from_urd()：已決定不做，2026-09-04 移除。
+# intake_from_urd()：2026-09-04 移除，**2026-09-18 以另一條路徑重做**。
 #
 # 曾經實作過（commit 75b55a8）：URD 分析完成後，從結果本地投影出一份
 # Intake Form 摘要，純本地映射、不呼叫 AI。background / benefit_kpi /
 # pain_points 三格能可靠映射，但 `scope`（All TSMC (Global) / Region /
 # Taiwan / All HR / Org Requirement，問的是組織/地理範圍）**沒有任何
 # URD 欄位可以對應**——`in_scope` 問的是功能邊界，是另一個「Scope」。
-# 要填得出來必須改 P1/P3 的提示詞架構，加一個新的擷取目標。
 #
-# 使用者的決定：與其上一個「填不滿」的附加產出，不如先不做，等真的要
-# 決定值不值得為此改動核心分析提示詞時再一次做完整（見
-# AI_CONTEXT_URD_Studio.md §0.1 2026-09-04 的完整記錄）。
+# 那個判斷是對的，但它卡住的是**那條路徑**，不是這個資訊本身：資訊一直
+# 都在逐字稿裡（訪談一定會講範圍），是「從 URD 投影」這個中介物把它濾掉
+# 了。所以 2026-09-18 改成 **P6：從逐字稿直接產**（`ai/prompts/p6_intake.md`
+# ＋ `engine._run_intake()`），`scope` 變成一個封閉選項的分類問題，
+# 而核心提示詞（P1/P3）一行都不用動。
 #
-# **不要把這個功能加回來，除非同時解決了 scope 欄位怎麼填的問題。**
-# 只做「填得動的先填」等於是拿殘缺的自動化交換使用者對這個附加產出的
-# 信任——跟模型選擇（§5.4）被整組移除是同一個判準。
+# **仍然不要把「從 URD 本地投影」那條路加回來。** 現在有 P6 了，再加一條
+# 會變成同一份 Intake Form 有兩個來源、兩種內容，而使用者無從判斷該信哪一份
+# （§11.6a 對「訪談大綱兩個入口」的同一條教訓）。

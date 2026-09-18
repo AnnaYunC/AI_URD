@@ -6,11 +6,11 @@ import os
 
 from core.i18n import tr
 from PyQt5.QtCore import QDate, Qt, pyqtSignal
-from PyQt5.QtWidgets import (QComboBox, QDateEdit, QFileDialog, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
-                             QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QFileDialog, QFrame,
+                             QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                             QScrollArea, QVBoxLayout, QWidget)
 
-from core import attachment as att, lang, qa, transcript as tscript
+from core import attachment as att, lang, qa, settings, transcript as tscript
 from core.glossary import Glossary
 from core.project import resource_path, user_config_dir
 from core.schema import Meta, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC
@@ -99,7 +99,10 @@ class UploadPage(QWidget):
     # Meta, list[TranscriptDoc], list[TranscriptDoc] 附件, list[TranscriptDoc] 追問表
     # 逐字稿可以是空的：只有參考資料時產出降級為草稿（§11.6）；
     # 只有追問表時不降級（那是人回答的），但來源會標明是追問表。
-    start_requested = pyqtSignal(object, object, object, object)
+    # 最後一個是「要不要順便產出 Intake Form」。**明確傳遞而不是讓
+    # app.py 自己去讀 settings**：engine 不該依賴 UI 層的偏好設定，
+    # 而且將來若要加「這次不要但不改偏好」的出口，介面已經在了。
+    start_requested = pyqtSignal(object, object, object, object, bool)
     switch_to_intake = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -201,6 +204,28 @@ class UploadPage(QWidget):
         grid.addWidget(hint, 5, 1)
 
         bl.addLayout(grid)
+
+        # --- 同時產出 Intake Form -----------------------------------------
+        # **這個勾選是整個 Intake 功能的 UX 樞紐。** 使用者分成兩群：
+        # War Room Team 每次都要這張單子，其他人一輩子不需要。
+        #
+        # 所以它既不是「每次跳出來問」（多數人每次被打擾），也不是「藏起來」
+        # （需要的人找不到），而是**一次性、可逆的個人化**：勾了就存進
+        # settings，之後每次自動帶入。不需要的人看到的只是一個沒勾的選項，
+        # 而他們本來就在忽略沒勾的東西（Export 頁三個選項預設都不勾）。
+        self.chk_intake = QCheckBox(tr("同時產出 Intake Form"))
+        self.chk_intake.setChecked(bool(settings.get("want_intake", False)))
+        self.chk_intake.setToolTip(
+            tr("送 IT 之前的初步需求單：背景、範圍、痛點、效益 KPI。\n"
+               "從同一份逐字稿整理，不會另外再問一次。"))
+        self.chk_intake.stateChanged.connect(
+            lambda s: settings.set_value("want_intake", bool(s)))
+        bl.addWidget(self.chk_intake)
+        intake_hint = label(
+            tr("多花約 1 分鐘。優先序與核決主管留白，由你在產出後自己填。"),
+            "Faint")
+        intake_hint.setWordWrap(True)
+        bl.addWidget(intake_hint)
         bl.addWidget(spacer(T.S1))
         bl.addWidget(hline())
         bl.addWidget(spacer(T.S1))
@@ -718,4 +743,5 @@ class UploadPage(QWidget):
         )
         self.start_requested.emit(meta, [d for d, _p in self.transcripts],
                                   [d for d, _i in self.attachments],
-                                  [s.doc for s, _p in self.qa_sheets])
+                                  [s.doc for s, _p in self.qa_sheets],
+                                  self.chk_intake.isChecked())

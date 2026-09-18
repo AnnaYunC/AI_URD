@@ -777,12 +777,16 @@ CHECKS = [
     ("tools/uitest_scale.py", "def audit_window_default_size", "有工具在守視窗尺寸不隨縮放變化"),
     ("tools/uitest_scale.py", "def audit_app_font_families", "有工具在守 app 字型候選清單完整"),
 
-    # --- URD -> Intake Form 摘要：已決定不做，2026-09-04 移除 ---
-    # scope 欄位沒有對應的 URD 資料，要填得出來得動 AI pipeline 的提示詞
-    # 架構；與其上一個「填不滿」的附加產出，使用者決定先不做。這條標記
-    # 守的是「墓碑註解還在」，不是功能還在——完整記錄見
-    # AI_CONTEXT_URD_Studio.md §0.1 2026-09-04。
-    ("core/intake.py", "已決定不做，2026-09-04 移除", "URD->Intake 摘要的移除有留下記錄，不是悄悄消失"),
+    # --- URD -> Intake Form **本地投影**：2026-09-04 移除，且不要加回來 ---
+    # 那條路是「URD 分析完 -> 本地映射 URD 欄位 -> Intake Form」，`scope`
+    # （組織/地理範圍）沒有任何 URD 欄位對應得上，所以填不滿。
+    #
+    # 2026-09-18 的 P6 走的是**另一條路**（逐字稿 -> Intake Form），
+    # 資訊本來就在逐字稿裡。兩條不可以並存：同一份 Intake Form 有兩個來源
+    # 的話，使用者無從判斷該信哪一份（§11.6a 對「訪談大綱兩個入口」的教訓）。
+    # 這條標記守的是「墓碑註解還在」，不是功能還在。
+    ("core/intake.py", "仍然不要把「從 URD 本地投影」那條路加回來",
+     "URD->Intake 本地投影的移除有留下記錄，不是悄悄消失"),
 
     # --- 證據集自足性（2026-09-09，Round 2 的地基）---
     # 守的是鐵則 13 的後半句：「一份 URD ＝ 一次執行 ＝ **一組自足的證據集**」。
@@ -974,6 +978,34 @@ CHECKS = [
      "稽核也掃 Processing 頁（它不是分頁，早期整頁漏掉）"),
     ("ui/w_export.py", "self.btn_translate.setVisible(False)",
      "翻好且沒過期時收起翻譯鈕"),
+
+    # --- 2026-09-18：逐字稿一併產出 Intake Form ---
+    ("ai/prompts/p6_intake.md", "絕對不要回傳這兩個欄位",
+     "提示詞明文禁止 AI 填優先序與核決主管"),
+    ("ai/prompts/p6_intake.md", "沒講過的留空",
+     "提示詞明文要求沒談到就留空，不要編造"),
+    ("ai/engine.py", "def _run_intake", "P6 是獨立的一步（核心 pipeline 沒動）"),
+    ("ai/engine.py", "def _build_intake", "AI 回傳的內容要經過本地守門"),
+    ("ai/engine.py", 'form.wish_priority = ""',
+     "**本地強制清空人工欄位**（提示詞不是保證）"),
+    ("ai/engine.py", "if self.want_intake:", "沒勾就完全不跑這一步"),
+    ("ai/engine.py", "if not doc.has_interview():",
+     "**沒有訪談就不產 Intake Form**（痛點與效益是人的判斷）"),
+    ("tools/uitest_intake.py", "def test_no_interview_no_form",
+     "沒有訪談不產出有回歸測試"),
+    ("core/settings.py", '"want_intake"', "勾選是記得住的個人偏好"),
+    ("core/project.py", "intake=intake_obj", "Intake Form 存在 .urdproj 裡"),
+    ("ui/tab_intake.py", "class IntakeTab", "工作台有 Intake Form 分頁"),
+    ("ui/tab_intake.py", "訪談中沒有談到", "沒談到的欄位要明講，不是留白"),
+    ("ui/app.py", "def _sync_intake_tab", "分頁只在有資料時出現"),
+    ("ui/w_export.py", "def _export_intake", "Intake Form 有匯出路徑"),
+    ("export/intake_render.py", "def content", "四種格式共用同一份組裝結果"),
+    ("export/intake_render.py", "def to_html", "Intake Form 有 HTML"),
+    ("export/docx_writer.py", "def write_intake", "Intake Form 有 DOCX"),
+    ("export/pdf_writer.py", "def write_intake", "Intake Form 有 PDF"),
+    ("ai/mockdata.py", "INTAKE = {", "mock 有 Intake 假資料（開發機才驗得到）"),
+    ("tools/uitest_intake.py", "def test_human_fields_stay_empty",
+     "人工欄位不被 AI 填有回歸測試"),
 
     # --- 2026-09-18：拿掉 Meta.version ---
     ("core/schema.py", "沒有 `version` 欄位，這是刻意的",

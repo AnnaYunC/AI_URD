@@ -522,3 +522,52 @@ def _qa_columns(doc_model: URDDocument) -> List[str]:
     return [LBL(doc_model, k) for k in ("qa_col_id", "qa_col_question",
                                       "qa_col_target", "qa_col_answer",
                                       "qa_col_respondent")]
+
+
+def write_intake(form, path: str) -> str:
+    """Intake Form 的 Word 版。**送 IT 的單子多數時候要可列印、可轉寄。**
+
+    內容來自 `intake_render.content()`，與 Markdown / HTML / PDF 是同一份
+    組裝結果 —— 四種格式不各自拼裝，理由見那個模組的 docstring。
+    """
+    _require_docx()
+    import docx
+    from docx.shared import Inches
+    from . import intake_render
+
+    d = docx.Document()
+    _styles(d)
+    for s in d.sections:
+        s.left_margin = s.right_margin = Inches(0.9)
+        s.top_margin = s.bottom_margin = Inches(0.8)
+
+    _h1(d, intake_render.title_of(form))
+    for kind, title, payload in intake_render.content(form):
+        if kind == "meta":
+            _table(d, ["Field", "Value"], [[k, v] for k, v in payload],
+                   widths=[1.8, 4.6])
+            continue
+        _h2(d, title)
+        if kind == "bullets":
+            if payload:
+                for b in payload:
+                    _para(d, "・" + b, size=10)
+            else:
+                _para(d, intake_render.EMPTY, size=10, color=C_MUTED)
+        elif kind == "inline":
+            _para(d, payload or intake_render.EMPTY, size=10,
+                  color=C_TEXT if payload else C_MUTED)
+        elif kind == "numbered":
+            if payload:
+                for i, k in enumerate(payload, 1):
+                    _para(d, "%d. %s" % (i, k), size=10)
+            else:
+                _para(d, intake_render.EMPTY, size=10, color=C_MUTED)
+        elif kind == "table":
+            _table(d, ["Field", "Value"], [[k, v] for k, v in payload],
+                   widths=[2.2, 4.2])
+        else:
+            raise KeyError("DOCX 沒有處理 %r 這種區塊" % kind)
+
+    d.save(path)
+    return path

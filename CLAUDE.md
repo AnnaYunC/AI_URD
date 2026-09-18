@@ -78,6 +78,7 @@ python tools/uitest_analysis.py                          # 動到品質評分／
 python tools/uitest_readability.py                       # 動到內文字級／行距／行寬
 python tools/uitest_priority.py                          # 動到優先級控制項／需求清單
 QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py # 動到編輯／確認控制項、Note、匯出選項
+QT_QPA_PLATFORM=offscreen python tools/uitest_intake.py  # 動到 Intake Form（P6／分頁／匯出）
 python tools/uitest_cleanup.py                           # 動到對話清理的落點計算
 QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／AI 輸出形狀收斂
 ```
@@ -236,15 +237,28 @@ closure 計數），一個字都不進提示詞。
 改成什麼」。但它在畫面與匯出上必須顯示成「追問表」而不是「訪談逐字稿」
 （`Source.kind_label`），讀的人有權知道這句話是寫的還是說的。
 
-**Intake Form**（`core/intake.py` / `ui/w_intake.py`，2026-09-04 落地）是同一條
-鐵則下的另一個入口：War Room Team 送 IT 前的初步需求單，跟 URD 一樣「一次
-填寫 = 一份自足紀錄」，用獨立副檔名 `.intakeform`、不共用 `URDDocument`。
-跟 URD 之間只有 `build_urd_seed()` 一條**單向**橋樑，複用附件已有的
-`Source(kind=document)` 機制轉成「未經訪談確認」的背景資料，**不自動長成
-需求**。反方向（URD 分析完成後投影出 Intake Form 摘要）評估過、程式碼
-已移除——`scope` 欄位沒有對應的 URD 資料，要填得出來得動 AI pipeline
-的提示詞架構，詳情見 `AI_CONTEXT_URD_Studio.md` §0.1 2026-09-04「決定
-不做」條目，**不要在沒解決 scope 怎麼填之前把它加回來**。
+**Intake Form 有兩條路，不要混在一起：**
+
+1. **手填**（`core/intake.py` / `ui/w_intake.py`，2026-09-04）：War Room Team
+   還沒訪談就要送單。獨立副檔名 `.intakeform`、不共用 `URDDocument`，
+   跟 URD 之間只有 `build_urd_seed()` 一條**單向**橋樑（複用附件的
+   `Source(kind=document)` 機制轉成「未經訪談確認」的背景資料，**不自動
+   長成需求**）。**入口目前收起來**（`w_upload.SHOW_INTAKE_ENTRY = False`，
+   2026-09-18 使用者確認維持），既有檔案仍然開得起來。
+2. **逐字稿一併產出**（P6，2026-09-18）：Upload 頁勾「同時產出 Intake Form」
+   之後多跑一步，產出存在 `.urdproj` 裡（`Project.intake`），
+   畫面在 `ui/tab_intake.py`。**這是現在的主要路徑。**
+
+第 2 條推翻了 2026-09-04「決定不做」的結論，但**推翻的是路徑不是判斷**：
+當時卡在「`scope` 沒有對應的 URD 欄位」，而那條路是從 URD 本地投影；
+從逐字稿直接產就沒有這個問題（訪談一定會講範圍）。所以仍然
+**不要把「從 URD 本地投影」那條加回來** —— 兩個來源會讓同一份 Intake Form
+有兩種內容，而使用者無從判斷該信哪一份。
+
+第 2 條的三條規則：**沒勾就完全不存在**（分頁、步驟列、匯出選項都不出現，
+不是灰掉）；**`wish_priority` 與 `approving_manager` 由 AI 一律留空**，
+提示詞禁止之外還要本地強制清空（提示詞不是保證）；**`scope` / `pain_points`
+只收詞彙表裡的選項**，認不得的歸 Others 而不是丟掉。
 
 ---
 

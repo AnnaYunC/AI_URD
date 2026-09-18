@@ -61,3 +61,34 @@ def write(doc: URDDocument, path: str, *, with_evidence: bool = True,
     td.setPageSize(QSizeF(printer.pageRect(QPrinter.Point).size()))
     td.print_(printer)
     return path
+
+
+def write_intake(form, path: str) -> str:
+    """Intake Form 的 PDF。走 `intake_render.to_qt_preview()`，與 URD 同一條路。
+
+    刻意不重用上面的 `write()`：那一支的簽章、頁尾與流程圖寬度計算全部
+    綁在 `URDDocument` 上，硬要共用會讓兩種文件的版面互相牽制。
+    共用的是**渲染語法的限制**（table-based rich text），不是函式。
+    """
+    from PyQt5.QtCore import QMarginsF, QSizeF
+    from PyQt5.QtGui import QPageLayout, QPageSize, QTextDocument
+    from PyQt5.QtPrintSupport import QPrinter
+    from . import intake_render
+
+    printer = QPrinter(QPrinter.HighResolution)
+    printer.setOutputFormat(QPrinter.PdfFormat)
+    printer.setOutputFileName(path)
+    printer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait,
+                                      QMarginsF(16, 14, 16, 14),
+                                      QPageLayout.Millimeter))
+    body = intake_render.to_qt_preview(form)
+    if body.startswith("<body"):
+        body = body.split(">", 1)[1].replace("</body>", "")
+    td = QTextDocument()
+    td.setDefaultStyleSheet("body { font-size: 10pt; }")
+    td.setHtml('<html><head><meta charset="utf-8"></head>'
+               '<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\','
+               '\'PingFang TC\',sans-serif; color:#1F2328;">%s</body></html>' % body)
+    td.setPageSize(QSizeF(printer.pageRect(QPrinter.Point).size()))
+    td.print_(printer)
+    return path

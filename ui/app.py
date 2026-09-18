@@ -23,6 +23,7 @@ from core.schema import Meta
 from core.transcript import TranscriptDoc
 from . import theme as T
 from .tab_analysis import AnalysisTab
+from .tab_intake import IntakeTab
 from .tab_transcript import TranscriptTab
 from .tab_urd import URDTab
 from .w_export import ExportPage
@@ -236,6 +237,11 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.tab_analysis, "AI Analysis")
         tabs.addTab(self.tab_transcript, "Transcript")
         tabs.addTab(self.tab_export, "Export")
+        # Intake Form 分頁**只在這次真的有產出時才插進來**（`_sync_intake_tab`）。
+        # 建構時先建好 widget 但不 addTab：多數使用者不需要這份單子，
+        # 而一個永遠是空的分頁會讓他們每次都要判斷一次「這是什麼、我要不要點」。
+        self.tab_intake = IntakeTab()
+        self.tab_intake.changed.connect(self._on_doc_changed)
         # **不要寫 setCurrentIndex(數字)。** 順序一動就會靜默跳到別的分頁，
         # 不報錯、看不出來 —— 與 engine 的 ST_* off-by-one 同一類坑。
         # 真正的落點在 _load_project() 依有沒有訪談決定，這裡只是開檔前的預設。
@@ -258,18 +264,44 @@ class MainWindow(QMainWindow):
         self.tab_analysis.export_strategy.connect(self._export_strategy)
         return tabs
 
+    def _load_intake(self):
+        self.tab_intake.set_form(getattr(self.project, "intake", None))
+        self._sync_intake_tab()
+
+    def _sync_intake_tab(self):
+        """有 Intake Form 就把分頁插進來，沒有就拿掉。
+
+        插在 URD 後面（第二格）而不是最後：它跟 URD 是**一起送出去**的
+        東西，不是附屬資訊。URD 仍然是第一格 —— 這個工具叫 URD Studio，
+        分頁順序是一種宣告（§6.0）。
+
+        **一律用 indexOf / insertTab，不要寫死索引。** 這個分頁會來會去，
+        寫死索引的失效方式正是 §6.0 那條坑：不報錯、跳到別的分頁、
+        而且截圖與稽核工具都看不出來。
+        """
+        has = getattr(self.project, "intake", None) is not None if self.project else False
+        idx = self.tabs.indexOf(self.tab_intake)
+        if has and idx < 0:
+            self.tabs.insertTab(self.tabs.indexOf(self.tab_urd) + 1,
+                                self.tab_intake, tr("Intake Form"))
+        elif not has and idx >= 0:
+            self.tabs.removeTab(idx)
+
     # -- pipeline --------------------------------------------------------
-    def start_pipeline(self, meta: Meta, transcript, attachments=None, qa_docs=None):
+    def start_pipeline(self, meta: Meta, transcript, attachments=None, qa_docs=None,
+                       want_intake: bool = False):
         """`transcript` 可以是一份，也可以是一串（第二輪訪談）——
         收斂的動作在 `PipelineWorker` 裡做，這裡只是把使用者選的東西轉交。"""
-        self.processing.reset()
+        # reset 要先知道這次跑不跑 Intake，否則那一列會先出現再消失。
+        self.processing.reset(want_intake=want_intake)
         self._goto(PAGE_PROCESSING)
 
         provider = build_provider(self.provider_kind)
         self.thread = QThread(self)
         self.worker = PipelineWorker(meta, transcript, provider,
                                      attachments=attachments or [],
-                                     qa_docs=qa_docs or [])
+                                     qa_docs=qa_docs or [],
+                                     want_intake=want_intake)
         self.worker.moveToThread(self.thread)
 
         self.thread.started.connect(self.worker.run)
@@ -441,7 +473,10 @@ class MainWindow(QMainWindow):
                 # 參考附件與回填的追問表都在 others 裡，只傳主逐字稿的話
                 # 它們在這個分頁完全看不到，而且不會拋錯（2026-09-15 回報）。
                 ("Transcript", lambda: self.tab_transcript.set_data(self.project.docs(), doc)),
-                ("Export", lambda: self.tab_export.set_project(self.project))):
+                ("Export", lambda: self.tab_export.set_project(self.project)),
+                # 分頁的插入與移除也包在同一個 try 裡：它會動到分頁列，
+                # 而分頁列壞掉會讓其他三個分頁一起看不到。
+                ("Intake Form", self._load_intake)):
             try:
                 fn()
             except Exception as e:                              # noqa: BLE001

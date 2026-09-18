@@ -458,3 +458,33 @@ DOC_FACTS = [
         "open_questions": [{"text": "文件未載明派遣人員是否適用同一流程"}],
     },
 ]
+
+
+# --------------------------------------------------------------------------
+# P6 Intake Form
+#
+# **刻意留兩個空欄位**（`wish_lifecycle_implementation` 與清單之外的
+# Others），理由與 `nfr_availability` 只給文件佐證是同一個：離屏驗收要看得到
+# 「訪談中沒有談到」那條路徑長什麼樣，不然那段程式碼永遠沒有人跑過。
+#
+# `wish_priority` 與 `approving_manager` **故意寫在這裡**，用來驗證
+# `engine._build_intake()` 真的會把它們清掉——它們是人要填的欄位，
+# 提示詞已經禁止，但提示詞不是保證（§4.3）。mock 在這裡扮演「不聽話的模型」。
+# `scope` 的第二項也是故意的：詞彙表裡沒有 "Taiwan Region"，
+# 它應該被歸到 Others 而不是被丟掉。
+INTAKE = {
+    "background": [
+        "Offer 核准目前走紙本簽核，跨三個單位平均要五個工作日。",
+        "候選人在等待期間接受其他公司 Offer 的情況每季都會發生。",
+    ],
+    "scope": ["Taiwan", "Taiwan Region", "All HR"],
+    "pain_points": ["Manual Work", "Unintegrated System"],
+    "benefit_kpi": [
+        "Offer 核准時間從 5 個工作日縮短至 2 個工作日",
+        "候選人流失率從每季 3 人降至 1 人以下",
+    ],
+    "wish_hris_integration": "Q4 2026",
+    "wish_lifecycle_implementation": "",
+    "wish_priority": "High",
+    "approving_manager": "陳協理",
+}

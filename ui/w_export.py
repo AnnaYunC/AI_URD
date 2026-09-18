@@ -49,6 +49,14 @@ def formats():
         # 多數人不知道是什麼，在裡面打字還要小心不要弄壞直線。
         ("qa", tr("追問表（可回填）"),
          tr("Word 表格，答案欄留白；問完丟回 Upload 頁就能跑下一輪"), True),
+        # **只有這次真的產出 Intake Form 時才看得到**（`set_project()` 會
+        # 依 `project.intake` 顯示／隱藏）。多數使用者不需要這份單子，
+        # 一個勾了也不會有東西的選項只會讓人以為功能壞了。
+        #
+        # 它**跟著上面勾選的格式走**，不自己固定出四種：使用者勾 PDF 就是
+        # 要 PDF，硬塞三個他沒要的檔案進同一個資料夾只是製造垃圾。
+        ("intake", tr("Intake Form（送 IT）"),
+         tr("依上面勾選的格式一併輸出；都沒勾時出 Word"), True),
     ]
 
 
@@ -83,6 +91,7 @@ class ExportPage(QWidget):
         self.project: Optional[Project] = None
         self.lang = ""                  # "" = canonical，其餘是語言代碼
         self.checks = {}
+        self._fmt_rows = {}          # key -> 整列 widget（見 _build 裡的理由）
         self.opts = {}
         self._pending = []          # 還沒複核的項目名稱，見 refresh_confirmation()
         self._offlang = []          # 不是目標語言的段落，見 refresh_offlang()
@@ -120,6 +129,9 @@ class ExportPage(QWidget):
             col.addWidget(n); col.addWidget(d)
             rl.addLayout(col, 1)
             fl.addWidget(row)
+            # 整列存起來：有些格式（Intake Form）只在這次真的產出時才該
+            # 出現，藏 checkbox 而留著說明文字會變成一段沒有勾選框的孤兒。
+            self._fmt_rows[key] = row
         # 只針對「真正需要複核」的內容給守門，不是逼使用者對整份文件逐格
         # 點頭——已經逐字對到訪談原文的欄位不必再確認一次（見
         # core.completeness.confirmation_needed_stats）。
@@ -268,6 +280,14 @@ class ExportPage(QWidget):
     # ------------------------------------------------------------------
     def set_project(self, project: Project):
         self.project = project
+        # 這次沒有產出 Intake Form 就把那個選項整個藏起來（連同它的說明）。
+        # 勾了也不會有東西的選項，使用者只會判定成「功能壞了」。
+        has_intake = getattr(project, "intake", None) is not None if project else False
+        row = self._fmt_rows.get("intake")
+        if row is not None:
+            row.setVisible(has_intake)
+            if not has_intake:
+                self.checks["intake"].setChecked(False)
         self.refresh_languages()
         self._refresh_preview()
         self._refresh_btn()
@@ -672,6 +692,8 @@ class ExportPage(QWidget):
             if self.checks["pdf"].isChecked():
                 written.append(pdf_writer.write(
                     doc, os.path.join(d, base + ".pdf"), **self._kw()))
+            if self.checks["intake"].isChecked():
+                written += self._export_intake(d, base)
         except Exception as e:                                  # noqa: BLE001
             # 已成功的檔案要保留並告知，不要讓使用者以為整批都失敗
             QMessageBox.warning(
@@ -680,6 +702,36 @@ class ExportPage(QWidget):
             self.status.setText(tr("已輸出 %d 個檔案（有錯誤）") % len(written))
             return
         self.status.setText(tr("已輸出 %d 個檔案至 %s") % (len(written), d))
+
+    def _export_intake(self, d: str, base: str) -> list:
+        """Intake Form 的檔案。**跟著使用者已經勾選的文件格式走。**
+
+        一個文件格式都沒勾（例如只勾了 JSON）時出 Word：這份單子的用途是
+        送進 IT 的收件流程，那裡要的是可列印、可轉寄的東西，
+        而 `.json` 不是 —— 空手而回比給一個預設格式更糟。
+        """
+        from export import intake_render
+        form = getattr(self.project, "intake", None)
+        if form is None:
+            return []
+        stem = os.path.join(d, base + "_IntakeForm")
+        out = []
+        want = {k: self.checks[k].isChecked() for k in ("html", "md", "docx", "pdf")}
+        if not any(want.values()):
+            want["docx"] = True
+        if want["html"]:
+            p = stem + ".html"
+            _write(p, intake_render.to_html(form))
+            out.append(p)
+        if want["md"]:
+            p = stem + ".md"
+            _write(p, intake_render.to_markdown(form))
+            out.append(p)
+        if want["docx"]:
+            out.append(docx_writer.write_intake(form, stem + ".docx"))
+        if want["pdf"]:
+            out.append(pdf_writer.write_intake(form, stem + ".pdf"))
+        return out
 
     def export_strategy(self):
         """Analysis 分頁的「匯出追問表」。與 FORMATS 裡那一項是**同一個檔案**，

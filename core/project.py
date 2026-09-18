@@ -13,10 +13,16 @@ import shutil
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional
 
 from .schema import URDDocument
 from .transcript import TranscriptDoc
+
+if TYPE_CHECKING:                                  # pragma: no cover
+    # 只給型別註解用。**執行期不可以 import**：`core/intake.py` 反過來
+    # import 了這個檔案，真的載入會造成循環（`from __future__ import
+    # annotations` 讓註解維持字串，所以這樣就夠了）。
+    from .intake import IntakeForm
 
 PROJECT_EXT = ".urdproj"
 
@@ -544,6 +550,15 @@ class Project:
     # 主逐字稿沒有搬進來，是為了讓舊的 `.urdproj` 與所有讀 `project.transcript`
     # 的呼叫端一行都不用改。要拿「全部的來源」一律走 `docs()`。
     others: List[TranscriptDoc] = field(default_factory=list)
+    # 這一次分析順便產出的 Intake Form（送 IT 前的初步需求單），沒有要求
+    # 產出時是 None。**跟 URD 存在同一個檔案裡，不另外存一份 `.intakeform`**：
+    # 它是同一次執行、同一份逐字稿的第二種產出，不是另一份獨立文件
+    # （鐵則 13）。拆成兩個檔案的話，使用者會拿到兩份可以各自被改、各自
+    # 過期的東西，而沒有任何機制保證它們講的還是同一件事。
+    #
+    # 手填的獨立 Intake Form 仍然走 `core/intake.py` 的 `.intakeform`，
+    # 那是另一個場景（還沒訪談就要送單），兩者不共用檔案。
+    intake: Optional["IntakeForm"] = None      # noqa: F821  （延遲 import，見下）
     path: Optional[str] = None
     run_dir: str = ""
     dirty: bool = False
@@ -577,6 +592,9 @@ class Project:
             "transcript": (self.transcript.to_dict() if self.transcript
                            else TranscriptDoc().to_dict()),
             "others": [d.to_dict() for d in self.others if d is not None],
+            # 沒有產出 Intake Form 時整個鍵不寫進去，而不是寫 null ——
+            # 舊檔與「沒勾」的新檔因此長得一模一樣，讀取端只有一條路。
+            **({"intake": self.intake.to_dict()} if self.intake is not None else {}),
         }
 
     def default_filename(self) -> str:
@@ -605,12 +623,26 @@ class Project:
     def load(path: str) -> "Project":
         with open(path, "r", encoding="utf-8") as f:
             d = json.load(f)
+        # **延遲 import**：`core/intake.py` 在模組層級 import 了這個檔案
+        # （resource_path / workspace_dir 等），在這裡反向 import 它會造成
+        # 循環。放在函式內部就沒有這個問題，而且成本只有第一次。
+        intake_obj = None
+        raw_intake = d.get("intake")
+        if isinstance(raw_intake, dict):
+            try:
+                from .intake import IntakeForm
+                intake_obj = IntakeForm.from_dict(raw_intake)
+            except Exception:                             # noqa: BLE001
+                # Intake Form 讀不回來**絕不能讓整份 URD 打不開** ——
+                # 它是附加產出，而專案檔裡真正不可取代的是 URD 與證據集。
+                intake_obj = None
         p = Project(
             doc=URDDocument.from_dict(d.get("document", {})),
             transcript=TranscriptDoc.from_dict(d.get("transcript", {})),
             # 舊的 .urdproj 沒有這個鍵，讀回來就是空的 —— 行為與改動前完全
             # 相同（附件的原文本來就沒存過），不會壞掉，只是仍然查不到。
             others=[TranscriptDoc.from_dict(x) for x in d.get("others", [])],
+            intake=intake_obj,
             path=path,
             run_dir=d.get("run_dir", ""),
         )

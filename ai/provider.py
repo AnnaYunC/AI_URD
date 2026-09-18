@@ -94,6 +94,8 @@ class MockProvider(AIProvider):
             return _wrap(mockdata.ROLES_NFR)
         if tag == "p4_review":
             return _wrap(mockdata.REVIEW)
+        if tag == "p6_intake":
+            return _wrap(mockdata.INTAKE)
         return _wrap({})
 
 

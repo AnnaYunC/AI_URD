@@ -270,6 +270,15 @@ def audit_english_fits(app):
                 win.tabs.setCurrentWidget(tab)
                 QApplication.processEvents()
                 audit(tab, nm)
+            # Intake Form 分頁平常不在分頁列裡（只有勾了「同時產出」才插
+            # 進來），所以這裡**直接把它掛上去量**。不這樣做的話它就是一頁
+            # 從來沒有被縮放稽核碰過的畫面 —— 而它整頁都是 QCheckBox 與
+            # QLineEdit，正好是「英文比中文長、放不下就直接切掉」的重災區。
+            if win.tabs.indexOf(win.tab_intake) < 0:
+                win.tabs.addTab(win.tab_intake, "Intake Form")
+            win.tabs.setCurrentWidget(win.tab_intake)
+            QApplication.processEvents()
+            audit(win.tab_intake, "Intake")
             bad += _audit_score_grid(win, code)
             win.tabs.setCurrentWidget(win.tab_urd)
             for spec in SECTIONS:

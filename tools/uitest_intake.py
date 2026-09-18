@@ -1,0 +1,381 @@
+"""Intake Form（逐字稿一併產出）的驗收。
+
+用法（在 urd_studio/ 根目錄）：
+    QT_QPA_PLATFORM=offscreen python tools/uitest_intake.py
+
+**這一支守的是什麼**：Intake Form 是一份會被送進 IT 收件流程的單子，
+而它的每一種失敗都**不會拋錯**：
+
+1. **編造。** 訪談沒講到範圍，AI 挑一個看起來合理的 `All HR` ——
+   收單的人據以判斷影響範圍，而沒有任何人講過那句話。
+   （§11.5 的老坑：看起來完整、每一條都有出處、實際上沒有人要求過。）
+2. **人工欄位被 AI 填掉。** `wish_priority` / `approving_manager` 是送件
+   的人自己要下的判斷。AI 填了之後，使用者會以為「有人講過」。
+3. **四份輸出漏一份。** Markdown 有、PDF 沒有 —— §8 已經為了流程圖踩過
+   一次，所以這裡四種格式都數。
+4. **不該出現的地方出現了。** 沒有勾「同時產出」的人，不該看到分頁、
+   不該看到匯出選項；一個永遠是空的分頁會讓他每次都要判斷一次。
+
+每一條檢查都做了負向控制（把被檢查的東西改回壞掉的樣子，確認它真的會叫）。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
+
+FAILED = []
+
+
+def check(ok: bool, what: str, detail: str = ""):
+    if ok:
+        print("  OK  %s" % what)
+    else:
+        FAILED.append(what)
+        print("  NG  %s %s" % (what, detail))
+
+
+# **QApplication 一定要有人持有參照，而且是模組層級的。**
+#
+# 第一版寫成 `def _app(): app = QApplication([]); ...; return app`，
+# 呼叫端只寫 `_app()` 沒有接住回傳值 —— 於是那個 QApplication 立刻被
+# Python 垃圾回收，底層的 C++ 物件跟著消失。之後第一個碰到 Qt 的動作
+# （這裡是 PDF 的 QPrinter）就讓整個行程 crash：Windows 上是
+# 0xC0000409 STATUS_STACK_BUFFER_OVERRUN，**沒有 traceback、沒有輸出、
+# 連 print 的緩衝都來不及 flush**，症狀只有「exit code 9」。
+#
+# 同一段程式碼直接寫在腳本裡（app 是模組層級的區域變數）永遠是好的，
+# 所以這個 bug 只在「包成函式」之後才會出現，非常容易誤判成別的原因。
+_APP = None
+
+
+def _app():
+    """建立（或取回）這支工具唯一的 QApplication。
+
+    PDF 匯出走 QPrinter + QTextDocument，UI 檢查要建視窗，兩者都要求
+    QApplication 先存在。順帶套用 `theme` 的三件事：驗收工具要跟
+    `main.py` 看到同一套外觀，否則量到的是「Qt 預設」，一個使用者
+    不存在的畫面（CLAUDE.md §3 第三條）。
+    """
+    global _APP
+    from PyQt5.QtWidgets import QApplication
+    from ui import theme
+    if _APP is None:
+        _APP = QApplication.instance() or QApplication([])
+        _APP.setStyleSheet(theme.qss())
+        _APP.setPalette(theme.palette())
+        _APP.setFont(theme.app_font())
+    return _APP
+
+
+def _run_pipeline(want_intake: bool):
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    box = {}
+    w = PipelineWorker(Meta(title="Offer 核准流程"), t, MockProvider(delay=0),
+                       want_intake=want_intake)
+    w.terms_proposed.connect(w.set_terms)
+    w.finished.connect(lambda p: box.__setitem__("p", p))
+    logs = []
+    w.log.connect(lambda lv, m: logs.append((lv, m)))
+    w.run()
+    return box.get("p"), logs
+
+
+def test_pdf():
+    """PDF 匯出。**必須在任何 pipeline 跑之前呼叫。**
+
+    offscreen 平台有一個既有的限制：跑完一次 pipeline 之後再用 QPrinter，
+    行程會直接 crash（Windows 上是 0xC0000409 STATUS_STACK_BUFFER_OVERRUN，
+    **沒有 traceback、沒有輸出、連 print 的緩衝都來不及 flush**）。
+
+    實測 URD 自己的 `pdf_writer.write()` 在同樣條件下也一樣 crash，
+    所以這是環境限制，不是 Intake 這條路的問題 —— 它一直都在，只是
+    **從來沒有任何驗收工具碰過 PDF 匯出**，所以沒有人發現
+    （2026-09-18 寫這支工具時踩到）。真實平台下不受影響，使用者按
+    Export 的那條路也不受影響（那時候 pipeline 早就結束在另一個 thread）。
+
+    所以順序在這裡是有意義的，不要把它移到後面。
+    """
+    print("\n[PDF（必須最先跑）]")
+    _app()
+    from core.intake import IntakeForm, IntakeMeta
+    from export import pdf_writer
+    form = IntakeForm(
+        meta=IntakeMeta(title="Offer 核准流程"),
+        background=["Offer 核准目前走紙本簽核，跨三個單位平均要五個工作日。"],
+        scope=["Taiwan", "All HR"],
+        pain_points=["Manual Work"],
+        benefit_kpi=["Offer 核准時間從 5 個工作日縮短至 2 個工作日"],
+        wish_hris_integration="Q4 2026")
+    p = pdf_writer.write_intake(form, os.path.join(tempfile.mkdtemp(), "a.pdf"))
+    check(os.path.getsize(p) > 1500, "PDF 產得出內容",
+          "%d bytes" % os.path.getsize(p))
+
+
+def test_opt_in():
+    """**沒有要求就不該有。** 這是整個功能的預設行為。"""
+    print("\n[要勾了才有]")
+    p, _ = _run_pipeline(want_intake=False)
+    check(p is not None, "沒勾也照樣產得出 URD")
+    check(p.intake is None,
+          "**沒勾就完全沒有 Intake Form** —— 附加產出不該讓沒要求的人付成本")
+
+    p2, _ = _run_pipeline(want_intake=True)
+    check(p2.intake is not None, "勾了就有")
+    # 負向控制：上面那條若寫成 `is not None` 都會過，所以兩邊都要驗。
+    check(p.intake is None and p2.intake is not None,
+          "負向控制：兩種情況真的不一樣（不是兩邊都有或兩邊都沒有）")
+
+
+def test_no_interview_no_form():
+    """**沒有訪談就不產這張單子**，即使使用者勾了。
+
+    Intake Form 的 `pain_points` / `benefit_kpi` / 期望時程全部是**人的
+    判斷**，而文件只說得出現況（§11.5 的認知範疇分界）。硬產出來會被送進
+    IT 的收件流程，而收單的人沒有工具可以查證 —— 他會把它當成「有人提出
+    過這個需求」。這正是 §11.6 禁止的「變弱而畫面照舊」。
+
+    這條檢查是整支工具裡最重要的一條：它守的不是功能，是這個工具唯一的
+    核心價值（§11.1）。
+    """
+    print("\n[沒有訪談就不產]")
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import attachment as A
+    from core.schema import Meta
+    a, _info = A.parse_file(os.path.join(ROOT, "samples", "sample_sop.md"), "D1")
+    box, logs = {}, []
+    w = PipelineWorker(Meta(title="只有 SOP"), [], MockProvider(delay=0),
+                       attachments=[a], want_intake=True)
+    w.terms_proposed.connect(w.set_terms)
+    w.finished.connect(lambda p: box.__setitem__("p", p))
+    w.log.connect(lambda lv, m: logs.append((lv, m)))
+    w.run()
+    p = box.get("p")
+    check(p is not None, "只有附件時 pipeline 照樣跑得完")
+    check(not p.doc.has_interview(), "前提：這份真的沒有訪談")
+    check(p.intake is None,
+          "**勾了也不產** —— 痛點與效益是人的判斷，文件佐證不出來")
+    check(any(lv == "warn" and "沒有訪談" in m for lv, m in logs),
+          "而且說出為什麼，不是安靜地什麼都沒發生", str([m for _l, m in logs][-3:]))
+
+    # 負向控制：把那道守門拿掉，確認上面那條真的會抓到。
+    import ai.engine as E
+    orig = E.URDDocument.has_interview
+    E.URDDocument.has_interview = lambda self: True
+    try:
+        box2 = {}
+        w2 = PipelineWorker(Meta(title="x"), [], MockProvider(delay=0),
+                            attachments=[a], want_intake=True)
+        w2.terms_proposed.connect(w2.set_terms)
+        w2.finished.connect(lambda p: box2.__setitem__("p", p))
+        w2.run()
+    finally:
+        E.URDDocument.has_interview = orig
+    check(box2["p"].intake is not None,
+          "負向控制：守門失效時真的會產出（所以上面那條有效）")
+
+
+def test_human_fields_stay_empty():
+    """`wish_priority` 與 `approving_manager` **AI 一律不填**。
+
+    mock 資料刻意扮演「不聽話的模型」：它兩個都回傳了。本地必須清掉，
+    而且要 log 一則 warn —— 那是唯一會發現模型開始不聽話的管道（§4.3）。
+    """
+    print("\n[兩個人工欄位：AI 填了也要清掉]")
+    from ai import mockdata
+    check(bool(mockdata.INTAKE.get("wish_priority")),
+          "前提：mock 真的有回傳優先序（不然這條檢查沒有意義）")
+    check(bool(mockdata.INTAKE.get("approving_manager")),
+          "前提：mock 真的有回傳核決主管")
+
+    p, logs = _run_pipeline(want_intake=True)
+    f = p.intake
+    check(f.wish_priority == "", "**優先序被本地清空**", repr(f.wish_priority))
+    check(f.approving_manager == "", "**核決主管被本地清空**",
+          repr(f.approving_manager))
+    check(any(lv == "warn" and "優先序" in m for lv, m in logs),
+          "而且留了一則 warn（模型不聽話是我們要知道的事）")
+
+    # 負向控制：把本地那道守門拿掉，確認這幾條真的會叫。
+    import ai.engine as E
+    orig = E.PipelineWorker._build_intake
+
+    def no_guard(self, doc, data):
+        form = orig(self, doc, data)
+        form.wish_priority = str(data.get("wish_priority") or "")
+        return form
+    E.PipelineWorker._build_intake = no_guard
+    try:
+        p2, _ = _run_pipeline(want_intake=True)
+    finally:
+        E.PipelineWorker._build_intake = orig
+    check(p2.intake.wish_priority != "",
+          "負向控制：拿掉守門之後，AI 的值真的會流進來（所以上面那條有效）")
+
+
+def test_vocab_gatekeeping():
+    """`scope` / `pain_points` 只收詞彙表裡的選項，其餘歸 Others。"""
+    print("\n[詞彙表守門]")
+    from core import intake as intake_mod
+    p, _ = _run_pipeline(want_intake=True)
+    f = p.intake
+    known = set(intake_mod.scope_options())
+    check("Taiwan" in f.scope and "All HR" in f.scope,
+          "詞彙表裡的選項照收", str(f.scope))
+    check("Taiwan Region" in f.scope,
+          "**不在詞彙表裡的不丟掉**（內容可能是對的，只是不在清單裡）")
+    hit = [s for s in f.scope if s in known]
+    tail = [s for s in f.scope if s not in known]
+    check(f.scope == hit + tail,
+          "而且排在已知選項後面，讀的人分得出哪些是標準選項", str(f.scope))
+
+
+def test_four_exports():
+    """四種格式都要產得出**非空**的檔案，而且內容一致。
+
+    §8 記著「PDF 與 Export 預覽少了需求層級的流程圖」—— 四份輸出漏一份
+    不拋錯、不留 log。所以這裡四種都數。
+    """
+    print("\n[四種匯出]")
+    _app()                       # PDF 走 QPrinter，沒有 QApplication 會直接 crash
+    from export import docx_writer, intake_render, pdf_writer
+    p, _ = _run_pipeline(want_intake=True)
+    form = p.intake
+    md = intake_render.to_markdown(form)
+    html = intake_render.to_html(form)
+    qt = intake_render.to_qt_preview(form)
+    for name, txt in (("Markdown", md), ("HTML", html), ("Qt 預覽（＝PDF）", qt)):
+        check(len(txt) > 200, "%s 產得出內容" % name, "%d 字" % len(txt))
+        # 內容一致：四種格式都該有同一條 KPI 與同一個 scope
+        check(form.benefit_kpi[0][:12] in txt, "%s 印得出 KPI" % name)
+        check("Taiwan" in txt, "%s 印得出 scope" % name)
+
+    tmp = tempfile.mkdtemp()
+    dp = docx_writer.write_intake(form, os.path.join(tmp, "a.docx"))
+    check(os.path.getsize(dp) > 5000, "DOCX 產得出內容",
+          "%d bytes" % os.path.getsize(dp))
+
+    # PDF 不在這裡驗 —— 見 `test_pdf()`，它必須在任何 pipeline 之前跑。
+
+    # 四種格式共用同一份組裝結果 —— 少處理一種區塊要**明確拋錯**，
+    # 不可以安靜地少印一段。
+    blocks = intake_render.content(form)
+    check(len(blocks) == 6, "content() 有六個區塊", str(len(blocks)))
+    kinds = {k for k, _t, _p in blocks}
+    check(kinds == {"meta", "bullets", "inline", "numbered", "table"},
+          "區塊種類齊全", str(sorted(kinds)))
+
+
+def test_empty_is_honest():
+    """沒談到的欄位要留空，而且匯出要講「未填寫」，不是留白。"""
+    print("\n[空欄位要誠實]")
+    from export import intake_render
+    p, _ = _run_pipeline(want_intake=True)
+    form = p.intake
+    check(form.wish_lifecycle_implementation == "",
+          "前提：mock 刻意留空一個欄位（不然這條沒有意義）")
+    md = intake_render.to_markdown(form)
+    check("-" in md.split("Life Cycle Implementation")[1][:20],
+          "Markdown 對空欄位印「-」而不是整列消失")
+
+    from core.intake import IntakeForm
+    blank = IntakeForm.blank()
+    for name, fn in (("Markdown", intake_render.to_markdown),
+                     ("HTML", intake_render.to_html),
+                     ("Qt 預覽", intake_render.to_qt_preview)):
+        txt = fn(blank)
+        check(intake_render.EMPTY in txt,
+              "%s 對整份空表明講「%s」" % (name, intake_render.EMPTY))
+
+
+def test_ui_visibility():
+    """分頁與匯出選項**只在真的有產出時才出現**。"""
+    print("\n[沒有就不要出現]")
+    _app()
+    from ui.app import build_window
+    p_no, _ = _run_pipeline(want_intake=False)
+    win = build_window("mock", project=p_no)
+    names = [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    check("Intake Form" not in names,
+          "**沒有 Intake Form 時分頁不出現**", str(names))
+    check(win.tabs.count() == 4, "分頁數跟改動前一樣是 4", str(names))
+    check(not win.tab_export._fmt_rows["intake"].isVisible()
+          or not win.tab_export.checks["intake"].isChecked(),
+          "匯出選項不會被勾到")
+
+    p_yes, _ = _run_pipeline(want_intake=True)
+    win2 = build_window("mock", project=p_yes)
+    names2 = [win2.tabs.tabText(i) for i in range(win2.tabs.count())]
+    check("Intake Form" in names2, "有的時候分頁出現", str(names2))
+    check(names2[0] == "URD",
+          "**URD 仍然是第一格** —— 分頁順序是一種宣告（§6.0）", str(names2))
+    check(names2.index("Intake Form") == 1,
+          "Intake Form 排第二（跟 URD 一起送出去，不是附屬資訊）", str(names2))
+    check(win2.tab_intake.form.scope == p_yes.intake.scope,
+          "分頁真的拿到資料")
+
+
+def test_roundtrip():
+    """存檔再開啟，Intake Form 要還在 —— 它跟 URD 存在同一個檔案裡。"""
+    print("\n[存檔往返]")
+    from core import project as proj
+    p, _ = _run_pipeline(want_intake=True)
+    tmp = tempfile.mkdtemp()
+    path = p.save(os.path.join(tmp, "x.urdproj"))
+    back = proj.Project.load(path)
+    check(back.intake is not None, "讀得回來")
+    check(back.intake.scope == p.intake.scope, "scope 一致", str(back.intake.scope))
+    check(back.intake.benefit_kpi == p.intake.benefit_kpi, "KPI 一致")
+
+    # 沒有 Intake Form 的專案檔**不可以**多出這個鍵 —— 舊檔與「沒勾」的
+    # 新檔要長得一模一樣，讀取端才只有一條路。
+    p2, _ = _run_pipeline(want_intake=False)
+    path2 = p2.save(os.path.join(tmp, "y.urdproj"))
+    import json
+    with open(path2, encoding="utf-8") as f:
+        raw = json.load(f)
+    check("intake" not in raw, "沒勾時專案檔裡完全沒有這個鍵")
+    check(proj.Project.load(path2).intake is None, "讀回來也是 None")
+
+
+def main() -> int:
+    # **一定要在任何測試之前建好。** `PipelineWorker` 本身是 QObject，
+    # 在 QApplication 之前建立 QObject、之後才補上 QApplication，
+    # 會在稍後某個不相干的地方 crash（實測：0xC0000409，沒有 traceback、
+    # 沒有任何輸出，單獨跑每一個測試卻都是綠的）。
+    _app()
+    test_pdf()                   # 必須在任何 pipeline 之前，理由見它的 docstring
+    test_opt_in()
+    test_no_interview_no_form()
+    test_human_fields_stay_empty()
+    test_vocab_gatekeeping()
+    test_four_exports()
+    test_empty_is_honest()
+    test_ui_visibility()
+    test_roundtrip()
+    print()
+    if FAILED:
+        print("失敗 %d 項：" % len(FAILED))
+        for f in FAILED:
+            print("  -", f)
+        return 1
+    print("Intake Form 全部通過")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

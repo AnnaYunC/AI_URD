@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
                              QProgressBar, QPushButton, QScrollArea, QStackedWidget,
                              QVBoxLayout, QWidget)
 
-from ai.engine import STEPS
+from ai.engine import ST_INTAKE, STEPS
 from core import settings
 from . import theme as T
 from .widgets.common import NumberBadge, card, hline, label, spacer
@@ -292,6 +292,8 @@ class ProcessingPage(QWidget):
         """
         lines = []
         for st in self._steps:
+            if st.get("hidden"):
+                continue
             mark = {"active": "▶", "done": "✓", "failed": "✕"}.get(st["state"], "·")
             text = "%s  %s" % (mark, st["desc"])
             if st["state"] == "active":
@@ -310,14 +312,23 @@ class ProcessingPage(QWidget):
         bar.setValue(bar.maximum())
 
     # ------------------------------------------------------------------
-    def reset(self):
-        for r in self.rows:
+    def reset(self, want_intake: bool = False):
+        """歸零，並依這次的設定決定哪些步驟列要出現。
+
+        `want_intake=False` 時 **Intake Form 那一列整列隱藏**，不是留著
+        變灰色：一個從頭到尾停在「等待中」的步驟，看起來就是卡住了，
+        而多數使用者根本不知道有這個功能、也不需要知道。
+        """
+        for i, r in enumerate(self.rows):
             r.set_state("idle")
             r.note.setText("")
+            r.setVisible(i != ST_INTAKE or want_intake)
         self.log.clear()
         # 進度層的狀態與步驟列表同源，reset 時一起歸零。
         self._steps = [{"title": t, "desc": tr(d), "state": "idle", "note": "",
-                        "done": 0, "total": 0} for t, d in STEPS]
+                        "done": 0, "total": 0,
+                        "hidden": (i == ST_INTAKE and not want_intake)}
+                       for i, (t, d) in enumerate(STEPS)]
         self._notices = 0
         self._render_narrative()
         for v in self.counters.values():
