@@ -289,11 +289,11 @@ class MainWindow(QMainWindow):
 
     # -- pipeline --------------------------------------------------------
     def start_pipeline(self, meta: Meta, transcript, attachments=None, qa_docs=None,
-                       want_intake: bool = False):
+                       want_intake: bool = False, want_solution: bool = False):
         """`transcript` 可以是一份，也可以是一串（第二輪訪談）——
         收斂的動作在 `PipelineWorker` 裡做，這裡只是把使用者選的東西轉交。"""
-        # reset 要先知道這次跑不跑 Intake，否則那一列會先出現再消失。
-        self.processing.reset(want_intake=want_intake)
+        # reset 要先知道這次跑哪幾個選配步驟，否則那幾列會先出現再消失。
+        self.processing.reset(want_intake=want_intake, want_solution=want_solution)
         self._goto(PAGE_PROCESSING)
 
         provider = build_provider(self.provider_kind)
@@ -301,7 +301,8 @@ class MainWindow(QMainWindow):
         self.worker = PipelineWorker(meta, transcript, provider,
                                      attachments=attachments or [],
                                      qa_docs=qa_docs or [],
-                                     want_intake=want_intake)
+                                     want_intake=want_intake,
+                                     want_solution=want_solution)
         self.worker.moveToThread(self.thread)
 
         self.thread.started.connect(self.worker.run)
@@ -467,7 +468,8 @@ class MainWindow(QMainWindow):
         self.upload.prev_doc = doc
         failed = 0
         for name, fn in (
-                ("AI Analysis", lambda: self.tab_analysis.set_document(doc)),
+                ("AI Analysis", lambda: self.tab_analysis.set_document(
+                    doc, getattr(self.project, "solution", None))),
                 ("URD", lambda: self.tab_urd.set_document(doc, self.project.docs())),
                 # 走 docs() 而不是 project.transcript：第二輪以後的逐字稿、
                 # 參考附件與回填的追問表都在 others 裡，只傳主逐字稿的話

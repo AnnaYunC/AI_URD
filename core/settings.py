@@ -60,6 +60,9 @@ DEFAULTS: Dict[str, Any] = {
     # 預設 False：URD 才是這個工具的主產出（工具就叫 URD Studio），
     # 附加產出要花掉一次 AI 呼叫，不該讓沒要求的人默默付這個成本。
     "want_intake": False,
+    # 同上。落地方式多一次 AI 呼叫，而且它的產出**沒有佐證** ——
+    # 預設不勾，需要的人勾一次之後就記住了。
+    "want_solution": False,
 }
 
 

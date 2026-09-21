@@ -23,6 +23,7 @@ if TYPE_CHECKING:                                  # pragma: no cover
     # import 了這個檔案，真的載入會造成循環（`from __future__ import
     # annotations` 讓註解維持字串，所以這樣就夠了）。
     from .intake import IntakeForm
+    from .solution import SolutionPreview
 
 PROJECT_EXT = ".urdproj"
 
@@ -559,6 +560,11 @@ class Project:
     # 手填的獨立 Intake Form 仍然走 `core/intake.py` 的 `.intakeform`，
     # 那是另一個場景（還沒訪談就要送單），兩者不共用檔案。
     intake: Optional["IntakeForm"] = None      # noqa: F821  （延遲 import，見下）
+    # 這一次分析順便產出的落地方式推測（Solution Preview），沒有要求時是 None。
+    # 與 `intake` 同一個道理存在同一個檔案裡，但它多一條**不可協商**的性質：
+    # 它的內容沒有任何佐證，所以絕對不進 `URDDocument`（見 `core/solution.py`
+    # 開頭，以及 selfcheck 的 `_contract_solution_not_in_urd`）。
+    solution: Optional["SolutionPreview"] = None   # noqa: F821
     path: Optional[str] = None
     run_dir: str = ""
     dirty: bool = False
@@ -595,6 +601,7 @@ class Project:
             # 沒有產出 Intake Form 時整個鍵不寫進去，而不是寫 null ——
             # 舊檔與「沒勾」的新檔因此長得一模一樣，讀取端只有一條路。
             **({"intake": self.intake.to_dict()} if self.intake is not None else {}),
+            **({"solution": self.solution.to_dict()} if self.solution is not None else {}),
         }
 
     def default_filename(self) -> str:
@@ -636,6 +643,14 @@ class Project:
                 # Intake Form 讀不回來**絕不能讓整份 URD 打不開** ——
                 # 它是附加產出，而專案檔裡真正不可取代的是 URD 與證據集。
                 intake_obj = None
+        solution_obj = None
+        raw_solution = d.get("solution")
+        if isinstance(raw_solution, dict):
+            try:
+                from .solution import SolutionPreview
+                solution_obj = SolutionPreview.from_dict(raw_solution)
+            except Exception:                             # noqa: BLE001
+                solution_obj = None
         p = Project(
             doc=URDDocument.from_dict(d.get("document", {})),
             transcript=TranscriptDoc.from_dict(d.get("transcript", {})),
@@ -643,6 +658,7 @@ class Project:
             # 相同（附件的原文本來就沒存過），不會壞掉，只是仍然查不到。
             others=[TranscriptDoc.from_dict(x) for x in d.get("others", [])],
             intake=intake_obj,
+            solution=solution_obj,
             path=path,
             run_dir=d.get("run_dir", ""),
         )

@@ -1010,6 +1010,37 @@ CHECKS = [
     ("tools/uitest_intake.py", "def test_human_fields_stay_empty",
      "人工欄位不被 AI 填有回歸測試"),
 
+    # --- 2026-09-21：Solution Preview（落地路徑）---
+    ("config/solution_scheme.json", "hrds_tool", "四條落地路徑的詞彙表外置"),
+    ("config/env_constraints.json", "constraints",
+     "公司環境限制是使用者自己維護的外置清單"),
+    ("core/solution.py", "def strip_refs",
+     "**自由文字裡的行號要本地清掉**（這一區沒有任何點得回去的東西）"),
+    ("core/solution.py", "def normalize", "四選一的分類守門"),
+    ("core/solution.py", "def as_handoff", "交接註記用的結構"),
+    ("core/solution.py", "class SolutionPreview", "落地路徑的資料模型"),
+    ("ai/prompts/p7_solution.md", "絕對不要寫行號",
+     "提示詞明文禁止行號（本地還會再清一次）"),
+    ("ai/prompts/p7_solution.md", "一字不差",
+     "提示詞明文要求環境限制只能從清單引用"),
+    ("ai/engine.py", "def _run_solution", "P7 是獨立的一步（核心 pipeline 沒動）"),
+    ("ai/engine.py", "def _build_solution", "AI 回傳的內容要經過本地守門"),
+    ("ai/engine.py", "if self.want_solution:", "沒勾就完全不跑這一步"),
+    ("ai/engine.py", "OPTIONAL_STEPS", "選配步驟只列一份清單"),
+    ("core/settings.py", '"want_solution"', "勾選是記得住的個人偏好"),
+    ("core/project.py", "solution=solution_obj", "落地路徑存在 .urdproj 裡"),
+    ("ui/tab_analysis.py", "def _fill_solution",
+     "落地路徑畫在 AI Analysis（這一頁的東西都是判斷，不是 URD 內容）"),
+    ("ui/tab_analysis.py", "沒有任何可以點回逐字稿的佐證",
+     "畫面明講它沒有佐證"),
+    ("export/render.py", "ai_solution_guess",
+     "交接註記把它跟訪談內容分開列"),
+    ("ai/mockdata.py", "SOLUTION = {", "mock 有落地路徑假資料（扮演不聽話的模型）"),
+    ("tools/uitest_solution.py", "def test_never_in_urd",
+     "「絕對不進 URD」有回歸測試"),
+    ("tools/uitest_solution.py", "def test_constraints_closed_list",
+     "「不准編造公司限制」有回歸測試"),
+
     # --- 2026-09-18：取消之後重新開始，畫面要完全回得去 ---
     # 使用者回報：跑到一半按 Cancel、回到 Upload、重新開始之後，按鈕還寫著
     # 「回到 Upload」、副標還停在「已取消」。根因是 reset() 只還原了可見性，
@@ -1333,6 +1364,65 @@ def _contract_no_meta_version():
     return out
 
 
+def _contract_solution_not_in_urd():
+    """Solution Preview 絕對不可以流進 `URDDocument`。
+
+    這一段是整個工具裡唯一沒有佐證的產出，而它掛在一個賣「每個欄位都能
+    點回某個人講過的某一句話」的產品上（§11.1）。混進 URD 欄位的後果不是
+    「多了一段文字」，是一段 AI 推測掛著 `Extracted` 的綠標出現在一份宣稱
+    可追溯的文件裡 —— 鐵則 5 當場被打穿，而且**畫面看起來一切正常**。
+
+    它會被加回來的方式非常合理：「使用者想把這段一起送出去」「Appendix
+    放一下應該沒關係吧」。所以擋的是**依賴方向**，不是某一行字串：
+
+    1. `core/schema.py` 不可以 import `core/solution.py`，也不可以出現
+       `SolutionPreview` —— URD 的資料模型完全不該知道它存在。
+    2. `ai/engine.py` 裡 `_build_solution` 回傳的東西只能交給 `Project`，
+       不可以有 `doc.field(...)` 或 `doc.add_note(...)` 之類的寫入。
+       用 AST 取那一個函式的子樹來看，才不會被檔案其他地方的合法寫入誤判。
+    3. 文件本體的四種匯出不可以印它；唯一合法的落點是 Markdown 的
+       PRD 交接註記（HTML 註解，render 後看不到）。
+    """
+    import ast
+    out = []
+    schema_src = _read("core/schema.py")
+    if "SolutionPreview" in schema_src or "from .solution" in schema_src:
+        out.append("core/schema.py 提到了 SolutionPreview —— URD 的資料模型"
+                   "不該知道它存在（見 core/solution.py 開頭）")
+
+    src = _read("ai/engine.py")
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        return out + ["ai/engine.py 解析失敗：%s" % e]
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.FunctionDef) and node.name == "_build_solution"):
+            continue
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
+                continue
+            fn = sub.func
+            if fn.attr in ("field", "add_note", "set_field") \
+                    and isinstance(fn.value, ast.Name) and fn.value.id == "doc":
+                out.append("ai/engine.py 的 _build_solution 寫進了 URD"
+                           "（doc.%s，第 %d 行）—— 落地方式沒有佐證，"
+                           "它只能存在 Project.solution" % (fn.attr, sub.lineno))
+
+    # 文件本體不可以印它。`render.py` 唯一合法的用法是交接註記那一區。
+    # 用詞界比對而不是 `in`：`QPrinter.HighResolution` 裡就有 "solution"，
+    # 而它跟這件事完全無關 —— 第一版因此誤報（正是 CLAUDE.md 說的
+    # 「不要挑檔案裡到處都是的通用字」）。
+    word = re.compile(r"(?<![A-Za-z])[Ss]olution(?![A-Za-z])")
+    for path in ("export/docx_writer.py", "export/pdf_writer.py"):
+        if word.search(_read(path)):
+            out.append("%s 提到了 solution —— 落地方式只能出現在 Markdown 的"
+                       "PRD 交接註記裡（收到 URD 的人沒有工具可以查證）" % path)
+    rsrc = _read("export/render.py")
+    if "as_handoff" in rsrc and "_handoff_block" not in rsrc:
+        out.append("export/render.py 用了 as_handoff 但沒有 _handoff_block")
+    return out
+
+
 def _contract_tab_order():
     """URD 必須是第一格，而且沒有人寫死分頁索引。
 
@@ -1592,6 +1682,7 @@ CONTRACTS = [
     ("分頁順序與索引", _contract_tab_order),
     ("模型選擇必須維持移除", _contract_no_model_switch),
     ("Meta 不可以長出 version 欄位", _contract_no_meta_version),
+    ("落地方式不得流進 URD", _contract_solution_not_in_urd),
     ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
     ("tooltip 字典不得含 Markdown", _contract_no_markdown_in_tooltips),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),

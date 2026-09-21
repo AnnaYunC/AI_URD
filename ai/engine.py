@@ -46,10 +46,17 @@ STEPS = [
     # 沒勾的時候這一列在 Processing 頁根本不會出現 —— 一個永遠停在灰色的
     # 步驟列，會讓人以為是壞掉了。
     ("Intake Form", "整理送 IT 的初步需求單"),
+    # 同樣是選配（`want_solution`），同樣勾了才會出現在 Processing 頁。
+    ("Solution Preview", "推測這個需求的落地方式"),
 ]
 # 用具名常數而非字面數字：日後再插入步驟時不會產生 off-by-one。
 (ST_PRE, ST_TERMS, ST_EXTRACT, ST_CONSOLIDATE,
- ST_DETAIL, ST_NARRATIVE, ST_ROLES, ST_REVIEW, ST_INTAKE) = range(len(STEPS))
+ ST_DETAIL, ST_NARRATIVE, ST_ROLES, ST_REVIEW, ST_INTAKE, ST_SOLUTION) = range(len(STEPS))
+
+# 兩個選配步驟。Processing 頁靠它決定哪幾列要整列隱藏，`ui/w_processing.py`
+# 不必自己列一份清單 —— 兩邊各寫一份的話，日後加第三個選配步驟時
+# 那一列會永遠停在灰色，而且不會拋錯。
+OPTIONAL_STEPS = (ST_INTAKE, ST_SOLUTION)
 
 # 分數門檻。MiniBar 的顏色也用同一組（ui/widgets/common.py），
 # 改這裡要同步改那裡 —— 兩邊不一致會出現「綠色的條配一則 high 建議」。
@@ -469,13 +476,15 @@ class PipelineWorker(QObject):
                  provider: AIProvider,
                  attachments: Optional[List[tr.TranscriptDoc]] = None,
                  qa_docs: Optional[List[tr.TranscriptDoc]] = None,
-                 want_intake: bool = False):
+                 want_intake: bool = False, want_solution: bool = False):
         super().__init__()
         self.meta = meta
         # 要不要順便產出 Intake Form。**預設 False，而且預設值很重要**：
         # URD 才是主產出，附加產出要多花一次 AI 呼叫，不該讓沒要求的人
         # 默默付這個成本。勾選與否是 Upload 頁的個人偏好（settings.want_intake）。
         self.want_intake = bool(want_intake)
+        # 要不要順便推測落地方式（Solution Preview）。同上，預設 False。
+        self.want_solution = bool(want_solution)
         # `doc_transcript` 收斂型別：單一逐字稿、None、或**一串**逐字稿都吃。
         # 收斂而不是新增第二個參數，是這個檔案既有的做法（§4.3 的 `_ev()` /
         # `_text_of()` 同一個模式）—— 十幾個呼叫端傳的是單數，多加一個參數
@@ -687,7 +696,8 @@ class PipelineWorker(QObject):
             # 逐字稿段數 + 附件段數 + Consolidate + Detail（先估 2 批）
             # + Narrative + Roles + Review。Detail 的實際批數等 P2 收斂完才知道。
             self._plan(len(chunks) + sum(len(a.chunks()) for a in self.attachments)
-                       + 1 + 2 + 3 + (1 if self.want_intake else 0))
+                       + 1 + 2 + 3 + (1 if self.want_intake else 0)
+                       + (1 if self.want_solution else 0))
             self.log.emit("info", "逐字稿 %d 份、共 %d 行 / %d 字，切為 %d 段"
                                   "（語言：%s，輸出：%s）"
                           % (len(self.transcripts),
@@ -940,6 +950,11 @@ class PipelineWorker(QObject):
             if self.want_intake:
                 intake_form = self._run_intake(doc, urd_txt, facts_txt)
 
+            # ---- 8 Solution Preview（選配）----
+            solution_preview = None
+            if self.want_solution:
+                solution_preview = self._run_solution(doc, urd_txt, facts_txt)
+
             # ---- 收尾 ----
             self._normalize_flows(doc)
             self._check_output_lang(doc)
@@ -950,6 +965,7 @@ class PipelineWorker(QObject):
                              others=(list(self.transcripts[1:]) + list(self.qa_docs)
                                      + list(self.attachments)),
                              intake=intake_form,
+                             solution=solution_preview,
                              run_dir=self.run_dir)
             p.save()
             ds = completeness.compute(doc)
@@ -1124,6 +1140,142 @@ class PipelineWorker(QObject):
         form.wish_priority = ""
         form.approving_manager = ""
         return form
+
+    # -- P7 Solution Preview -----------------------------------------------
+    def _run_solution(self, doc: URDDocument, urd_txt: str, facts_txt: str):
+        """推測這個需求的落地方式。**只在使用者勾選時跑。**
+
+        形狀完全比照 P6（獨立一步、不動核心提示詞、失敗不中斷）。差別只有
+        一個，而且是最重要的那個：**它的產出不可追溯**，所以絕對不進
+        `URDDocument`，只存在 `Project.solution`（見 `core/solution.py` 開頭）。
+
+        **沒有訪談就不跑**，即使勾了。理由與 Intake Form 同一條（§11.5 的
+        認知範疇分界）：只有一份 SOP 的時候，沒有任何人提出過需求，
+        而「該找誰把這件事做掉」預設了「有人要求把它做掉」。
+        對著一份現況說明推測落地方式，等於替一個不存在的需求安排負責人。
+        """
+        from core import solution as sol
+        self.step_started.emit(ST_SOLUTION, STEPS[ST_SOLUTION][0])
+
+        if not doc.has_interview():
+            self.log.emit("warn", "本次沒有訪談逐字稿，不推測落地方式 —— "
+                                  "參考文件說明的是流程現在長什麼樣，"
+                                  "沒有人提出過需求，也就沒有「該找誰做」這件事")
+            self.step_finished.emit(ST_SOLUTION, False, ui_text("略過（沒有訪談）"))
+            return None
+
+        constraints = sol.env_constraints()
+        if not constraints:
+            # 不中止：沒有限制清單也推測得出解法，只是少了一層公司脈絡。
+            # 但要講出來 —— 使用者看到 constraints 一片空白時，會分不出
+            # 「AI 覺得沒有限制會影響」與「清單根本是空的」。
+            self.log.emit("warn", "公司環境限制清單是空的（config/%s），"
+                                  "落地方式只會考慮一般性條件"
+                          % sol.CONSTRAINTS_FILE)
+        try:
+            d = self._call(load_prompt(
+                "p7_solution",
+                urd=urd_txt,
+                facts=facts_txt,
+                routes=sol.scheme().prompt_block(),
+                constraints="\n".join("- " + c for c in constraints) or "（未設定）",
+                output_lang=self.output_lang.prompt_name), "p7_solution")
+        except InterruptedError:
+            raise
+        except Exception as e:                                  # noqa: BLE001
+            self.log.emit("warn", "落地方式推測失敗（不影響 URD）：%s" % e)
+            self.step_finished.emit(ST_SOLUTION, False, "略過")
+            return None
+        if not isinstance(d, dict):
+            self.log.emit("warn", "落地方式沒有回傳可用的內容，這一份略過")
+            self.step_finished.emit(ST_SOLUTION, False, "略過")
+            return None
+
+        sp = self._build_solution(d, constraints)
+        if sp.is_empty():
+            self.log.emit("warn", "落地方式的內容全是空的，這一份略過")
+            self.step_finished.emit(ST_SOLUTION, False, "略過")
+            return None
+        self.step_finished.emit(ST_SOLUTION, True,
+                                sol.scheme().label(sp.route))
+        return sp
+
+    def _build_solution(self, data: dict, constraints):
+        """把 AI 回的內容收斂成 `SolutionPreview`。**三道本地守門。**
+
+        1. **`route` 只收詞彙表裡的 key**，認不出來落 `other` 並保留原文。
+           四選一猜錯的代價是使用者拿著「去找 IT」的結論去找 IT，
+           而那件事其實他自己就做得到。
+        2. **所有自由文字都要清掉行號。** 這一區沒有任何點得回去的東西，
+           印一個 `L0042` 等於宣稱有佐證（`core/solution.strip_refs()`）。
+        3. **`constraints` 只收清單裡一字不差的條目。** AI 對公司內部環境
+           沒有第一手知識，自己編一條出來會被使用者當成事實帶進會議 ——
+           這跟 `_strip_doc_wants()` / `_build_intake()` 清空兩個人工欄位
+           是同一個模式：提示詞已經禁止，但提示詞不是保證（§4.3）。
+        """
+        from core import solution as sol
+
+        dirty = [0]
+
+        def _clean(s: str) -> str:
+            if sol.has_ref(s):
+                dirty[0] += 1
+            return sol.strip_refs(s)
+
+        def _texts(raw, limit):
+            out = []
+            for x in (raw if isinstance(raw, (list, tuple)) else [raw]):
+                s = _clean(_text_of(x).strip())
+                if s:
+                    out.append(s)
+            return out[:limit]
+
+        route_raw = _text_of(data.get("route")).strip()
+        route = sol.normalize(route_raw)
+        if route == sol.OTHER and route_raw:
+            self.log.emit("warn", "落地方式：模型回的「%s」不在詞彙表裡，"
+                                  "已標成歸不了類（原文保留在畫面上）" % route_raw)
+
+        secondary, seen = [], {route}
+        for x in _texts(data.get("secondary"), sol.MAX_SECONDARY + 2):
+            k = sol.normalize(x)
+            # `other` 不進次要路徑：主要路徑歸不了類還有原文可看，
+            # 次要路徑只會顯示成一顆寫著「歸不了類」的 pill，沒有任何資訊。
+            if k != sol.OTHER and k not in seen:
+                seen.add(k)
+                secondary.append(k)
+        secondary = secondary[:sol.MAX_SECONDARY]
+
+        by_norm = {c.strip().lower(): c for c in constraints}
+        picked, invented = [], []
+        for s in _texts(data.get("constraints"), 20):
+            hit = by_norm.get(s.strip().lower())
+            if hit is not None:
+                if hit not in picked:
+                    picked.append(hit)
+            else:
+                invented.append(s)
+        if invented:
+            # **丟掉，不歸到 Others。** 這裡跟 Intake Form 的 scope 不一樣：
+            # 那邊的 Others 是「內容可能對、只是不在清單裡」，這邊是
+            # 「AI 編了一條關於這家公司的事實」，留著就是散布假資訊。
+            self.log.emit("warn", "落地方式：模型自己編了 %d 條公司環境限制，"
+                                  "已全部丟棄（它只能引用 config/%s 裡的條目）"
+                          % (len(invented), sol.CONSTRAINTS_FILE))
+
+        sp = sol.SolutionPreview(
+            route=route,
+            route_raw=route_raw if route == sol.OTHER else "",
+            route_reason=_clean(_text_of(data.get("route_reason")).strip()),
+            secondary=secondary,
+            approach=_texts(data.get("approach"), sol.MAX_APPROACH),
+            practices=_texts(data.get("practices"), sol.MAX_PRACTICES),
+            ai_opportunities=_texts(data.get("ai_opportunities"), sol.MAX_AI_IDEAS),
+            constraints=picked)
+        if dirty[0]:
+            self.log.emit("warn", "落地方式：模型在 %d 處寫了行號，已在本地清掉 —— "
+                                  "這一段沒有佐證，行號會讓人以為點得回去" % dirty[0])
+        return sp
 
     def _auto_cleanup(self):
         """跑完就把這次建立的對話清掉 —— **但只在成功結束時**。

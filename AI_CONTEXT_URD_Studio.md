@@ -150,74 +150,101 @@ crash —— 同樣的程式碼直接寫在腳本裡（app 是模組層級變數
 文字」，那兩條正是反例 —— 已改成挑結構（變數名、關鍵片語），它們守的本來
 就是「這個資訊有沒有出現在畫面上」，不是「那句話一個字都不能動」。
 
-### 2026-09-18（下午）：PRD 交接完善 / Solution Preview —— **討論中，尚未定案**
+### 2026-09-21：Solution Preview（落地路徑）—— **已落地**
 
-> **接手的人：這一節是還沒開工的東西。** 下面第三點的三個問題沒有答案之前
-> 不要動工 —— 特別是 ❶，猜錯的話提示詞與詞彙表整個要重來。
+前一輪把這件事寫成「討論中，尚未定案」，卡在三個要問使用者的問題。
+2026-09-21 三題都有答案了，當天做完並驗收（`testrun.py` 19/19）。
 
-**使用者要的是什麼**：URD 產完之後會進開發團隊（**不一定做成 PRD**）。
-他希望使用者在真的走公司送件流程**之前**，就能先看到這個需求大概會以什麼
-方式被實現 —— AI 建議的解法、業界最佳實務、會進入哪一種 solution、
-有沒有用 AI 工具的可能性，而且**要考量公司內部環境的限制**。
-他提議做成 pipeline 的最後一步（產完 URD 之後把關鍵資訊再丟一次給 AI）。
+**使用者要的是什麼**：URD 產完之後會進開發團隊（不一定做成 PRD）。他希望
+在真的走公司送件流程**之前**，就先看到這個需求大概會以什麼方式被實現 ——
+AI 建議的解法、業界最佳實務、會進入哪一種 solution、有沒有用 AI 工具的
+可能性，而且要考量公司內部環境的限制。
 
-#### 一、已查明的事實
+#### 四條落地路徑（使用者口述，`config/solution_scheme.json`）
 
-**現有的「PRD 交接註記」跟 solution 完全無關。** `export/render.py` 的
-`_handoff_block(doc, ds)` 產出一段 HTML 註解（render 後人看不到、下游 AI
-讀得到），只有六個 key：`completeness` / `inferred_fields` / `open_questions` /
-`assumptions` / `out_of_scope` / `human_notes`。它**只有 Markdown 有**
-（HTML / DOCX / PDF 都沒有），UI 入口是 Export 頁的「包含 PRD 交接註記」，
-**預設不勾**。
+| key | 一句話 | 性質 | 找誰 |
+|---|---|---|---|
+| `it_system` | 跟 HR 系統相關（選用育留的各種系統功能）—— 要改的是系統本身 | 系統解 | IT |
+| `hrds_tool` | 數位轉型、流程自動化、提升工作效率與產出 | 系統解 | HRDS 開發桌機版 .exe |
+| `self_serve` | 使用者自己就完成得了，只是缺 example 或想法 | 非系統解 | 使用者自己 |
+| `hrds_advisory` | 不需要程式，要的是一份文件或一個 solution idea | 非系統解 | 找 HRDS 討論 |
 
-**全 repo 沒有任何 solution / 選型 / buy-vs-build 的結構。** 搜過
-`solution|導入方式|系統選型|自建|buy|vendor|COTS|套裝軟體`，只命中部門名稱
-字串（`HR Digital Solutions`）與樣本逐字稿內容。最接近的是 `core/intake.py`
-的 `wish_hris_integration` / `wish_lifecycle_implementation`，但那是時程不是選型。
+**四條路徑的差異其實是「該找誰」**，所以這個功能的產出本質是一個 routing
+decision，不是一篇建議書。這一點決定了下面每一個設計。
 
-**P6 Intake 是現成可抄的樣板**（`engine._run_intake()` / `_build_intake()`）：
-獨立一步不動核心提示詞、只在勾選時跑、失敗不中斷、本地守門、沒有訪談時
-直接跳過、mock 假資料刻意扮演「不聽話的模型」、帶負向控制的驗收工具。
+#### 這個產出不可追溯，所以它有一條自己的鐵則
 
-#### 二、我的設計判斷（供討論）
+URD 的每一格都能點回某個人講過的某一句話（§11.1）。**Solution Preview
+完全沒有那個性質。** 所以：
 
-1. **做成 P7，完全比照 P6**：只在勾選時跑、一次呼叫、讀已收斂的 URD ＋ facts、
-   失敗不中斷。不要求這個功能的人，URD 品質零風險。
-2. **「會進入哪一種 solution」是分類題，不是生成題** —— 只能從外置詞彙表
-   （`config/solution_scheme.json`，比照 `aspect_scheme.json` 的形狀）的封閉
-   清單挑，認不出來落 `other`，本地守門比照 `_build_intake()` 的 `_pick()`。
-   這是可重現性最高的形狀。
-3. **「業界最佳實務」與「AI 工具可能性」是自由文字**，只能標明是 AI 的判斷，
-   **不可以給它任何看起來像佐證的東西**（不給行號、不給引文）。
-4. **絕對不能進 URD 文件本身**（鐵則 5）。這個產出**不可追溯** —— 它是 AI 的
-   判斷，不是訪談裡有人講的。混進 URD 欄位就會變成掛著 `Extracted` 標籤的
-   AI 推測，那正是這個工具唯一的核心價值被打穿的樣子。
-5. **產出存在 `Project` 的新欄位**，跟 URD 存在同一個 `.urdproj`（鐵則 13：
-   同一次執行的產出，不是另一份文件）—— 比照 `Project.intake`。
-6. `_handoff_block()` 可以順便補上這一段（它本來就是給下游 AI 讀的 context），
-   **但要跟 `human_notes` / `inferred_fields` 一樣分開列並標明是 AI 推測**。
+1. **絕對不進 `URDDocument`。** 存在 `Project.solution`，跟 URD 是同一次
+   執行的兩種產出（鐵則 13），比照 `Project.intake`。混進 URD 欄位的後果
+   不是「多了一段文字」，是一段 AI 推測掛著 `Extracted` 的綠標出現在一份
+   宣稱可追溯的文件裡 —— 而**畫面看起來一切正常**。
+   `selfcheck` 的 AST 契約「落地方式不得流進 URD」守三件事：`core/schema.py`
+   不得知道它存在、`_build_solution()` 不得寫 `doc.field/add_note`、
+   DOCX/PDF 不得印它。（第一版用 `"solution" in text` 誤報了
+   `QPrinter.HighResolution` —— 正是 CLAUDE.md 說的「不要挑通用字」。）
+2. **自由文字裡不准有行號。** AI 寫一句「如 T1-0024 所述」看起來無害，
+   但這一區沒有任何點得回去的東西，那個行號只會讓人以為它是佐證
+   （§4.2a 的同一條判斷：位置決定語意，措辭救不回來）。提示詞禁止，
+   `core/solution.strip_refs()` 本地再清一次 —— 兩層防護缺一不可。
+3. **匯出只進 PRD 交接註記，不進文件本體。** 收到 URD 的人沒有工具可以
+   查證，一段排版得跟需求一樣的 AI 推測會被當成有人提出過。交接註記是
+   HTML 註解，key 全部掛在 `ai_solution_guess` 底下，第一行就是警語。
 
-**最大的 UX 風險不是放在哪裡，是措辭**：使用者拿著「AI 建議用 X」去跟 IT 說
-「AI 說要用 X」。定位必須框成**送件前的心理準備／討論起點**，不是建議書。
+#### 分類是判斷題，後果不是
 
-#### 三、必須先問使用者的三件事
+AI 只做兩件事：從四個 key 裡挑一個，以及說明「為什麼不是另外三類」。
+**「該找誰、下一步做什麼」完全不問 AI** —— 那是每條路徑固定的
+`owner` / `nature` / `next_step`，本地查表（鐵則 6）。所以分類就算飄，
+後續動作永遠一致。認不出來的值落 `other` 並**保留原文**：四選一猜錯，
+使用者會照著去找錯的人，而「歸不了類」是有用的訊息。
 
-**❶ 那「4 種選項」是什麼（阻塞項）。** 使用者說「4 種選項可參考之前的說明，
-如果缺失再跟我說」—— **已確認缺失**：`AI_CONTEXT` / `CLAUDE.md` / `docs/*.md`
-裡「四種」全部是講匯出格式；`C:\Users\User\Projects\URD\export_chat_claude\
-conversations.json`（9.9MB、10 個對話，中文是 `\uXXXX` escape，要 `json.load`
-之後再搜）裡「四種」24 次也**全是匯出格式**。該檔裡「解法」98 次、「業界」
-9 次、「現成」10 次還沒逐一看過，下一個 session 可以再試，但**直接問使用者
-最快**。
+#### 公司環境限制是一份使用者自己維護的外置清單
 
-**❷ 公司內部環境限制的事實來源。** 建議做成外置 JSON（使用者自己維護、
-隨程式散佈），不要每次在 Upload 頁填，也不要當成參考附件丟進去（那會被
-當成 evidence 來源，語意不對）。但那份清單的內容只有使用者拿得到。
+`config/env_constraints.json`。**AI 只能從那份清單裡一字不差地引用，
+自己編的一律整條丟棄並 log。** 這裡跟 Intake Form 的 `scope` 刻意不一樣：
+那邊認不得的值歸 Others（內容可能對，只是不在清單裡），這邊是「AI 編了
+一條關於這家公司的事實」（例如「公司規定所有 HR 系統都必須在 SAP 上
+開發」），留著就是散布假資訊，而使用者沒有第二個查證管道。
 
-**❸ 落點**：AI Analysis 分頁的第三區塊（同類東西，但那頁現在講的是「訪談
-品質」，會變成兩個主題）／獨立分頁（定位清楚，但 Intake 也開著就六個分頁）
-／只做成匯出格式（零 UI 成本，但看不到就不會用，而這功能的價值正是
-「送出前先看一眼」）。
+隨程式散佈的預設內容是從這份文件裡已經確立的事實寫的（t-Genie 沒有 API、
+CDN 連不到、exe 散佈、IRM、Teams、個資不得外流…），最後一條明寫「請依
+實際情況增修」。
+
+#### 落點：AI Analysis 的第三個 part，不是獨立分頁
+
+使用者問「做成獨立頁面？想知道推薦的解」。**推薦 AI Analysis，理由有二，
+第一條才是真正的理由：**
+
+1. **可信度語意。** URD 分頁的每一格都能點回原文；AI Analysis 這一頁**沒有
+   一樣東西可以**（連本地算的 coverage 都刻意標明是本地算的）。這正是
+   Solution Preview 的性質。給它獨立分頁，等於讓一段沒有佐證的推測跟 URD
+   平起平坐 —— 而這個工具唯一在賣的就是那個差別。
+2. **分頁列是整個 UI 最擠的一列**（§6.7 量過，擠不下時會自動丟掉統計條）。
+   Intake 勾了就五個，再加一個是永久成本，換來的是一個語意更糟的版面。
+
+頁面順序因此是使用者的時間順序：**這次訪談做得怎樣（評分／建議）→ 下次要
+問什麼（追問表）→ 這件事接下來會怎麼被做（落地路徑）**。
+
+#### 其餘比照 P6 Intake
+
+獨立的一步（`ST_SOLUTION`）、Upload 頁勾了才跑（`settings.want_solution`，
+預設不勾）、失敗不中斷 pipeline、**沒有訪談就不跑**（沒有人提出過需求，
+就沒有「該找誰做」這件事 —— §11.5 的認知範疇分界）。
+沒勾的人：步驟列不出現、AI Analysis 那一段整段不存在（不是空狀態）。
+
+`ST_INTAKE` 與 `ST_SOLUTION` 收進 `engine.OPTIONAL_STEPS`，
+`w_processing.reset()` 不再自己列一份清單 —— 兩邊各寫一份的話，日後加
+第三個選配步驟時那一列會永遠停在灰色，而且不會拋錯。
+
+驗收是 `tools/uitest_solution.py`（12 組、每組都有負向控制）。
+mock 的 `SOLUTION` **刻意扮演不聽話的模型**：清單外的次要路徑、寫了行號的
+建議、以及一條自己編的公司規定，三道守門因此在離屏驗收裡真的被跑到。
+
+**還沒驗證的**：真實模型聽不聽話（mock 永遠照著劇本演）、分類的準確度。
+這兩件事只能看公司環境的真實 response。
 
 ### 2026-09-17（第五批）：模組層級的 tr() —— 整個 Export 左欄永遠是中文
 
@@ -1487,14 +1514,11 @@ QPushButton 都必須至少有一個接收者（`receivers(clicked) > 0`）。
    log 出現「流程圖補上 N 個起訖節點」就代表 AI 沒自己畫。
 5. Teams 逐字稿的 `<v Speaker>` 解析只在合成樣本上驗過。
 6. **Windows 打包**（§10 第 1 項，beta 唯一阻塞項）。
+7. **P7 Solution Preview 的分類準不準、模型聽不聽話**（2026-09-21 落地）。
+   三道本地守門都有負向控制，但 mock 永遠照著劇本演 —— 真實模型會不會
+   編一條清單外的公司限制、會不會硬塞行號，只有真實 response 看得到。
 
 ### 下一步
-
-**手上有一件討論到一半的功能**：PRD 交接完善 / Solution Preview
-（讓使用者在送件前先看到「這個需求大概會以什麼方式被實現」）。
-設計判斷與已查明的事實都寫在上面 2026-09-18 那一節，**但有三個問題沒有
-答案之前不要動工** —— 其中❶「那 4 種選項是什麼」是阻塞項，已確認 repo、
-memory、對話匯出檔裡都沒有，**直接問使用者最快**。
 
 **唯一擋住 beta 的是 §10 第 1 項：Windows 打包實測**，而且現在多了 `pypdf`
 這個新相依（已加進 `.spec` 的 hiddenimports，但沒在乾淨機器驗過）。
@@ -1703,6 +1727,8 @@ core/
                         `prune_runs()` 只保留最近 N 次執行紀錄（§0.1 2026-09-04）
   intake.py             Intake Form 資料模型 + 讀寫 + `build_urd_seed()`
                         單向橋樑（§0.1 2026-09-04，新增）
+  solution.py           落地路徑：四條路徑的詞彙表、環境限制清單、
+                        `SolutionPreview` ＋ `strip_refs()`（§0.1 2026-09-21）
   version.py            版本戳記（每份診斷輸出的第一行）
 ai/
   contract.py           哨兵 JSON 契約 + parse + repair
@@ -1743,6 +1769,8 @@ config/
   glossary.json         專有名詞校正表（會被程式寫入，隨使用累積）
   intake_scope.json     Intake Form 的 Scope 勾選清單（§0.1 2026-09-04，新增）
   intake_pain_point.json Intake Form 的 Pain-Point 勾選清單（§0.1 2026-09-04，新增）
+  solution_scheme.json  四條落地路徑（§0.1 2026-09-21，新增）
+  env_constraints.json  公司內部環境限制，**使用者自己維護**（§0.1 2026-09-21）
 tools/
   shoot.py              離屏截圖驗收（13 張）
   selfcheck.py          原始碼自我檢查（496 項，含九項跨檔案契約檢查）
@@ -1755,6 +1783,8 @@ tools/
   uitest_priority.py    優先級下拉：點得到 / 打得開 / 選得中 / 退得回
   uitest_editing.py     按鈕有沒有接線 / 確認退不退得回 / 補充標題 / 檔名
   uitest_cleanup.py     對話清理的落點計算（純函式，不需要連 t-Genie）
+  uitest_solution.py    落地路徑：不進 URD / 不長行號 / 不編造公司限制 /
+                        四選一守門（§0.1 2026-09-21，新增）
   uitest_sources.py     證據集自足性 / 多份逐字稿與輪次 / 回填的追問表（§11.10）
   sync_context.py       把外層 CLAUDE.md 同步成 AI_CONTEXT（剝除 LOCAL-ONLY）
   report.py             把一次執行壓成可貼上的診斷報告
@@ -1900,6 +1930,8 @@ StepRow 是照 `STEPS` 順序建的，錯位不會報錯，只會默默把進度
 | 5 | `ST_NARRATIVE` | Narrative | 1 | Background & Objective + Overview（含 as-is / to-be Mermaid） |
 | 6 | `ST_ROLES` | Roles & NFR | 1 | User Roles & Scope + NFR |
 | 7 | `ST_REVIEW` | Review | 1 | Quality subscores、Suggestions、Strategy、Open Questions |
+| 8 | `ST_INTAKE` | Intake Form | 0 或 1 | **選配**（`want_intake`）。送 IT 的初步需求單 |
+| 9 | `ST_SOLUTION` | Solution Preview | 0 或 1 | **選配**（`want_solution`）。落地路徑，產出不進 URD（§0.1 2026-09-21）|
  
 - 每次呼叫的 prompt / response 落盤 `runs/<ts>/<tag>_<attempt>_{prompt,response}.txt`，
   可單獨重跑除錯。

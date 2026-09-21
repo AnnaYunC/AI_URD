@@ -59,8 +59,8 @@ STEPS = [
 
 UITESTS = ["uitest_paths", "uitest_sources", "uitest_translate", "uitest_attachment", "uitest_analysis",
            "uitest_flow", "uitest_shapes", "uitest_notes", "uitest_editing",
-           "uitest_intake", "uitest_cleanup", "uitest_scale", "uitest_readability",
-           "uitest_priority"]
+           "uitest_intake", "uitest_solution", "uitest_cleanup", "uitest_scale",
+           "uitest_readability", "uitest_priority"]
 
 
 def run(name: str, cmd, offscreen: bool) -> dict:

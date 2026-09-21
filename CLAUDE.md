@@ -48,8 +48,8 @@ python tools/testrun.py            # 全部，約 65 秒
 python tools/testrun.py -k flow    # 只跑名字含 flow 的
 ```
 
-它照「便宜到昂貴」的順序跑 compileall → selfcheck → import 冒煙 → 11 支
-uitest，失敗的細節直接印在摘要下面。**不要改用 pytest**：這套測試的價值在
+它照「便宜到昂貴」的順序跑 compileall → selfcheck → i18n_scan → import 冒煙
+→ 15 支 uitest，失敗的細節直接印在摘要下面。**不要改用 pytest**：這套測試的價值在
 每一支工具的 docstring 所記的「它守哪一類不拋錯的失敗」，換 runner 不會多
 一條防護，卻會踩到兩件事 —— `uitest_scale` / `uitest_readability` /
 `uitest_priority` 必須走真實 Qt 平台（offscreen 沒有字型，量到的每個數字都
@@ -79,6 +79,7 @@ python tools/uitest_readability.py                       # 動到內文字級／
 python tools/uitest_priority.py                          # 動到優先級控制項／需求清單
 QT_QPA_PLATFORM=offscreen python tools/uitest_editing.py # 動到編輯／確認控制項、Note、匯出選項
 QT_QPA_PLATFORM=offscreen python tools/uitest_intake.py  # 動到 Intake Form（P6／分頁／匯出）
+QT_QPA_PLATFORM=offscreen python tools/uitest_solution.py # 動到 Solution Preview（P7／落地路徑）
 python tools/uitest_cleanup.py                           # 動到對話清理的落點計算
 QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／AI 輸出形狀收斂
 ```
@@ -140,7 +141,7 @@ subtitle`、`FieldSpec.hint`、`QUALITY_SUBSCORES`、`SUBSCORE_HELP`）——
 
 **2026-09-15 的實例：`testrun.py` 14/14 全綠的同一天，整個 Transcript
 分頁只顯示得出第一份逐字稿**（第二輪以後、參考附件、回填的追問表全部看
-不到）。11 支 uitest 的設計是「每一支守一類**已知**的失敗」，所以它們天生
+不到）。每一支 uitest 的設計是「每一支守一類**已知**的失敗」，所以它們天生
 涵蓋不到「一個還沒有人想過的組合會不會壞」。
 
 所以動完之後，除了跑套件，還要照這張矩陣用 mock 實走一遍。跑一次約兩分鐘，
@@ -236,6 +237,18 @@ closure 計數），一個字都不進提示詞。
 不是「有沒有錄音」，是認知範疇 —— 文件說「現在長什麼樣」，人說「想要
 改成什麼」。但它在畫面與匯出上必須顯示成「追問表」而不是「訪談逐字稿」
 （`Source.kind_label`），讀的人有權知道這句話是寫的還是說的。
+
+**Solution Preview（P7，2026-09-21）是這條鐵則的延伸，不是例外。**
+它推測「這個需求會進入哪一種 solution、大概怎麼做」，讀的人是送件前的
+使用者自己。它沒有跨執行累積任何東西，但它有一條自己的規則：
+**它的產出完全沒有佐證，所以絕對不進 `URDDocument`** —— 存在
+`Project.solution`，畫面在 AI Analysis 的第三個 part，匯出只進 Markdown 的
+PRD 交接註記（HTML 註解），文件本體一個字都不印。混進 URD 欄位的話，
+一段 AI 推測會掛著 `Extracted` 的綠標出現在一份宣稱可追溯的文件裡，
+而畫面看起來一切正常。`selfcheck` 的 AST 契約「落地方式不得流進 URD」
+守著依賴方向。同理，它的自由文字裡**不准出現行號**（提示詞禁止 ＋
+`core/solution.strip_refs()` 本地再清一次），而公司環境限制**只能從
+`config/env_constraints.json` 一字不差地引用**，AI 自己編的整條丟棄。
 
 **Intake Form 有兩條路，不要混在一起：**
 

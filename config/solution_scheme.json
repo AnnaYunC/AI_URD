@@ -1,0 +1,61 @@
+{
+  "_comment": "落地路徑詞彙表。AI 只能從 key 裡面挑一個，認不出來會落到 other。owner/nature/next_step 是本地查表得到的，不是 AI 生成的 —— 分類是判斷題，後果不是。",
+  "routes": [
+    {
+      "key": "it_system",
+      "label": "IT 系統解",
+      "label_en": "IT System",
+      "owner": "IT",
+      "owner_en": "IT",
+      "nature": "系統解",
+      "nature_en": "System",
+      "hint": "動到 HR 系統本身（選、用、育、留的既有功能）。",
+      "hint_en": "Changes the HR system itself (recruit / deploy / develop / retain).",
+      "next_step": "帶這份 URD 走公司的 IT 需求送件流程。Intake Form 勾起來會一起產出。",
+      "next_step_en": "Submit this URD through the company IT request process.",
+      "prompt_hint": "跟 HR 系統相關的（選用育留的各種系統功能）—— 要改的是系統本身，例如既有系統多一個欄位、多一段簽核、多一張報表、或是兩個系統之間要串接。"
+    },
+    {
+      "key": "hrds_tool",
+      "label": "HRDS 小工具",
+      "label_en": "HRDS Tool",
+      "owner": "HRDS",
+      "owner_en": "HRDS",
+      "nature": "系統解",
+      "nature_en": "System",
+      "hint": "數位轉型、流程自動化、提升工作效率與產出 —— HRDS 開一支桌機版工具。",
+      "hint_en": "Digital transformation / automation — HRDS builds a desktop tool.",
+      "next_step": "找 HRDS 討論開發範圍與時程。產出是一支不需安裝環境的桌機版 .exe。",
+      "next_step_en": "Talk to HRDS about scope and timeline; the output is a standalone desktop .exe.",
+      "prompt_hint": "跟數位轉型、流程自動化、提升工作效率與產出相關的 —— 不動 HR 系統，而是另外做一支桌機版小工具（.exe）把重複的人工步驟自動化，例如批次整理檔案、自動產報表、把兩份資料對起來。"
+    },
+    {
+      "key": "self_serve",
+      "label": "自己就做得到",
+      "label_en": "Self-Serve",
+      "owner": "使用者自己",
+      "owner_en": "The requestor",
+      "nature": "非系統解",
+      "nature_en": "Non-system",
+      "hint": "現有工具就做得到，缺的是範例或作法。",
+      "hint_en": "Existing tools already cover it; what is missing is an example or a method.",
+      "next_step": "照下面的建議自己試一次。卡住再找 HRDS，那時候問題會具體得多。",
+      "next_step_en": "Try it yourself with the suggestions below; come back to HRDS if you get stuck.",
+      "prompt_hint": "想提升工作效率，而使用者用手上現有的工具就可以自己完成，只是缺一個範例、一個公式、一個範本或一個作法上的想法。"
+    },
+    {
+      "key": "hrds_advisory",
+      "label": "HRDS 顧問討論",
+      "label_en": "HRDS Advisory",
+      "owner": "HRDS",
+      "owner_en": "HRDS",
+      "nature": "非系統解",
+      "nature_en": "Non-system",
+      "hint": "不需要程式，需要的是一份文件、一套作法或一個 solution idea。",
+      "hint_en": "No software needed — what is needed is a document, a method, or a solution idea.",
+      "next_step": "找 HRDS 討論。產出會是一份文件或一套作法，不是一個系統。",
+      "next_step_en": "Talk to HRDS; the output will be a document or a method, not a system.",
+      "prompt_hint": "不需要特定的程式幫忙 —— 使用者要的可能是一份文件、一份流程建議、一個 solution idea，或是把問題重新界定一次。"
+    }
+  ]
+}

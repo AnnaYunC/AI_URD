@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
                              QProgressBar, QPushButton, QScrollArea, QStackedWidget,
                              QVBoxLayout, QWidget)
 
-from ai.engine import ST_INTAKE, STEPS
+from ai.engine import OPTIONAL_STEPS, ST_INTAKE, ST_SOLUTION, STEPS
 from core import settings
 from . import theme as T
 from .widgets.common import NumberBadge, card, hline, label, spacer
@@ -326,22 +326,28 @@ class ProcessingPage(QWidget):
         之前 —— 那句話會永遠凍結在繁體中文（CLAUDE.md §3 第五條）。"""
         return tr("AI 正在逐段擷取與收斂，過程中可以離開此畫面之外的其他操作")
 
-    def reset(self, want_intake: bool = False):
+    def reset(self, want_intake: bool = False, want_solution: bool = False):
         """歸零，並依這次的設定決定哪些步驟列要出現。
 
-        `want_intake=False` 時 **Intake Form 那一列整列隱藏**，不是留著
-        變灰色：一個從頭到尾停在「等待中」的步驟，看起來就是卡住了，
-        而多數使用者根本不知道有這個功能、也不需要知道。
+        沒勾的選配步驟**整列隱藏**，不是留著變灰色：一個從頭到尾停在
+        「等待中」的步驟，看起來就是卡住了，而多數使用者根本不知道有這個
+        功能、也不需要知道。
+
+        哪些步驟是選配由 `engine.OPTIONAL_STEPS` 說了算，這裡只決定各自
+        勾了沒有 —— 兩邊各列一份清單的話，日後加第四個選配步驟時那一列
+        會永遠停在灰色，而且不會拋錯。
         """
+        want = {ST_INTAKE: bool(want_intake), ST_SOLUTION: bool(want_solution)}
+        def _hidden(i):
+            return i in OPTIONAL_STEPS and not want.get(i, False)
         for i, r in enumerate(self.rows):
             r.set_state("idle")
             r.note.setText("")
-            r.setVisible(i != ST_INTAKE or want_intake)
+            r.setVisible(not _hidden(i))
         self.log.clear()
         # 進度層的狀態與步驟列表同源，reset 時一起歸零。
         self._steps = [{"title": t, "desc": tr(d), "state": "idle", "note": "",
-                        "done": 0, "total": 0,
-                        "hidden": (i == ST_INTAKE and not want_intake)}
+                        "done": 0, "total": 0, "hidden": _hidden(i)}
                        for i, (t, d) in enumerate(STEPS)]
         self._notices = 0
         self._render_narrative()

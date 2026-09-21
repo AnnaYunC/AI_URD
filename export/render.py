@@ -73,7 +73,15 @@ QT_FLOW_W = 620
 # Markdown
 # ==========================================================================
 def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
-                with_appendix: bool = True, with_handoff: bool = True) -> str:
+                with_appendix: bool = True, with_handoff: bool = True,
+                solution=None) -> str:
+    """`solution` 是 `core.solution.SolutionPreview`，只會出現在 PRD 交接註記裡。
+
+    **刻意不印進文件本體。** 它沒有任何佐證，而收到這份 URD 的人沒有工具
+    可以查證（§4.2a 對匯出的同一條判斷）—— 一段排版得跟需求一樣的 AI 推測，
+    讀的人會當成有人提出過。交接註記是 HTML 註解，render 後看不到、
+    下游 AI 讀得到，而且那一區本來就全部是「關於這份 URD 的後設資訊」。
+    """
     m = doc.meta
     ds = completeness.compute(doc)
     L: List[str] = []
@@ -122,7 +130,7 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
         L.append("")
 
     if with_handoff:
-        L.append(_handoff_block(doc, ds))
+        L.append(_handoff_block(doc, ds, solution))
     return "\n".join(L).rstrip() + "\n"
 
 
@@ -238,7 +246,7 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
     return out
 
 
-def _handoff_block(doc: URDDocument, ds) -> str:
+def _handoff_block(doc: URDDocument, ds, solution=None) -> str:
     inferred = [fs.label for s in SECTIONS for fs in s.fields
                 if doc.field(fs.key).source == SRC_INFERRED]
     oq = doc.field("open_questions").value or []
@@ -266,6 +274,20 @@ def _handoff_block(doc: URDDocument, ds) -> str:
                 " ".join((nt.text or "").split("\n")))
              for nt in doc.notes if not nt.is_empty()]
     lines += human or ["  - %s" % _none]
+    # 落地方式另外開一區，理由與 human_notes 完全相同而且更強：它不但沒有
+    # evidence，連「有人講過」都不成立 —— 它是 AI 對「這件事該怎麼做」的
+    # 推測。所以每一個 key 都掛在 `ai_solution_guess` 底下，而且第一行就是
+    # 一句給下游 AI 看的警語（它們也會照字面採信，跟人一樣）。
+    if solution is not None:
+        from core import solution as _sol
+        lines.append("ai_solution_guess:")
+        for k, v in _sol.as_handoff(solution, doc.meta.output_lang).items():
+            if isinstance(v, list):
+                lines.append("  %s:" % k)
+                lines += ["    - %s" % " ".join(str(x).split("\n")) for x in v] \
+                    or ["    - %s" % _none]
+            else:
+                lines.append("  %s: %s" % (k, " ".join(str(v).split("\n")) or _none))
     lines.append("-->")
     return "\n".join(lines)
 

@@ -96,6 +96,8 @@ class MockProvider(AIProvider):
             return _wrap(mockdata.REVIEW)
         if tag == "p6_intake":
             return _wrap(mockdata.INTAKE)
+        if tag == "p7_solution":
+            return _wrap(mockdata.SOLUTION)
         return _wrap({})
 
 

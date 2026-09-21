@@ -1,0 +1,331 @@
+"""Solution Preview（落地路徑）的驗收。
+
+用法（在 urd_studio/ 根目錄）：
+    QT_QPA_PLATFORM=offscreen python tools/uitest_solution.py
+
+**這一支守的是什麼**：Solution Preview 是這個工具裡**唯一一段沒有佐證的
+產出**，而它就掛在一個賣「每個字都有出處」的產品上（§11.1）。它的每一種
+失敗都不會拋錯，只會讓使用者帶著錯的東西去開會：
+
+1. **它跑進 URD 裡。** 一段 AI 推測掛著 `Extracted` 的綠標出現在需求欄位，
+   鐵則 5 當場被打穿，而畫面看起來一切正常。
+2. **它長出行號。** AI 寫一句「如 T1-0024 所述」，使用者以為點得回去 ——
+   這一區沒有任何點得回去的東西（§4.2a：位置決定語意，措辭救不回來）。
+3. **AI 自己編了一條公司規定。** 「公司規定所有 HR 系統都必須在 SAP 上
+   開發」看起來完全像真的，而使用者會把它當成事實帶進會議。他對這件事
+   沒有第二個查證管道。
+4. **四選一猜錯。** 分類不在詞彙表裡卻被硬塞成某一類，使用者照著去找錯
+   的人。「歸不了類」是有用的訊息，猜一個不是。
+5. **不該出現的地方出現了。** 沒勾的人看到一段空白的落地路徑。
+
+每一條檢查都做了負向控制（把被檢查的東西改回壞掉的樣子，確認它真的會叫）。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:                                          # noqa: BLE001
+    pass
+
+FAILED = []
+
+
+def check(ok: bool, what: str, detail: str = ""):
+    if ok:
+        print("  OK  %s" % what)
+    else:
+        FAILED.append(what)
+        print("  NG  %s %s" % (what, detail))
+
+
+# 見 `tools/uitest_intake.py` 對這個模組層級變數的長篇說明：QApplication
+# 沒有人持有參照的話會被 GC，而症狀是沒有 traceback 的 crash。
+_APP = None
+
+
+def _app():
+    global _APP
+    from PyQt5.QtWidgets import QApplication
+    from ui import theme
+    if _APP is None:
+        _APP = QApplication.instance() or QApplication([])
+        _APP.setStyleSheet(theme.qss())
+        _APP.setPalette(theme.palette())
+        _APP.setFont(theme.app_font())
+    return _APP
+
+
+def _run(want_solution: bool, transcript: bool = True):
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+    t = (tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+         if transcript else None)
+    atts = []
+    if not transcript:
+        from core import attachment
+        a, _info = attachment.parse_file(
+            os.path.join(ROOT, "samples", "sample_sop.md"), "D1")
+        atts = [a]
+    box, logs = {}, []
+    w = PipelineWorker(Meta(title="Offer 核准流程"), t, MockProvider(delay=0),
+                       attachments=atts, want_solution=want_solution)
+    w.terms_proposed.connect(w.set_terms)
+    w.finished.connect(lambda p: box.__setitem__("p", p))
+    w.log.connect(lambda lv, m: logs.append((lv, m)))
+    w.run()
+    return box.get("p"), logs
+
+
+# --------------------------------------------------------------------------
+def test_opt_in():
+    """**沒有要求就不該有。** 這是整個功能的預設行為。"""
+    print("\n[要勾了才有]")
+    p, _ = _run(want_solution=False)
+    check(p is not None, "沒勾也跑得完 pipeline")
+    check(getattr(p, "solution", None) is None, "沒勾就沒有 Solution Preview")
+    p2, _ = _run(want_solution=True)
+    check(getattr(p2, "solution", None) is not None, "勾了就有")
+    return p2
+
+
+def test_never_in_urd(proj):
+    """**最重要的一條。** 落地方式的任何一句話都不可以出現在 URD 裡。
+
+    負向控制：把它的一段文字塞進一個 URD 欄位，這條檢查必須叫。
+    """
+    print("\n[絕對不進 URD]")
+    sp = proj.solution
+    doc = proj.doc
+    blob = doc.to_json()
+    needles = [sp.route_reason] + list(sp.approach) + list(sp.practices) \
+        + list(sp.ai_opportunities) + list(sp.constraints)
+    needles = [n for n in needles if len(n) > 12]
+    check(bool(needles), "有足夠長的字串可以拿來比對", "%d 條" % len(needles))
+    leaked = [n for n in needles if n in blob]
+    check(not leaked, "URD 的序列化內容裡找不到落地方式的任何一句話",
+          "外洩 %d 條" % len(leaked))
+
+    # 負向控制：真的塞一段進去，確認上面那條抓得到。
+    import copy
+    bad = copy.deepcopy(doc)
+    bad.field("background").value = (bad.field("background").value or "") + needles[0]
+    check(needles[0] in bad.to_json(), "（負向控制）塞進 URD 之後確實抓得到")
+
+
+def test_no_line_refs(proj):
+    """行號必須被本地清掉。mock 刻意在 `approach` 第二點寫了 `T1-0024`。"""
+    print("\n[不准有行號]")
+    from core import solution as sol
+    sp = proj.solution
+    texts = [sp.route_reason] + list(sp.approach) + list(sp.practices) \
+        + list(sp.ai_opportunities)
+    bad = [t for t in texts if sol.has_ref(t)]
+    check(not bad, "產出的自由文字裡沒有任何行號", "; ".join(bad)[:120])
+
+    # 負向控制一：偵測器本身要會叫。
+    check(sol.has_ref("如 T1-0024 所述"), "（負向控制）偵測器認得 T1-0024")
+    check(sol.has_ref("見 L0042"), "（負向控制）偵測器認得 L0042")
+    check(not sol.has_ref("預計 Q4 2026 上線"), "（負向控制）不會誤判 Q4 2026")
+    check(not sol.has_ref("符合 ISO-9001"), "（負向控制）不會誤判 ISO-9001")
+    # 負向控制二：mock 裡那一句原文確實含行號 —— 否則上面那條「沒有行號」
+    # 是因為根本沒有東西可清，永遠會過。
+    from ai import mockdata
+    check(any(sol.has_ref(x) for x in mockdata.SOLUTION["approach"]),
+          "（負向控制）mock 原文確實寫了行號，所以上面那條真的清到東西")
+    cleaned = sol.strip_refs("核准狀態用共用檔案集中管理（T1-0024）。")
+    check("T1-0024" not in cleaned and "（）" not in cleaned,
+          "清掉之後連空括號都不留", cleaned)
+
+
+def test_constraints_closed_list(proj, logs):
+    """公司環境限制只能從外置清單引用，AI 自己編的一律丟棄。"""
+    print("\n[環境限制只收清單裡的]")
+    from core import solution as sol
+    allowed = set(sol.env_constraints())
+    check(bool(allowed), "清單讀得到", "%d 條" % len(allowed))
+    got = proj.solution.constraints
+    check(bool(got), "有挑到限制", "%d 條" % len(got))
+    check(all(c in allowed for c in got), "每一條都一字不差在清單裡")
+
+    from ai import mockdata
+    invented = [c for c in mockdata.SOLUTION["constraints"] if c not in allowed]
+    # 負向控制：mock 確實編了一條，所以上面那條檢查真的過濾到東西。
+    check(bool(invented), "（負向控制）mock 確實編了清單外的限制",
+          "; ".join(invented)[:80])
+    check(all(c not in got for c in invented), "編出來的那條真的被丟掉了")
+    check(any(lv == "warn" and "編了" in m for lv, m in logs),
+          "丟掉的時候有 log 一則 warn")
+
+
+def test_route_gatekeeping():
+    """四選一的守門：認得的收、認不得的落 other 並保留原文。"""
+    print("\n[分類守門]")
+    from core import solution as sol
+    sc = sol.scheme()
+    check(len(sc.keys()) == 4, "詞彙表有四條路徑", str(sc.keys()))
+    for k in sc.keys():
+        check(sol.normalize(k) == k, "認得 key：%s" % k)
+        check(sol.normalize(sc.label(k)) == k, "認得中文標籤：%s" % sc.label(k))
+        check(sol.normalize(sc.label(k, "en")) == k,
+              "認得英文標籤：%s" % sc.label(k, "en"))
+    check(sol.normalize("Robotic Process Automation") == sol.OTHER,
+          "清單外的值落到 other")
+    check(sol.normalize("") == sol.OTHER, "空值落到 other")
+    # **後果是查表得到的，不是 AI 寫的** —— 這是這個設計的核心。
+    for k in sc.keys():
+        check(bool(sc.owner(k)) and bool(sc.nature(k)) and bool(sc.next_step(k)),
+              "%s 有 owner / nature / next_step" % k)
+
+
+def test_secondary_drops_unknown(proj):
+    """次要路徑的清單外值要被丟掉（顯示成「歸不了類」的 pill 沒有資訊）。"""
+    print("\n[次要路徑]")
+    from ai import mockdata
+    from core import solution as sol
+    sec = proj.solution.secondary
+    check(all(k in sol.scheme().keys() for k in sec),
+          "次要路徑全部是合法 key", str(sec))
+    check(proj.solution.route not in sec, "次要路徑不會跟主要路徑重複")
+    raw = mockdata.SOLUTION["secondary"]
+    check(len(raw) > len(sec), "（負向控制）mock 的次要路徑確實有一項被丟掉",
+          "%d -> %d" % (len(raw), len(sec)))
+
+
+def test_no_interview_no_preview():
+    """只有參考文件時**不推測落地方式**，即使勾了。
+
+    沒有人提出過需求，就沒有「該找誰把它做掉」這件事（§11.5 的認知範疇分界）。
+    """
+    print("\n[沒有訪談就不推測]")
+    p, logs = _run(want_solution=True, transcript=False)
+    check(p is not None, "只有附件也跑得完")
+    check(getattr(p, "solution", None) is None, "沒有訪談就不產出")
+    check(any(lv == "warn" and "落地方式" in m or "沒有訪談" in m for lv, m in logs),
+          "有講出為什麼略過")
+
+
+def test_roundtrip(proj):
+    """存檔再讀回來要一模一樣，而且沒有它的舊檔照樣開得起來。"""
+    print("\n[專案檔往返]")
+    import tempfile
+    from core import project as pr
+    d = tempfile.mkdtemp()
+    path = proj.save(os.path.join(d, "a.urdproj"))
+    back = pr.Project.load(path)
+    check(back.solution is not None, "讀得回來")
+    check(back.solution.route == proj.solution.route, "route 一致")
+    check(back.solution.constraints == proj.solution.constraints, "限制一致")
+    check(back.solution.approach == proj.solution.approach, "做法一致")
+
+    p2, _ = _run(want_solution=False)
+    path2 = p2.save(os.path.join(d, "b.urdproj"))
+    import json
+    with open(path2, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    # 沒勾的檔案不該多出一個 null 鍵 —— 舊檔與新檔長得一樣，讀取端只有一條路。
+    check("solution" not in raw, "沒勾的專案檔不寫這個鍵")
+    check(pr.Project.load(path2).solution is None, "讀回來也是 None")
+
+
+def test_handoff(proj):
+    """PRD 交接註記：要有，而且要跟訪談內容分得開。"""
+    print("\n[PRD 交接註記]")
+    from export import render
+    md_off = render.to_markdown(proj.doc, solution=None)
+    md_on = render.to_markdown(proj.doc, solution=proj.solution)
+    check("ai_solution_guess" not in md_off, "沒有 solution 時不出現這一區")
+    check("ai_solution_guess" in md_on, "有的時候出現在交接註記裡")
+    check("非訪談內容" in md_on, "第一行就講明它不是訪談內容")
+    body = md_on.split("<!-- PRD_HANDOFF_CONTEXT")[0]
+    leaked = [x for x in proj.solution.approach if x and x in body]
+    # **文件本體一個字都不能有。** 收到 URD 的人沒有工具可以查證，
+    # 一段排版得跟需求一樣的 AI 推測會被當成有人提出過（§4.2a）。
+    check(not leaked, "文件本體（註解以外）完全沒有落地方式的內容",
+          "外洩 %d 條" % len(leaked))
+    check(proj.solution.approach[0] in md_on, "（負向控制）內容確實在註解裡")
+
+
+def test_ui(proj):
+    """畫面：勾了才出現，而且警語一定在。"""
+    print("\n[畫面]")
+    _app()
+    from ui.tab_analysis import AnalysisTab
+    from PyQt5.QtWidgets import QLabel
+    t = AnalysisTab()
+    t.set_document(proj.doc, None)
+    check(not t.sol_wrap.isVisible() or t.sol_holder.count() == 0,
+          "沒有 Solution Preview 時整段不顯示內容")
+    t.set_document(proj.doc, proj.solution)
+    check(t.sol_holder.count() > 0, "有的時候畫得出來",
+          "%d 個元件" % t.sol_holder.count())
+    texts = " ".join(w.text() for w in t.sol_wrap.findChildren(QLabel)
+                     if hasattr(w, "text"))
+    check("討論的起點" in texts or "起點" in texts, "警語出現在畫面上")
+    check("沒有任何可以點回逐字稿的佐證" in texts, "明講它沒有佐證")
+    from core import solution as sol
+    check(sol.scheme().owner(proj.solution.route) in texts,
+          "「找誰」出現在畫面上")
+    # 負向控制：把 route 換成清單外的值，畫面要說「歸不了類」而不是硬挑一類。
+    import copy
+    bad = copy.deepcopy(proj.solution)
+    bad.route, bad.route_raw = sol.OTHER, "Robotic Process Automation"
+    t.set_document(proj.doc, bad)
+    texts2 = " ".join(w.text() for w in t.sol_wrap.findChildren(QLabel)
+                      if hasattr(w, "text"))
+    check("歸不了類" in texts2, "（負向控制）認不得的分類明講歸不了類")
+    check("Robotic Process Automation" in texts2, "而且保留 AI 原本回的值")
+
+
+def test_processing_rows():
+    """Processing 頁：沒勾的選配步驟整列隱藏，不是留著變灰色。"""
+    print("\n[Processing 步驟列]")
+    _app()
+    from ai.engine import ST_INTAKE, ST_SOLUTION
+    from ui.w_processing import ProcessingPage
+    pg = ProcessingPage()
+    pg.reset()
+    check(pg._steps[ST_SOLUTION]["hidden"], "沒勾就隱藏")
+    check(pg._steps[ST_INTAKE]["hidden"], "Intake 那一列也一樣（沒有回歸）")
+    pg.reset(want_solution=True)
+    check(not pg._steps[ST_SOLUTION]["hidden"], "勾了就出現")
+    check(pg._steps[ST_INTAKE]["hidden"], "只出現勾的那一列")
+    pg.reset(want_intake=True, want_solution=True)
+    check(not pg._steps[ST_INTAKE]["hidden"] and not pg._steps[ST_SOLUTION]["hidden"],
+          "兩個都勾就兩列都出現")
+
+
+def main() -> int:
+    _app()
+    proj = test_opt_in()
+    _, logs = _run(want_solution=True)
+    test_never_in_urd(proj)
+    test_no_line_refs(proj)
+    test_constraints_closed_list(proj, logs)
+    test_route_gatekeeping()
+    test_secondary_drops_unknown(proj)
+    test_no_interview_no_preview()
+    test_handoff(proj)
+    test_roundtrip(proj)
+    test_ui(proj)
+    test_processing_rows()
+    print()
+    if FAILED:
+        print("失敗 %d 項：" % len(FAILED))
+        for f in FAILED:
+            print("  -", f)
+        return 1
+    print("Solution Preview 全部通過")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

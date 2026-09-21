@@ -684,7 +684,8 @@ class ExportPage(QWidget):
             if self.checks["md"].isChecked():
                 p = os.path.join(d, base + ".md")
                 _write(p, render.to_markdown(
-                    doc, with_handoff=self.opts["handoff"].isChecked(), **self._kw()))
+                    doc, with_handoff=self.opts["handoff"].isChecked(),
+                    solution=getattr(self.project, "solution", None), **self._kw()))
                 written.append(p)
             if self.checks["qa"].isChecked():
                 written.append(docx_writer.write_qa_sheet(
