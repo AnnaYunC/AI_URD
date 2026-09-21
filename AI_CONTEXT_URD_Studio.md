@@ -246,6 +246,27 @@ mock 的 `SOLUTION` **刻意扮演不聽話的模型**：清單外的次要路�
 **還沒驗證的**：真實模型聽不聽話（mock 永遠照著劇本演）、分類的準確度。
 這兩件事只能看公司環境的真實 response。
 
+#### 同一天的另外兩件事
+
+**`config/env_constraints.json` 正在長成「內部知識庫」的形狀**（使用者當天
+指出）。他說得對 —— 那份檔案混了兩種性質不同的東西：**限制**（什麼做法
+行不通）與**盤點**（有哪些 HR 系統）。所以拆開：盤點之後獨立成
+`config/hr_systems.json`，而 `env_constraints.json` 的 `_not_here` 註記把
+這件事寫在檔案裡（不然下一個人會繼續往裡面塞系統名）。
+
+**但兩份的內容都還沒有** —— 使用者要先去訪談各 Region 的系統窗口。
+題目在 `docs/HR系統訪談清單.md`（12 題分四組 ＋ 兩張記錄表）。
+**在真實資料回來之前不要先寫 `hr_systems.json` 的 loader** ——
+這個專案吃過「文件說有、程式碼沒有」的虧（§10 的歷史），
+而一份讀空檔案的 loader 比沒有更糟。
+
+那份清單裡標了兩件會改變結果的事：第 9 題（Power Automate / Power BI /
+Copilot 有沒有授權）會直接把需求在 `self_serve` 與 `hrds_tool` 之間搬動；
+以及「不確定就留白不要猜」—— 猜錯會變成 AI 拿去引用的假事實，
+而讀的人沒有第二個查證管道。
+
+另外修掉 `priority_editor.py` 那個 Pylance 一直在報的 `import sip`（見 §8）。
+
 ### 2026-09-17（第五批）：模組層級的 tr() —— 整個 Export 左欄永遠是中文
 
 | 回報 | 根因 |
@@ -2932,6 +2953,7 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 佐證全部對得上，面板卻顯示「這個欄位沒有任何站得住腳的佐證」 | 改寫 `show_evidence()` 時把無條件的 `hint.setVisible(False)` 一起弄丟了，上一個欄位的提示就留在畫面上 | 每次進來先關掉提示。殘留不拋錯，只是畫面在說謊 |
 | 需求清單雙擊之後整個程式結束（exit 5，沒有任何輸出）| `cellDoubleClicked` 當場 emit `row_activated`，接收端 `show_section()` 重建章節 —— 等於在表格自己的滑鼠事件裡把它砍掉（鐵則 14）| 跳轉改用 `QTimer.singleShot(0, ...)`；**日期欄根本不跳**，那一格是唯一可以就地編輯的，跳走等於編不到 |
 | 優先級選了「自訂…」卻打不了字，打了按 Enter 值又變回去 | `editingFinished` 在**清單彈出／關閉造成的失焦**時也會發，而那一發是延後送到的 —— 它會在使用者開始打字之前就把編輯器收掉並 commit 回舊值 | 不再接 `editingFinished`。只認 Enter，以及 `FocusOut` 且 `reason()` 不是 `PopupFocusReason` / `ActiveWindowFocusReason` —— **理由分得出來，不必猜** |
+| Pylance 在 `priority_editor.py` 一直報 `Import "sip" could not be resolved` | 那是 PyQt5 < 5.11 的寫法留下的第二層退路，而 `requirements.txt` 釘 `PyQt5>=5.15` —— **它既是死程式碼，也是靜態檢查永遠解不開的名字**（`sip` 不是頂層套件，它住在 `PyQt5/` 裡）。一條不會消失的假警報會訓練人忽略警告 | 整層拿掉，不是加 `# type: ignore`。退路改成 `_is_deleted()` 函式而不是把 `sip` 換成假物件 —— 後者要把非 module 指派給 `import` 綁定的名字，只是把警告換一條（2026-09-21）|
 | 第一個分頁標籤左緣被切 | QTabBar 預設貼齊左緣；選中態加粗後寬度超出預算 | `QTabWidget::tab-bar { left: 20px; }`，且選中態不加粗（用顏色與底線表示） |
 | Transcript 行號欄佔掉半個畫面 | HTML table 自動配寬 | 第一欄 `width="58"`、第二欄 `width="100%"` |
 | Chrome 頂端出現「不受支援的命令列旗標」 | Playwright `chromium_sandbox` 預設 False，自動加 `--no-sandbox` | `chromium_sandbox=True` + `ignore_default_args=["--enable-automation"]` |
