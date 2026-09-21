@@ -13,20 +13,33 @@
 它不會參與標準分組。
 """
 
-# PyQt5 >= 5.11 把 sip 搬到 `PyQt5.sip`；獨立的 `sip` 套件不一定裝得到。
-# 匯入失敗時退成「假設物件還活著」—— `_defer` 另外有 try/except RuntimeError
-# 兜底，少一層檢查不會出事，但整個模組 import 失敗會讓 URD 分頁開不起來。
+# PyQt5 >= 5.11 把 sip 搬進 `PyQt5.sip`，而 `requirements.txt` 釘的是
+# `PyQt5>=5.15.0` —— 所以這一行在任何支援的環境裡都會成功。
+#
+# 這裡**曾經**還有一層 `import sip` 的退路（PyQt5 < 5.11 的寫法）。
+# 它於 2026-09-21 拿掉，因為它同時是兩種問題：對執行期是永遠走不到的
+# 死分支，對靜態檢查是一個解不開的 import（`sip` 不是頂層套件，它住在
+# `PyQt5/` 裡面）—— Pylance 會在那一行掛一條 `reportMissingImports`。
+# 一條永遠不會消失的假警報會訓練人忽略警告，而那才是真正的代價。
 try:
-    from PyQt5 import sip
+    from PyQt5 import sip as _sip
 except ImportError:                                       # pragma: no cover
-    try:
-        import sip
-    except ImportError:
-        class _Sip:
-            @staticmethod
-            def isdeleted(_obj):
-                return False
-        sip = _Sip()
+    _sip = None
+
+
+def _is_deleted(obj) -> bool:
+    """底層 C++ 物件是不是已經被砍掉了。
+
+    包成函式而不是把 `sip` 換成一個假物件：後者要把一個非 module 指派給
+    `import` 綁定的名字，靜態檢查會換一條警告來抱怨，等於把問題搬了個家。
+
+    sip 真的載不進來時一律回 `False`（假設還活著）。`_defer()` 另外有
+    `try/except RuntimeError` 兜底，所以少這一層檢查不會出事 ——
+    但整個模組 import 失敗會讓 URD 分頁開不起來，那是完全不成比例的。
+    """
+    if _sip is None:
+        return False
+    return _sip.isdeleted(obj)
 
 from PyQt5.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt5.QtWidgets import (QComboBox, QHBoxLayout, QListView, QSizePolicy,
@@ -203,7 +216,7 @@ class PriorityEditor(QWidget):
         """
         def run():
             try:
-                if sip.isdeleted(self):
+                if _is_deleted(self):
                     return
                 if self._combo.view().isVisible():
                     # 清單還開著就再等一輪。這時候動它等於在彈出視窗關到
