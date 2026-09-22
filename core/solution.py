@@ -214,7 +214,7 @@ def normalize(value: str) -> str:
     """把 AI 回的路徑收斂成合法 key。容忍 key、中英顯示標籤與去標點的近似。
 
     認不出來一律回 `OTHER` —— 四選一裡猜一個，有 25% 的機率把「自己就做得到」
-    講成「找 IT 開單」，而使用者會照著去做。
+    講成「要改 RP」，而使用者會照著去做。
     """
     sc = scheme()
     v = str(value or "").strip()

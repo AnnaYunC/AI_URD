@@ -510,7 +510,7 @@ SOLUTION = {
     "route": "hrds_tool",
     "route_reason": "核心是把 SFSF 的候選人資料、薪資試算表與核准信這三份"
                     "東西對起來並自動流轉，SFSF 本身的欄位與權限都不用改，"
-                    "所以不是 IT 系統解；而它每個月都要跑、跨三個單位，"
+                    "所以不是 HR 系統功能；而它每個月都要跑、跨三個單位，"
                     "也不是給一次 Excel 範例就能結束的事。",
     "secondary": ["it_system", "Robotic Process Automation"],
     "approach": [
