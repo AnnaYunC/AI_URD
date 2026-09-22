@@ -270,7 +270,7 @@ def test_ui(proj):
     texts = " ".join(w.text() for w in t.sol_wrap.findChildren(QLabel)
                      if hasattr(w, "text"))
     check("討論的起點" in texts or "起點" in texts, "警語出現在畫面上")
-    check("沒有任何可以點回逐字稿的佐證" in texts, "明講它沒有佐證")
+    check("無法點回逐字稿" in texts, "明講它沒有佐證")
     from core import solution as sol
     check(sol.scheme().owner(proj.solution.route) in texts,
           "「找誰」出現在畫面上")

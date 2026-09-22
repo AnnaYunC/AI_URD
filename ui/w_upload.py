@@ -102,7 +102,7 @@ class UploadPage(QWidget):
     # 最後一個是「要不要順便產出 Intake Form」。**明確傳遞而不是讓
     # app.py 自己去讀 settings**：engine 不該依賴 UI 層的偏好設定，
     # 而且將來若要加「這次不要但不改偏好」的出口，介面已經在了。
-    start_requested = pyqtSignal(object, object, object, object, bool, bool)
+    start_requested = pyqtSignal(object, object, object, object, bool)
     switch_to_intake = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -232,25 +232,6 @@ class UploadPage(QWidget):
         intake_hint.setWordWrap(True)
         bl.addWidget(intake_hint)
 
-        # --- 同時推測落地方式 ------------------------------------------------
-        # 與上面那個勾選完全同一套機制（一次性、可逆的個人化）。
-        # **措辭刻意保守**：這個功能最大的風險不是它放在哪裡，是使用者拿著
-        # 「AI 說要用 X」去跟 IT 講。標籤與說明都把它框成「討論起點」，
-        # 不是建議書 —— 它的內容沒有任何佐證，跟 URD 不是同一種東西。
-        self.chk_solution = QCheckBox(tr("同時推測落地方式"))
-        self.chk_solution.setChecked(bool(settings.get("want_solution", False)))
-        self.chk_solution.setToolTip(
-            tr("送件之前先有個底：這個需求會進入哪一種 solution、大概怎麼做、\n"
-               "業界怎麼做、有沒有適合交給 AI 的部分。\n"
-               "這一段是 AI 的判斷，訪談裡沒有人講過，所以不會寫進 URD。"))
-        self.chk_solution.stateChanged.connect(
-            lambda s: settings.set_value("want_solution", bool(s)))
-        bl.addWidget(self.chk_solution)
-        sol_hint = label(
-            tr("多花約 1 分鐘。結果在 AI Analysis 分頁，是討論起點不是結論。"),
-            "Faint")
-        sol_hint.setWordWrap(True)
-        bl.addWidget(sol_hint)
         bl.addWidget(spacer(T.S1))
         bl.addWidget(hline())
         bl.addWidget(spacer(T.S1))
@@ -260,7 +241,7 @@ class UploadPage(QWidget):
         # 標籤裡是**零垂直成本**的做法 —— 這一頁多一行就會把下面的
         # QDateEdit 壓到放不下（見下面參考資料那一段的實測記錄），
         # 而 hover 才看得到的說明等於沒有說明。
-        tr_head.addWidget(label(tr("TRANSCRIPT · 可多份、可加回填的追問表"), "Overline"))
+        tr_head.addWidget(label(tr("TRANSCRIPT · 可多份"), "Overline"))
         tr_head.addStretch(1)
         # **逐字稿的按鈕要排在前面，而且一開始就要在。**
         #
@@ -359,8 +340,7 @@ class UploadPage(QWidget):
         # 真的踩到掃描件時 `core/attachment.py` 本來就會明確報錯並告訴
         # 使用者該怎麼辦（§4.4），那才是它該出現的時機。
         self.ref_hint = label(
-            tr("參考資料只會被當成佐證來源，不會單獨產生需求。"
-               "只有文件佐證的欄位會標示「未經訪談確認」。"), "Faint")
+            tr("參考資料只當佐證，不會單獨產生需求。"), "Faint")
         self.ref_hint.setWordWrap(True)
         bl.addWidget(self.ref_hint)
 
@@ -769,5 +749,4 @@ class UploadPage(QWidget):
         self.start_requested.emit(meta, [d for d, _p in self.transcripts],
                                   [d for d, _i in self.attachments],
                                   [s.doc for s, _p in self.qa_sheets],
-                                  self.chk_intake.isChecked(),
-                                  self.chk_solution.isChecked())
+                                  self.chk_intake.isChecked())

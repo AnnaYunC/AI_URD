@@ -242,7 +242,8 @@ closure 計數），一個字都不進提示詞。
 它推測「這個需求會進入哪一種 solution、大概怎麼做」，讀的人是送件前的
 使用者自己。它沒有跨執行累積任何東西，但它有一條自己的規則：
 **它的產出完全沒有佐證，所以絕對不進 `URDDocument`** —— 存在
-`Project.solution`，畫面在 AI Analysis 的第三個 part，匯出只進 Markdown 的
+`Project.solution`，畫面在 AI Analysis 的最後一段（「可能作法」，每次都跑、
+不給使用者勾），匯出只進 Markdown 的
 PRD 交接註記（HTML 註解），文件本體一個字都不印。混進 URD 欄位的話，
 一段 AI 推測會掛著 `Extracted` 的綠標出現在一份宣稱可追溯的文件裡，
 而畫面看起來一切正常。`selfcheck` 的 AST 契約「落地方式不得流進 URD」

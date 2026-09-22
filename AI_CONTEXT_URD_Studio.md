@@ -244,10 +244,15 @@ CDN 連不到、exe 散佈、IRM、Teams、個資不得外流…），最後一�
 
 #### 其餘比照 P6 Intake
 
-獨立的一步（`ST_SOLUTION`）、Upload 頁勾了才跑（`settings.want_solution`，
-預設不勾）、失敗不中斷 pipeline、**沒有訪談就不跑**（沒有人提出過需求，
-就沒有「該找誰做」這件事 —— §11.5 的認知範疇分界）。
-沒勾的人：步驟列不出現、AI Analysis 那一段整段不存在（不是空狀態）。
+獨立的一步（`ST_SOLUTION`）、失敗不中斷 pipeline、**沒有訪談就不跑**
+（沒有人提出過需求，就沒有「該找誰做」這件事 —— §11.5 的認知範疇分界）。
+
+**每次都跑，不給使用者勾**（2026-09-22 使用者決定，推翻了前一天「勾了才跑」
+的設計）：每一份 URD 最後都會進開發團隊，「會以什麼方式被實現」是每個人
+送件前都該看一眼的東西，不是少數人的進階選項。`ui/app.start_pipeline()`
+寫死 `want_solution = True`；engine 那一側保留參數，因為驗收工具要能驗
+「沒跑時畫面長什麼樣」，而舊的 `.urdproj` 本來就沒有這一段。
+畫面上的名稱是「可能作法」（使用者的用詞），英文介面是 Solution preview。
 
 `ST_INTAKE` 與 `ST_SOLUTION` 收進 `engine.OPTIONAL_STEPS`，
 `w_processing.reset()` 不再自己列一份清單 —— 兩邊各寫一份的話，日後加
@@ -280,6 +285,47 @@ Copilot 有沒有授權）會直接把需求在 `self_serve` 與 `hrds_tool` 之
 而讀的人沒有第二個查證管道。
 
 另外修掉 `priority_editor.py` 那個 Pylance 一直在報的 `import sip`（見 §8）。
+
+### 2026-09-22：五項小調整
+
+| 回報 | 處理 |
+|---|---|
+| 勾了 Intake Form 的話，它應該在 URD 之前、而且是預設頁 | 照做（§6.0 的例外）|
+| 「可能作法」不用讓使用者勾，每次必跑 | 拿掉勾選，`start_pipeline()` 寫死 `want_solution = True` |
+| AI Analysis 的標題大小／語言／字形／粗度不統一 | 見下 |
+| 以第一次使用者的視角讀一次所有標題與說明 | 見下 |
+| 驗證語言的呈現 | 英文介面露出兩處中文，都修了 |
+
+**AI Analysis 的標題**：當時同一頁有三種寫法 —— `INTERVIEW QUALITY`（Overline、
+純英文）、`追問表 · NEXT INTERVIEW`（Overline、中英混排；中文在字距加寬的
+樣式裡看起來比英文小一號）、`本次沒有訪談逐字稿`（Overline、純中文）。
+現在訂成三層、全部跟著介面語系、字重一律 600（層級靠字級分，不靠粗細）：
+
+| 層 | 用在 | 樣式 |
+|---|---|---|
+| 一 `_head()` | 訪談品質／改善建議／追問表／可能作法 | `H3` |
+| 二 `_sub_header()` | 面向分組、可能作法的子標題 | FS_MD |
+| 三 `_caption()` | 「必問」「AI 建議追問」 | FS_XS、次要色 |
+
+**第一次使用者的視角**：做法是用 mock 實際跑一遍，把每一頁**看得到的**文字
+依畫面位置倒出來再讀（不是讀原始碼 —— 原始碼裡看不出順序與重複）。讀下來
+的雜訊幾乎都是同一種：**我們的設計理由被寫進了說明文字**。使用者要知道的是
+「這是什麼、要做什麼」，不是「為什麼這樣設計」。例：
+
+* 「沒有量化資訊時會留空 —— 那本身就是有用的訊息」-> 刪
+* 「這兩欄 AI 一律不填：優先序是送件時的判斷，核決主管是組織資訊，都不是
+  受訪者說了算」-> 「這兩欄由你填寫，AI 不會代填」
+* 「會議通常是一類問完再換下一類」-> 刪
+
+理由留在程式註解裡，那才是它該在的地方。刻意**沒有**動的：Upload 頁的欄位名
+（Requestor Name / Department…）與 Intake 的欄位名維持英文 —— 那是官方
+template 的欄位名；Export 頁那行「只算這 N 項」—— 那是 2026-09-04 使用者
+回報後刻意做成看得到的。
+
+**順帶抓到的真 bug**：Intake 頁 KPI 的 placeholder 寫成 `60%% 提升至 90%%`
+（`tr()` 不做 `%` 格式化，兩個百分號會原樣印出來）；英文介面下 Processing 的
+步驟備註與可能作法的路徑名稱是中文 —— 路徑名稱是我們自己的詞彙，改成跟著
+介面語系，跟同一頁的面向名稱一致。
 
 ### 2026-09-17（第五批）：模組層級的 tr() —— 整個 Export 左欄永遠是中文
 
@@ -1966,7 +2012,7 @@ StepRow 是照 `STEPS` 順序建的，錯位不會報錯，只會默默把進度
 | 6 | `ST_ROLES` | Roles & NFR | 1 | User Roles & Scope + NFR |
 | 7 | `ST_REVIEW` | Review | 1 | Quality subscores、Suggestions、Strategy、Open Questions |
 | 8 | `ST_INTAKE` | Intake Form | 0 或 1 | **選配**（`want_intake`）。送 IT 的初步需求單 |
-| 9 | `ST_SOLUTION` | Solution Preview | 0 或 1 | **選配**（`want_solution`）。落地路徑，產出不進 URD（§0.1 2026-09-21）|
+| 9 | `ST_SOLUTION` | Solution Preview | 1（沒有訪談時 0）| **每次都跑**（2026-09-22 起）。可能作法，產出不進 URD（§0.1 2026-09-21）|
  
 - 每次呼叫的 prompt / response 落盤 `runs/<ts>/<tag>_<attempt>_{prompt,response}.txt`，
   可單獨重跑除錯。
@@ -2472,6 +2518,11 @@ Delete），或前一步點 ⋮ 根本沒點中（往下點會落在**下一列�
 ### 6.0 分頁順序：URD 第一格，落點依有沒有訪談分流
 
 順序固定 **URD / AI Analysis / Transcript / Export**。
+
+**唯一的例外是 Intake Form**（2026-09-22 使用者要求）：勾了「同時產出
+Intake Form」時，它插在 URD **前面**、而且是預設落點 —— 勾了它的人，這一趟
+要交出去的第一份東西就是它，URD 是附在後面的完整規格。沒勾的人這個分頁
+不存在，下面的規則原封不動。`uitest_intake.test_ui_visibility` 兩種情況都驗。
 
 **分頁順序是一種宣告** —— 第一格放什麼，等於告訴使用者這個工具是做什麼的。
 AI Analysis 在第一格，它讀起來像評分器；URD 在第一格，才是這個工具真正在賣的

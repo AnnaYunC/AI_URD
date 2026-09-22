@@ -23,6 +23,7 @@ from core import (aspect, completeness, evidence as evcheck, glossary as gloss,
 # 這個模組的 `tr` 已經是 core.transcript，所以介面翻譯只能另外取名。
 # 只有**會出現在畫面上的**字串走它（步驟結語），log 與例外訊息不走 ——
 # 那些是寫給我們除錯看的，翻了反而對不上原始碼。
+from core import i18n
 from core.i18n import tr as ui_text
 from core.schema import (FIELD_SPEC_BY_KEY, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC,
                          SRC_KIND_INTERVIEW, SRC_KIND_QA, Source,
@@ -1197,7 +1198,9 @@ class PipelineWorker(QObject):
             self.step_finished.emit(ST_SOLUTION, False, "略過")
             return None
         self.step_finished.emit(ST_SOLUTION, True,
-                                sol.scheme().label(sp.route))
+                                # 步驟備註是介面文字，跟著介面語系（英文介面下印
+                                # 「HRDS 小工具」是 2026-09-22 驗語言時抓到的）。
+                                sol.scheme().label(sp.route, i18n.current()))
         return sp
 
     def _build_solution(self, data: dict, constraints):

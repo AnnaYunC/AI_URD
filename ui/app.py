@@ -271,9 +271,10 @@ class MainWindow(QMainWindow):
     def _sync_intake_tab(self):
         """有 Intake Form 就把分頁插進來，沒有就拿掉。
 
-        插在 URD 後面（第二格）而不是最後：它跟 URD 是**一起送出去**的
-        東西，不是附屬資訊。URD 仍然是第一格 —— 這個工具叫 URD Studio，
-        分頁順序是一種宣告（§6.0）。
+        **插在 URD 前面（第一格），而且是預設落點**（2026-09-22 使用者要求）。
+        勾了「同時產出 Intake Form」的人，下一步就是送單 —— Intake Form 是
+        他這一趟真正要交出去的第一份東西，URD 是附在後面的完整規格。
+        沒勾的人完全不受影響：這個分頁不存在，URD 仍然是第一格（§6.0）。
 
         **一律用 indexOf / insertTab，不要寫死索引。** 這個分頁會來會去，
         寫死索引的失效方式正是 §6.0 那條坑：不報錯、跳到別的分頁、
@@ -282,16 +283,22 @@ class MainWindow(QMainWindow):
         has = getattr(self.project, "intake", None) is not None if self.project else False
         idx = self.tabs.indexOf(self.tab_intake)
         if has and idx < 0:
-            self.tabs.insertTab(self.tabs.indexOf(self.tab_urd) + 1,
+            self.tabs.insertTab(self.tabs.indexOf(self.tab_urd),
                                 self.tab_intake, tr("Intake Form"))
         elif not has and idx >= 0:
             self.tabs.removeTab(idx)
 
     # -- pipeline --------------------------------------------------------
     def start_pipeline(self, meta: Meta, transcript, attachments=None, qa_docs=None,
-                       want_intake: bool = False, want_solution: bool = False):
+                       want_intake: bool = False):
         """`transcript` 可以是一份，也可以是一串（第二輪訪談）——
         收斂的動作在 `PipelineWorker` 裡做，這裡只是把使用者選的東西轉交。"""
+        # **可能作法（Solution Preview）每次都跑**，不給使用者勾（2026-09-22
+        # 使用者決定）：每一份 URD 最後都會進開發團隊，「會以什麼方式被實現」
+        # 是每個人都該在送件前看一眼的東西，不是少數人的進階選項。
+        # engine 那一側仍保留 `want_solution` 參數 —— 驗收工具要能驗「沒跑時
+        # 畫面長什麼樣」，而舊的 .urdproj 本來就沒有這一段。
+        want_solution = True
         # reset 要先知道這次跑哪幾個選配步驟，否則那幾列會先出現再消失。
         self.processing.reset(want_intake=want_intake, want_solution=want_solution)
         self._goto(PAGE_PROCESSING)
@@ -488,8 +495,12 @@ class MainWindow(QMainWindow):
         # 沒有訪談逐字稿時，主產出是訪談大綱（在 AI Analysis 分頁），
         # 不是 URD —— 那時候的 URD 只是一份 0/6 的草稿，落在上面會讓人
         # 以為那就是成果。這正是 §11.6 禁止的「變弱而畫面照舊」。
-        self.tabs.setCurrentWidget(
-            self.tab_urd if doc.has_interview() else self.tab_analysis)
+        # 有 Intake Form 就落在它上面：勾了它的人，這一趟要交出去的就是它。
+        if self.tabs.indexOf(self.tab_intake) >= 0:
+            self.tabs.setCurrentWidget(self.tab_intake)
+        else:
+            self.tabs.setCurrentWidget(
+                self.tab_urd if doc.has_interview() else self.tab_analysis)
         # 文件身分（URD-ID / 部門 / 日期）跟專案標題放在一起 ——
         # 它們本來就是同一類資訊，而且省下統計條的寬度給分頁列。
         self.top.title.setText("　·　".join(

@@ -77,8 +77,8 @@ class IntakeTab(QWidget):
 
         cl.addWidget(label(tr("送 IT 的初步需求單"), "H2"))
         self.lb_intro = label(
-            tr("由這次分析的同一份逐字稿整理而成，與 URD 是同一份素材。\n"
-               "送出前請確認內容，並補上下面標示「需要你填」的兩欄。"), "Faint")
+            tr("由同一份逐字稿整理。送出前請確認內容，並補上標示「需要你填」的兩欄。"),
+            "Faint")
         self.lb_intro.setWordWrap(True)
         cl.addWidget(self.lb_intro)
         cl.addWidget(spacer(T.S2))
@@ -124,8 +124,7 @@ class IntakeTab(QWidget):
 
     def _section_choices(self, cl):
         self._head(cl, "SCOPE",
-                   tr("影響到哪些人、哪些地區。這是組織範圍，"
-                      "與 URD 的 In Scope（功能邊界）是不同的東西。"))
+                   tr("影響到哪些人、哪些地區（組織範圍，不是 URD 的功能範圍）。"))
         self._scope_checks = self._checks(cl, scope_options())
         self.lb_scope_empty = self._empty_note()
         cl.addWidget(self.lb_scope_empty)
@@ -154,13 +153,12 @@ class IntakeTab(QWidget):
 
     def _section_kpi(self, cl):
         self._head(cl, "BENEFIT / KPI",
-                   tr("指標＋現況基準＋目標，最多三點。"
-                      "沒有量化資訊時會留空 —— 那本身就是有用的訊息。"))
+                   tr("指標＋現況基準＋目標，最多三點。"))
         self._kpi_boxes = []
         for i in range(KPI_POINT_COUNT):
             box = QLineEdit()
             box.setPlaceholderText(
-                tr("例：教育訓練完成率從 60%% 提升至 90%%") if i == 0 else "")
+                tr("例：教育訓練完成率從 60% 提升至 90%") if i == 0 else "")
             box.textChanged.connect(self._on_edit)
             cl.addWidget(box)
             self._kpi_boxes.append(box)
@@ -169,8 +167,7 @@ class IntakeTab(QWidget):
 
     def _section_wish(self, cl):
         self._head(cl, "SYSTEM WISH DATE",
-                   tr("受訪者怎麼講就怎麼記（Q4 2026、法規上路前…），"
-                      "不換算成確切日期。"))
+                   tr("照受訪者的說法記錄，例：Q4 2026、法規上路前。"))
         # placeholder **不要重複上面的 label** —— 那是視覺噪音，而且浪費掉
         # 唯一能告訴使用者「這一格該寫成什麼樣子」的位置。
         self.in_hris = QLineEdit()
@@ -198,8 +195,7 @@ class IntakeTab(QWidget):
         # QVBoxLayout 忘了清邊距，換章節時版面位移 9px）。
         cl.addWidget(label(tr("需要你填"), "Overline"))
         note = label(
-            tr("這兩欄 AI 一律不填：優先序是送件時的判斷，核決主管是組織資訊，"
-               "都不是受訪者說了算。"), "Faint")
+            tr("這兩欄由你填寫，AI 不會代填。"), "Faint")
         note.setWordWrap(True)
         note.setStyleSheet("color:%s; font-size:%dpx;" % (T.AMBER, T.FS_XS))
         cl.addWidget(note)

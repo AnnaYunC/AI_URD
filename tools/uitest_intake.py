@@ -321,10 +321,15 @@ def test_ui_visibility():
     win2 = build_window("mock", project=p_yes)
     names2 = [win2.tabs.tabText(i) for i in range(win2.tabs.count())]
     check("Intake Form" in names2, "有的時候分頁出現", str(names2))
-    check(names2[0] == "URD",
-          "**URD 仍然是第一格** —— 分頁順序是一種宣告（§6.0）", str(names2))
-    check(names2.index("Intake Form") == 1,
-          "Intake Form 排第二（跟 URD 一起送出去，不是附屬資訊）", str(names2))
+    check(names2[0] == "Intake Form" and names2[1] == "URD",
+          "**Intake Form 在 URD 前面**（勾了它的人，要交出去的第一份就是它）",
+          str(names2))
+    check(win2.tabs.currentWidget() is win2.tab_intake,
+          "**而且是預設落點**",
+          win2.tabs.tabText(win2.tabs.currentIndex()))
+    check(win.tabs.currentWidget() is win.tab_urd,
+          "沒有 Intake Form 時照舊落在 URD（沒勾的人完全不受影響）",
+          win.tabs.tabText(win.tabs.currentIndex()))
     check(win2.tab_intake.form.scope == p_yes.intake.scope,
           "分頁真的拿到資料")
 

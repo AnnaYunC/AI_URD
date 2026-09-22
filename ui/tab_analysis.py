@@ -75,6 +75,29 @@ SUBSCORE_HELP = {
 SCORE_GOOD = 80
 
 
+def _head(text: str) -> QLabel:
+    """第一層標題。**這一頁的每一個 section 都走這裡。**
+
+    2026-09-22 使用者回報：這一頁的標題「大小／語言／字形／粗度不統一」。
+    當時有三種寫法並存 —— `INTERVIEW QUALITY`（Overline、純英文）、
+    `追問表 · NEXT INTERVIEW`（Overline、中英混排，中文在字距加寬的樣式裡
+    看起來比英文小一號）、`本次沒有訪談逐字稿`（Overline、純中文）。
+    現在一律是 `H3`、跟著介面語系走。第二層走 `_sub_header()`、第三層走
+    `_caption()`，字重全部是 600 —— 層級靠字級分，不靠粗細。
+    """
+    lb = label(text, "H3")
+    lb.setWordWrap(True)
+    return lb
+
+
+def _caption(text: str) -> QLabel:
+    """第三層：一組列表上方的小標（「必問」「AI 建議追問」）。"""
+    lb = QLabel(text)
+    lb.setWordWrap(True)
+    lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_XS, T.TEXT_2))
+    return lb
+
+
 def _section_title(key: str) -> str:
     """AI 有時回 section key（background / req_detail），有時回正式標題。
     一律轉成使用者看得懂的英文章節名，對不上就原樣顯示。"""
@@ -103,11 +126,10 @@ class AnalysisTab(QWidget):
 
         # ---- 沒有訪談時的替代卡片 ----
         self.no_iv, nl = card(padding=T.S5, spacing=T.S2)
-        nl.addWidget(label(tr("本次沒有訪談逐字稿"), "Overline"))
+        nl.addWidget(_head(tr("本次沒有訪談逐字稿")))
         nl.addWidget(body_text(tr(
-            "訪談品質沒有東西可以評 —— 參考文件說明的是「流程現在長什麼樣」，"
-            "不是「誰需要改成什麼」。\n"
-            "下方的追問表才是本次真正可以帶去用的產物。")))
+            "只有參考文件時，沒有訪談品質可評。\n"
+            "下方的追問表才是這次可以帶去用的東西：拿它去訪談，再回來重跑。")))
         self.no_iv.setVisible(False)
         lay.addWidget(self.no_iv)
 
@@ -117,10 +139,10 @@ class AnalysisTab(QWidget):
 
         left = QVBoxLayout(); left.setSpacing(T.S2)
         left.setAlignment(Qt.AlignTop)
-        left.addWidget(label("INTERVIEW QUALITY", "Overline"))
+        left.addWidget(_head(tr("訪談品質")))
         self.ring = ScoreRing(T.sp(124), T.sp(10))
         left.addWidget(self.ring, 0, Qt.AlignLeft)
-        cap = label("OVERALL SCORE", "Faint")
+        cap = label(tr("總分"), "Faint")
         cap.setFixedWidth(T.sp(124))
         cap.setAlignment(Qt.AlignCenter)
         left.addWidget(cap, 0, Qt.AlignLeft)
@@ -145,7 +167,8 @@ class AnalysisTab(QWidget):
         lay.addWidget(self.score_card)
 
         # ---- Suggestions ----
-        lay.addWidget(label("SUGGESTIONS", "Overline"))
+        lay.addWidget(spacer(T.S3))
+        lay.addWidget(_head(tr("改善建議")))
         self.sug_holder = QVBoxLayout()
         self.sug_holder.setSpacing(T.S3)
         sw = QWidget(); sw.setStyleSheet("background:transparent;"); sw.setLayout(self.sug_holder)
@@ -155,8 +178,9 @@ class AnalysisTab(QWidget):
         # 名稱與 Export 頁、與 to_outline_markdown() 統一。舊版這裡叫
         # 標題、按鈕、匯出的檔名三者一律同一個詞（追問表）——
         # 同一個東西給兩個名字，使用者不會知道那是同一份。
+        lay.addWidget(spacer(T.S3))
         head = QHBoxLayout()
-        head.addWidget(label(tr("追問表 · NEXT INTERVIEW"), "Overline"), 1)
+        head.addWidget(_head(tr("追問表")), 1)
         btn = QPushButton(tr("匯出"))
         btn.setObjectName("Pill")
         btn.clicked.connect(self.export_strategy.emit)
@@ -180,16 +204,13 @@ class AnalysisTab(QWidget):
         sol_lay.setContentsMargins(0, 0, 0, 0)
         sol_lay.setSpacing(T.S2)
         sol_lay.addWidget(spacer(T.S3))
-        sol_lay.addWidget(hline())
-        sol_lay.addWidget(spacer(T.S2))
-        sol_lay.addWidget(label(tr("落地路徑 · SOLUTION PREVIEW"), "Overline"))
+        sol_lay.addWidget(_head(tr("可能作法")))
         # **警語放在內容之前，不是之後。** 這一段最大的風險是使用者拿著
         # 「AI 說要用 X」去跟 IT 講，而那件事在他讀完內容的當下就已經形成了 ——
         # 讀完才看到「這只是推測」已經太晚。收尾那一行留給「所以該怎麼用它」。
         self.lb_sol_sub = label(tr(
             "送件之前先有個底：這件事大概會以什麼方式被實現。\n"
-            "以下都是 AI 依這份 URD 的內容做的判斷，訪談裡沒有人講過，"
-            "也沒有任何可以點回逐字稿的佐證。"), "Faint")
+            "以下是 AI 依這份 URD 做的判斷，訪談裡沒有人講過，也無法點回逐字稿。"), "Faint")
         self.lb_sol_sub.setWordWrap(True)
         sol_lay.addWidget(self.lb_sol_sub)
         self.sol_holder = QVBoxLayout()
@@ -252,7 +273,10 @@ class AnalysisTab(QWidget):
         from core import solution as sol
         self.sol_wrap.setVisible(True)
         sc = sol.scheme()
-        lang = self.doc.meta.output_lang if self.doc else ""
+        # **跟著介面語系，不是文件語言。** 路徑名稱與「下一步」是我們自己的
+        # 詞彙、而且這一段不進匯出的文件本體 —— 與同一頁面向名稱的處理一致
+        # （見 `_fill_outline()`）。交接註記那一側才跟著文件語言。
+        lang = i18n.current()
 
         # --- 結論卡片 ---
         head, hl = card(padding=T.S4, spacing=T.S2)
@@ -277,7 +301,7 @@ class AnalysisTab(QWidget):
             nxt.setWordWrap(True)
             hl.addWidget(nxt)
         if sp.secondary:
-            sec = label(tr("也會沾到：%s")
+            sec = label(tr("也可能涉及：%s")
                         % "、".join(sc.label(k, lang) for k in sp.secondary), "Faint")
             sec.setWordWrap(True)
             hl.addWidget(sec)
@@ -287,7 +311,7 @@ class AnalysisTab(QWidget):
                 (tr("建議的做法"), sp.approach),
                 (tr("業界常見的做法"), sp.practices),
                 (tr("適合交給 AI 的部分"), sp.ai_opportunities),
-                (tr("會卡到的公司環境限制"), sp.constraints)):
+                (tr("相關的公司環境限制"), sp.constraints)):
             if not items:
                 continue
             self.sol_holder.addWidget(self._sub_header(title))
@@ -332,8 +356,7 @@ class AnalysisTab(QWidget):
         sc = asp.scheme()
 
         self.lb_outline_sub.setText(tr(
-            "下次見使用者時要問的問題，依面向分組 —— "
-            "會議通常是一類問完再換下一類。必問 %d 項　·　AI 建議追問 %d 題。")
+            "下次訪談要問的問題，依面向分組。必問 %d 項　·　AI 建議追問 %d 題。")
             % (len(gaps), len(strategy)))
 
         # 主軸是面向，不是 Section（2026-09-02 使用者說明：會議照面向問，
@@ -368,17 +391,11 @@ class AnalysisTab(QWidget):
             if hint:
                 self.outline_holder.addWidget(label(hint, "Faint"))
             if rows["gap"]:
-                cap = QLabel(tr("必問（本地計算，不是 AI 推測）"))
-                cap.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
-                                  % (T.FS_XS, T.TEXT_2))
-                self.outline_holder.addWidget(cap)
+                self.outline_holder.addWidget(_caption(tr("必問（依缺漏欄位列出）")))
                 for g in rows["gap"]:
                     self.outline_holder.addWidget(self._gap_row(g))
             if rows["ai"]:
-                cap = QLabel(tr("AI 建議追問"))
-                cap.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
-                                  % (T.FS_XS, T.TEXT_2))
-                self.outline_holder.addWidget(cap)
+                self.outline_holder.addWidget(_caption(tr("AI 建議追問")))
                 for st in rows["ai"]:
                     self.outline_holder.addWidget(self._strategy_row(st))
 
@@ -397,7 +414,7 @@ class AnalysisTab(QWidget):
     def _sub_header(text: str) -> QWidget:
         lb = QLabel(text)
         lb.setWordWrap(True)
-        lb.setStyleSheet("font-size:%dpx; font-weight:700; color:%s; margin-top:%dpx;"
+        lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s; margin-top:%dpx;"
                          % (T.FS_MD, T.TEXT, T.S3))
         return lb
 

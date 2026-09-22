@@ -170,7 +170,13 @@ def _audit_score_grid(win, code: str):
         win.grab()
         QApplication.processEvents()
     ws = {k: b.width() for k, b in win.tab_analysis.bars.items()}
-    if len(set(ws.values())) > 1:
+    # **容差 1px，不是 0。** grid 拿到的總寬是奇數時，兩個等權欄只能一邊多
+    # 1px —— Qt 只能分整數像素。2026-09-22 把左欄標題換成 H3 之後，英文的
+    # 「Interview quality」讓剩下的寬度變成奇數，於是 434 / 433 被判成失敗。
+    # 這條檢查要抓的是「被長句撐寬」那一類（468 / 388，差 80px），
+    # 1px 的奇偶差不屬於那一類。負向控制照舊：把 MiniBar 的 wordWrap 拿掉
+    # 還是會叫。
+    if max(ws.values()) - min(ws.values()) > 1:
         return ["%s：四個子項寬度不一致 %s（等權 grid 應該等寬）" % (code, ws)]
     return []
 
