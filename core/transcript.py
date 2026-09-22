@@ -386,9 +386,31 @@ def _parse_plain(raw: str) -> List[Tuple[str, str, str]]:
 
 # Teams / Stream 的 VTT voice span：<v Speaker Name>內容</v>
 _VTT_VOICE_RE = re.compile(r"^<v\s+([^>]+)>(.*)$", re.S)
+_VTT_VOICE_ANY_RE = re.compile(r"^\s*<v\s", re.M)
 
 
 def _parse_vtt(raw: str) -> List[Tuple[str, str, str]]:
+    # **沒有 voice span 的 .vtt 是 cue 區塊格式，交給 `_parse_plain`。**
+    #
+    #     00:13:48.382 --> 00:13:51.822
+    #     Elaine Chen 陳怡芳
+    #     Okay, since it sounds that we have the conclusion...
+    #
+    # 從 Teams 網頁複製逐字稿、另存成 .vtt 就是這個樣子。2026-09-22 拿一份
+    # 真實的 SSP 會議逐字稿實測：同一份內容存成 .txt 是 169 行、6 位發言者，
+    # 存成 .vtt 卻是 338 行、**0 位發言者** —— 每個名字都變成一行內容，
+    # 而且不拋錯。`_parse_plain` 在 2026-09-17 已經處理過這個格式，
+    # 這裡只剝掉 VTT 自己的外殼（檔頭、cue 編號、樣式標籤），不另寫一套判斷
+    # —— 兩套「哪一行是發言者」的規則遲早會不一致。
+    if not _VTT_VOICE_ANY_RE.search(raw):
+        kept = []
+        for line in raw.splitlines():
+            s = line.strip()
+            if s.upper().startswith("WEBVTT") or s.isdigit():
+                continue
+            kept.append(re.sub(r"<[^>]+>", "", line))
+        return _parse_plain("\n".join(kept))
+
     rows: List[Tuple[str, str, str]] = []
     ts = ""
     for line in raw.splitlines():

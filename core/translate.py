@@ -43,6 +43,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -365,19 +366,37 @@ def _split_suffix(s: str):
 # --------------------------------------------------------------------------
 # 本地驗證（鐵則 6）
 # --------------------------------------------------------------------------
-def protected_terms(doc: URDDocument) -> List[str]:
+def _load_glossary():
+    from . import project as proj
+    from .glossary import Glossary
+    return Glossary.load(os.path.join(proj.user_config_dir(), "glossary.json"),
+                         proj.resource_path("config", "glossary.json"))
+
+
+def protected_terms(doc: URDDocument, glossary=None) -> List[str]:
     """不可以被翻掉的詞：詞表裡的專有名詞，加上文件裡出現的全大寫縮寫。
 
     Emma 的 #10 #19 #25：OETC 被泛稱成 certifications、point TE step 只剩
     point T。這些是系統名稱與欄位名，翻掉之後讀的人對不回原本的系統。
+
+    **詞表那一半在 2026-09-22 之前從來沒有生效過**，而且沒有任何訊號：
+    `Glossary.load()` 少了必要的路徑參數，每次都拋 TypeError，被下面的
+    `except` 吞掉；就算讀得到，`pairs()` 回的是 `(wrong, correct)`，
+    舊程式取 `pair[0]` 拿到的是**聽錯的那個字**。OETC、SAP 之所以有被
+    保護，只是因為全大寫縮寫那條規則剛好接住了它們 —— `point TE step`
+    不是縮寫，所以一直沒被保護。
+
+    只收**不含中日文**的詞：`秤重台` 在英文譯文裡本來就不該原樣出現
+    （殘留原文檢查會叫），保護它等於讓兩條檢查互相矛盾。要保護的是系統
+    名稱、代號、欄位名這類在任何語言裡都寫成同一個樣子的東西。
     """
     terms = set()
     try:
-        from .glossary import Glossary
-        for pair in Glossary.load().pairs(doc.meta.output_lang):
-            correct = pair[0] if isinstance(pair, (list, tuple)) else pair
-            if correct and len(str(correct)) >= 2:
-                terms.add(str(correct))
+        gl = glossary if glossary is not None else _load_glossary()
+        for r in gl.rules:
+            correct = str(r.get("correct", "") or "").strip()
+            if len(correct) >= 2 and not _CJK_RE.search(correct):
+                terms.add(correct)
     except Exception:                                      # noqa: BLE001
         pass                                               # 詞表讀不到不該擋住驗證
     for _path, text in iter_paths(doc):

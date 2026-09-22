@@ -3035,6 +3035,9 @@ exe 從約 80MB 膨脹到 250–350MB、多出 `QtWebEngineProcess.exe`（部分
 | 帶附件跑 pipeline 時 `IndexError: list index out of range` | `split_across_lines()` 的 `for j in range(i, min(i + span, len - 1) + 1)` 讓 j 走到最後一行，下一行 `doc.lines[j + 1]` 就越界。**既有的潛伏 bug**，逐字稿夠長很少踩到，附件常常只有幾行就必踩 | 上界改成 `len - 2`，留一行給 `j + 1` |
 | 佐證顯示成一團亂碼（quote 跑到 speaker 欄） | `Evidence` 新增 `source_id` 當第一個欄位後，`Evidence(ref, speaker, quote, True)` 這種**位置參數**整排錯位，而且完全不拋錯 | 全部改具名參數。dataclass 加欄位時一律先搜尋位置參數的建構點 |
 | Teams 匯出的逐字稿發言者全部落空 | `_parse_vtt()` 先 `re.sub(r"<[^>]+>", "")` 才比對發言者，Teams 的 `<v Karen Chen>` voice span 被整個吃掉。不報錯，只是 `doc.speakers` 剩 1 個、每則 evidence 都缺 speaker | `_VTT_VOICE_RE` 先取出 voice span 的發言者再剝標籤 |
+| 同一份逐字稿存成 `.txt` 是 169 行 6 位發言者，存成 `.vtt` 是 338 行 **0 位發言者**（2026-09-22 真實 SSP 會議）| cue 區塊格式（時間碼／名字／內容三行一組）只有 `_parse_plain` 認得，`_parse_vtt` 沒跟著補，名字全部變成內容行 | 沒有 `<v ` voice span 的 `.vtt` 剝掉 VTT 外殼後交給 `_parse_plain`，**不另寫第二套發言者判斷** |
+| 英文逐字稿的詞表修不了 SSP / DD 這種系統名稱 | 守門規則照中文訂：拉丁詞少於 4 字元一律駁回（SFP、SSB、DT），詞長上限 12（`session manager` 15 字）。駁回的候選詞不顯示，使用者只會以為 AI 沒提 | 錯詞與正確詞**都是全大寫縮寫**時放行，並改成詞邊界＋**大小寫敏感**比對；拉丁片語上限 32。短詞仍一律要人勾。`sanitize()` 同步放寬，否則確認過的規則下次載入就被刪 |
+| 翻譯的「術語保留」檢查從來沒讀到詞表 | `protected_terms()` 無參數呼叫 `Glossary.load()`（每次 TypeError，被 `except` 吞掉），而且取 `pairs()[0]` —— 那是**聽錯的字**。OETC、SAP 有被保護只是因為縮寫規則剛好接住，`point TE step` 從未被保護 | 帶路徑讀詞表、取 `correct`、只收不含中日文的詞；`uitest_translate` 用「保留 TE、丟掉 point TE step」這個只有詞表規則抓得到的案例守住 |
 | 設計 token 寫著行高 1.65，畫出來卻是 1.15 | **QSS 沒有 `line-height`**，`setStyleSheet("line-height:...")` 被 Qt 靜默忽略。實測同一段文字加不加那一行，渲染高度完全一樣（65 / 65） | `rich_body()` 走 rich text；selfcheck 加 AST 契約擋住任何寫回 QSS 的改動（§6.1） |
 | 寬螢幕上 URD 中欄一行 80 個全形字，使用者回報「不易閱讀」 | 中欄無條件吃滿剩餘寬度，沒有任何行寬上限 | `reading_column()` 置中 + `READ_MAX` / `READ_MAX_WIDE`（§6.4）；`tools/uitest_readability.py` 守住 |
 | 畫面上一排盒子，「這張要注意」看不出來 | 每張 FieldCard 都畫 1px 灰框，框線於是沒有訊號價值；外層還有 `QFrame#Card` 與捲動區，變成盒子裡的盒子裡的盒子 | 預設不畫框，框線只留給 inferred／未經訪談確認／已確認／編輯中（§6.4） |

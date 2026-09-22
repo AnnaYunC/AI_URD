@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-22.2"
+BUILD = "2026-09-22.3"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "Intake Form 排第一且為預設頁；可能作法每次都跑；AI Analysis 標題統一；說明文字去雜訊"
+BUILD_NOTE = "cue 格式的 .vtt 認得發言者；英文縮寫（SFP->SSP）不再被詞表守門擋掉；翻譯的術語保護真的讀得到詞表"
 
 
 def git_head() -> str:

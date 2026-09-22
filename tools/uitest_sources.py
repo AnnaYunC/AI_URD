@@ -962,8 +962,105 @@ def test_teams_cue_blocks():
                   "得到 %d 行、發言者 %r" % (len(bad.lines), bad.speakers))
         finally:
             tr._TS_LINE_RE = orig
+
+        # **同樣的內容存成 .vtt**（2026-09-22 真實 SSP 會議逐字稿：.txt 是
+        # 169 行 6 位發言者，.vtt 是 338 行 0 位發言者）。有檔頭、有 cue 編號
+        # 的標準 VTT 外殼也要吃得下。
+        for name, body in (("bare.vtt", raw),
+                           ("hdr.vtt", "WEBVTT\n\n1\n" + raw.replace(
+                               "\n\n00:13:35", "\n\n2\n00:13:35"))):
+            pv = os.path.join(tmp, name)
+            open(pv, "w", encoding="utf-8").write(body)
+            dv = tr.parse_file(pv)
+            check(len(dv.lines) == 3 and all(l.speaker for l in dv.lines),
+                  "cue 區塊存成 %s：三行、每行都有發言者" % name,
+                  repr([(l.speaker, l.text[:20]) for l in dv.lines]))
+
+        # 有 voice span 的 VTT 走原本的路，不可以被這次改動弄壞。
+        pvv = os.path.join(tmp, "voice.vtt")
+        open(pvv, "w", encoding="utf-8").write(
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Karen Chen>We need it</v>\n")
+        dvv = tr.parse_file(pvv)
+        check([(l.speaker, l.text) for l in dvv.lines] == [("Karen Chen", "We need it")],
+              "`<v Speaker>` 格式的 VTT 照舊", repr([(l.speaker, l.text) for l in dvv.lines]))
+
+        # 負向控制：讓「有沒有 voice span」永遠判定為有（= 修好之前的行為）。
+        orig_v = tr._VTT_VOICE_ANY_RE
+        try:
+            tr._VTT_VOICE_ANY_RE = _re.compile(r"")
+            bad = tr.parse_file(os.path.join(tmp, "bare.vtt"))
+            check(not bad.speakers or len(bad.lines) != 3,
+                  "**負向控制**：cue 區塊不交給 _parse_plain 時，發言者會壞回去",
+                  "得到 %d 行、發言者 %r" % (len(bad.lines), bad.speakers))
+        finally:
+            tr._VTT_VOICE_ANY_RE = orig_v
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_latin_terms_guard():
+    """**英文逐字稿的專有名詞守門不可以擋掉系統名稱本身。**
+
+    2026-09-22 拿一份真實的 SSP 會議逐字稿跑 `screen()`：SSP 被聽成
+    SFP / SSB、DD 被聽成 DT，全部以「拉丁文字少於 4 個字元」駁回；
+    `session manager -> section manager` 以「超過 12 字」駁回（那是中文
+    的門檻）。詞表修不了這份逐字稿裡最重要的幾個詞，而使用者在確認畫面上
+    只會看到「AI 沒提這幾個」—— 駁回的候選詞不顯示。
+
+    放寬的只有「兩邊都是全大寫縮寫」，而它們用詞邊界＋大小寫敏感比對。
+    這條檢查同時守著放寬**沒有**開到的地方：小寫短詞照樣擋、縮寫不會改到
+    一般英文裡的小寫字、短詞不會被預設勾選。
+    """
+    print("\n[英文專有名詞守門]")
+    from core import glossary as G
+    from core.transcript import Line, TranscriptDoc
+
+    doc = TranscriptDoc(filename="t.txt")
+    for i, t in enumerate(["you can still submit the SFP approval",
+                           "in SSB system they only can",
+                           "invite the DT level, dt is not it",
+                           "the session manager level triggers it",
+                           "goo is a good goal"], 1):
+        doc.lines.append(Line(ref="T1-%04d" % i, speaker="A", text=t))
+    gl = G.Glossary(rules=[])
+
+    cands = [G.Candidate("SSP", ["SFP", "SSB"], "high"),
+             G.Candidate("DD", ["DT"], "high"),
+             G.Candidate("section manager", ["session manager"], "high"),
+             G.Candidate("global", ["goo"], "high")]
+    G.screen(cands, doc, gl)
+    by = {c.correct: c for c in cands}
+    check(not by["SSP"].reject_reason and by["SSP"].hits == 2,
+          "SFP / SSB -> SSP 不再被駁回，命中 2 處", by["SSP"].reject_reason)
+    check(not by["DD"].reject_reason and by["DD"].hits == 1,
+          "DT -> DD 只算大寫的那一處（小寫 dt 不算）",
+          "hits=%d %s" % (by["DD"].hits, by["DD"].reject_reason))
+    check(not by["section manager"].reject_reason,
+          "英文片語不再套用中文的 12 字上限", by["section manager"].reject_reason)
+    check(bool(by["global"].reject_reason),
+          "**小寫短詞照樣擋**（goo -> global 會把 good 改壞）")
+    check(not by["SSP"].accepted and not by["DD"].accepted,
+          "短縮寫一律要人勾，不預設套用")
+
+    text = G._replace("invite the DT level, dt is not it", "DT", "DD")
+    check(text == "invite the DD level, dt is not it",
+          "縮寫取代大小寫敏感：小寫的 dt 不會被改掉", text)
+
+    kept = G.Glossary(rules=[{"correct": "SSP", "wrong": ["SFP"]}])
+    kept.sanitize()
+    check(kept.rules and kept.rules[0]["wrong"] == ["SFP"],
+          "**確認過的縮寫規則不會在下次載入時被 sanitize() 刪掉**", repr(kept.rules))
+
+    # 負向控制：縮寫判定永遠為否（= 修好之前的行為），SFP 必須被駁回回去。
+    orig = G._is_acronym
+    try:
+        G._is_acronym = lambda s: False
+        again = [G.Candidate("SSP", ["SFP"], "high")]
+        G.screen(again, doc, gl)
+        check(bool(again[0].reject_reason),
+              "**負向控制**：沒有縮寫例外時，SFP -> SSP 會被駁回")
+    finally:
+        G._is_acronym = orig
 
 
 def test_evidence_speaker_comes_from_transcript():
@@ -1109,6 +1206,7 @@ def main() -> int:
     test_upload_page_qa()
     test_transcript_tab_shows_all_sources()
     test_teams_cue_blocks()
+    test_latin_terms_guard()
     test_evidence_speaker_comes_from_transcript()
     test_no_version_field()
     test_export_maps_line_prefixes()

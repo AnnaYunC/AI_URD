@@ -206,6 +206,52 @@ def test_verify_numbers_terms_residual():
           "**英文視圖裡還有中文 -> 會叫**")
 
 
+def test_glossary_terms_protected():
+    """**詞表裡的專有名詞要真的被保護，不是只有全大寫縮寫。**
+
+    2026-09-22 之前這一半從來沒有生效過：`Glossary.load()` 少了路徑參數，
+    每次都拋 TypeError 被 `except` 吞掉；就算讀得到，也取成了聽錯的那個字。
+    上面那條「SAP 被泛稱」的檢查照樣會過 —— SAP 是縮寫，走的是另一條規則
+    —— 所以這個洞一直沒有人看到。`point TE step` 不是縮寫，它才是試金石。
+    """
+    print("\n[詞表專有名詞]")
+    from core import translate as TR
+    from core import glossary as G
+    gl = G.Glossary(rules=[{"correct": "point TE step", "wrong": ["pointy step"]},
+                           {"correct": "秤重台", "wrong": ["陳仲台"]}])
+    d = _doc()
+    terms = TR.protected_terms(d, gl)
+    check("point TE step" in terms, "詞表的正確寫法會被保護", repr(terms))
+    check("pointy step" not in terms, "**聽錯的那個字不會被當成要保護的詞**", repr(terms))
+    check("秤重台" not in terms,
+          "中文詞不列入（它在英文譯文裡本來就不該出現）", repr(terms))
+
+    # 走真的讀檔路徑：verify() 不帶詞表時自己去讀，而且要讀得到。
+    orig = TR._load_glossary
+    try:
+        TR._load_glossary = lambda: gl
+        d.requirements[0].main_flow.append("Advance one point TE step")
+        t = {p: _fake_en(d, x) for p, x in TR.iter_paths(d)}
+        # 保留 TE 這個縮寫、丟掉整個詞 —— 只靠縮寫規則的話這一句會過。
+        t["req:REQ-01.main_flow[3]"] = "Advance one TE level"
+        TR.record(d, "en", t)
+        check(any("main_flow[3]" in x for x in TR.verify(d, "en")["terms"]),
+              "**point TE step 被翻成 TE level -> 會叫**")
+
+        # 負向控制：詞表讀不到（= 修好之前的行為），同一個錯就抓不到。
+        def boom():
+            raise TypeError("load() missing 1 required positional argument")
+        TR._load_glossary = boom
+        check(not any("main_flow[3]" in x for x in TR.verify(d, "en")["terms"]),
+              "**負向控制**：詞表讀不到時，這一類錯誤確實會漏掉")
+    finally:
+        TR._load_glossary = orig
+
+    # 真的讀檔一次：簽章錯了會在這裡拋，而不是被 except 吞掉。
+    TR._load_glossary()
+    check(True, "預設詞表讀得起來（Glossary.load 的參數對得上）")
+
+
 def test_roundtrip():
     print("\n[存檔再開啟]")
     import shutil
@@ -399,6 +445,7 @@ def main() -> int:
     test_stale()
     test_missing_and_orphan()
     test_verify_numbers_terms_residual()
+    test_glossary_terms_protected()
     test_roundtrip()
     test_no_chinese_left_in_english()
     test_off_language()

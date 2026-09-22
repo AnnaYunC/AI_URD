@@ -68,6 +68,10 @@ COMMON_STOP = {
 
 MIN_WRONG_LEN = 2
 MAX_TERM_LEN = 12
+# 拉丁語系的詞本來就長：`session manager -> section manager` 是 15 個字元，
+# 用中文的 12 字上限會把它當成「不像專有名詞」擋掉（2026-09-22 真實英文
+# 逐字稿實測）。一個單字平均 5–6 個字元，32 大約是四到五個字的片語。
+MAX_LATIN_TERM_LEN = 32
 MAX_HITS_PER_TERM = 200      # 單一詞取代次數上限，超過代表選到了常用字
 
 
@@ -94,6 +98,14 @@ def _is_latin(s: str) -> bool:
     return bool(s) and any(ch.isascii() and ch.isalpha() for ch in s)
 
 
+_ACRONYM_RE = re.compile(r"^[A-Z][A-Z0-9]{1,5}$")
+
+
+def _is_acronym(s: str) -> bool:
+    """全大寫縮寫（SFP、DT、SSP）。它們短，但比對時是整個詞、而且大小寫敏感。"""
+    return bool(_ACRONYM_RE.match(s or ""))
+
+
 def _pattern_for(wrong: str):
     """把錯詞編成取代用的 regex；中文回 None（改用純字串取代）。
 
@@ -102,7 +114,12 @@ def _pattern_for(wrong: str):
     "goodwill" 變成 "globaldwill"。接著 AI 又提案 globald -> global state
     想修補，結果變成 "global statewill"，錯誤持續放大。
     中文沒有詞邊界的概念，維持純字串取代。
+
+    **全大寫縮寫比對時大小寫敏感**：`DT -> DD` 不可以順手把一般英文裡的
+    `dt` 也改掉。縮寫的語意就是「這幾個大寫字母」。
     """
+    if _is_acronym(wrong):
+        return re.compile(r"\b%s\b" % re.escape(wrong))
     if _is_latin(wrong):
         return re.compile(r"\b%s\b" % re.escape(wrong), re.IGNORECASE)
     return None
@@ -128,8 +145,9 @@ def _reject(correct: str, wrong: str, known: set) -> str:
         return "空值或未變更"
     if len(wrong) < MIN_WRONG_LEN:
         return "錯詞少於 %d 字，取代範圍過廣" % MIN_WRONG_LEN
-    if len(wrong) > MAX_TERM_LEN or len(correct) > MAX_TERM_LEN:
-        return "詞長超過 %d 字，不像專有名詞" % MAX_TERM_LEN
+    limit = MAX_LATIN_TERM_LEN if (_is_latin(wrong) and _is_latin(correct)) else MAX_TERM_LEN
+    if len(wrong) > limit or len(correct) > limit:
+        return "詞長超過 %d 字，不像專有名詞" % limit
     if wrong in COMMON_STOP or correct in COMMON_STOP:
         return "屬於常見用語，不應整批取代"
     # 自我放大：wrong 是 correct 的子字串時，每套用一次就會多疊一層。
@@ -141,7 +159,14 @@ def _reject(correct: str, wrong: str, known: set) -> str:
         # 例：globald -> global state。這種規則多半是為了修補「先前的錯誤取代」
         # 而生的，本身沒有意義，留著只會讓詞表越長越歪。
         return "錯詞是正確詞的延伸，通常是為了修補先前的錯誤取代而生"
-    if _is_latin(wrong) and len(wrong) < 4:
+    # 例外是**錯詞與正確詞都是全大寫縮寫**（SFP -> SSP、DT -> DD）：
+    # 它們用詞邊界＋大小寫敏感比對（`_pattern_for`），命中不了其他單字內部。
+    # 2026-09-22 真實英文逐字稿實測，這條規則擋掉的正是系統名稱本身 ——
+    # SSP 被聽成 SFP / SSB、DD 被聽成 DT，全部被駁回，詞表因此修不了這份
+    # 逐字稿裡最重要的幾個詞。它們仍然算短詞，`screen()` 不會預設勾選，
+    # 一定要使用者自己確認。
+    if _is_latin(wrong) and len(wrong) < 4 and not (
+            _is_acronym(wrong) and _is_acronym(correct)):
         return "拉丁文字少於 4 個字元，極易命中其他單字內部"
     # 否定詞增刪會反轉語意，這是最危險的一類
     if sum(c in NEGATION for c in wrong) != sum(c in NEGATION for c in correct):
@@ -288,8 +313,11 @@ class Glossary:
             keep = []
             for w in r.get("wrong", []):
                 w = str(w)
+                # 短縮寫的例外要跟 `_reject()` 一致，否則使用者確認過的
+                # `SFP -> SSP` 會在下一次載入時被這裡默默刪掉。
+                short = len(w) < 4 and not (_is_acronym(w) and _is_acronym(correct))
                 bad_latin = _is_latin(w) and (
-                    len(w) < 4 or w.lower().startswith(correct.lower()))
+                    short or w.lower().startswith(correct.lower()))
                 if (not w or w == correct or w in correct or w in COMMON_STOP
                         or bad_latin):
                     removed.append((w, correct))
