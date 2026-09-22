@@ -986,6 +986,13 @@ CHECKS = [
 
     # --- 2026-09-17 第五批 ---
     ("ui/w_export.py", "def formats(", "匯出格式清單是函式，不是模組層級常數"),
+    # --- 2026-09-22：Export 頁的主軸改成文件 ---
+    ("ui/w_export.py", "def documents(", "Export 頁先選文件，再選格式"),
+    ("ui/w_export.py", "def intake_formats(", "Intake Form 有自己的格式，不跟著 URD 走"),
+    ("ui/w_export.py", "def _sync_options", "PRD 交接註記沒勾 Markdown 時變灰"),
+    ("ui/w_export.py", "def file_count", "匯出鈕寫出會產生幾個檔案"),
+    ("ui/w_export.py", "def _qa_preview_html", "追問表也預覽得到"),
+    ("tools/uitest_editing.py", "def test_export_documents", "Export 的新結構有回歸測試"),
     ("ui/w_export.py", "def options(", "匯出選項是函式，不是模組層級常數"),
     ("ui/w_processing.py", "self.desc.setWordWrap(True)",
      "PIPELINE 的步驟說明會換行（英文比中文長）"),

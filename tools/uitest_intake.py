@@ -313,7 +313,7 @@ def test_ui_visibility():
     check("Intake Form" not in names,
           "**沒有 Intake Form 時分頁不出現**", str(names))
     check(win.tabs.count() == 4, "分頁數跟改動前一樣是 4", str(names))
-    check(not win.tab_export._fmt_rows["intake"].isVisible()
+    check(win.tab_export._blocks["intake"].isHidden()
           or not win.tab_export.checks["intake"].isChecked(),
           "匯出選項不會被勾到")
 
@@ -330,6 +330,17 @@ def test_ui_visibility():
     check(win.tabs.currentWidget() is win.tab_urd,
           "沒有 Intake Form 時照舊落在 URD（沒勾的人完全不受影響）",
           win.tabs.tabText(win.tabs.currentIndex()))
+    ex = win2.tab_export
+    check(not ex._blocks["intake"].isHidden() and ex.checks["intake"].isChecked(),
+          "Export 頁的 Intake 區塊出現，而且預設勾起來（勾了產出的人就是要送它）")
+    check(ex._pv == "intake", "Export 的預覽預設是 Intake Form", ex._pv)
+    # **Intake 有自己的格式，不再跟著 URD 走。** 以前要 Intake 出 PDF，
+    # URD 也得跟著勾 PDF。
+    ex.fmt["intake"]["pdf"].setChecked(True)
+    ex.fmt["intake"]["docx"].setChecked(False)
+    check(ex._selected("intake") == ["pdf"] and ex._selected("urd") == ["docx"],
+          "Intake 選 PDF 不會改動 URD 的格式",
+          "intake=%s urd=%s" % (ex._selected("intake"), ex._selected("urd")))
     check(win2.tab_intake.form.scope == p_yes.intake.scope,
           "分頁真的拿到資料")
 

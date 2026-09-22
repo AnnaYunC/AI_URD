@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-22.3"
+BUILD = "2026-09-22.4"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "cue 格式的 .vtt 認得發言者；英文縮寫（SFP->SSP）不再被詞表守門擋掉；翻譯的術語保護真的讀得到詞表"
+BUILD_NOTE = "Export 頁改成先選文件、再選格式；Intake 有自己的格式；匯出鈕寫出檔案數"
 
 
 def git_head() -> str:

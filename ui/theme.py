@@ -482,6 +482,11 @@ QCheckBox { spacing: 8px; color: %(text)s; background: transparent; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #B9BEC3;
     border-radius: 3px; background: %(surface)s; }
 QCheckBox::indicator:checked { background: %(primary)s; border-color: %(primary)s; }
+/* 停用的勾選框要**看得出**是停用的。上面那條寫死了文字色，所以 Qt 自己的
+   停用灰被蓋掉 —— 2026-09-22 Export 頁「PRD 交接註記」沒勾 Markdown 時
+   停用，畫面上卻跟能按的一模一樣（與 `Pill:disabled` 同一個坑）。 */
+QCheckBox:disabled { color: %(text3)s; }
+QCheckBox::indicator:disabled { background: %(divider)s; border-color: %(divider)s; }
 QProgressBar { background: %(divider)s; border: none; border-radius: 3px; height: 6px;
     text-align: center; color: transparent; }
 QProgressBar::chunk { background: %(primary)s; border-radius: 3px; }

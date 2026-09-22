@@ -1,4 +1,4 @@
-"""Export — 格式選擇、輸出選項與即時預覽。"""
+"""Export — 選要交出去的文件（各自選格式）與即時預覽。"""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from typing import Optional
 from core.i18n import tr
 from PyQt5.QtCore import Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices
-from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                             QScrollArea,
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+                             QHBoxLayout, QLabel, QScrollArea,
                              QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
                              QWidget)
 
@@ -19,44 +19,51 @@ from core import translate as tr_mod
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
-from .widgets.common import ElidedLabel, card, hline, label, spacer
+from .widgets.common import ClickableFrame, ElidedLabel, card, hline, label, spacer
 
 def formats():
-    """匯出格式清單。**一定要是函式，不可以是模組層級的常數。**
+    """URD 的輸出格式。**一定要是函式，不可以是模組層級的常數。**
 
     `tr()` 寫在模組層級的話會在 **import 當下**就求值，而 `main.py` 的
     import 發生在 `i18n.set_language()` **之前** —— 這一整份清單於是永遠
-    凍結在繁體中文，不管使用者選了什麼介面語言。2026-09-17 使用者拿英文
-    逐字稿測試時回報「Export 頁的『追問表』與所有說明都是中文」，根因就是
-    這個；§8 早就記過同一個坑（「切換語言後 Export 頁停在舊語言」），
-    只是當時修的是別的字串，這兩張表漏掉了。
+    凍結在繁體中文（2026-09-17 回報）。`tools/selfcheck.py` 的「介面字串不得
+    在模組層級翻譯」契約用 AST 守著整個 `ui/`。
 
-    `tools/selfcheck.py` 的「介面字串不得在模組層級翻譯」契約用 AST 守著
-    整個 `ui/`，所以這一類不會再悄悄長回來。
+    **這裡只放 URD 的格式。** 2026-09-22 之前這份清單混了「URD 的五種格式」
+    與「追問表」「Intake Form」兩份獨立文件，於是那兩份放在哪裡都不對
+    （使用者原話：放在 FORMAT 不對、放在 OPTIONS 也不對）。現在頁面的主軸
+    是**文件**，格式是每份文件自己的屬性，見 `documents()`。
+    """
+    # 第三欄是格式標籤的 tooltip：第一次用的人不知道 JSON、Markdown 是什麼，
+    # 但它也不值得在畫面上佔五行。
+    return [
+        ("docx", "DOCX", tr("Word 文件，可再編輯")),
+        ("pdf", "PDF", tr("列印與歸檔用")),
+        ("html", "HTML", tr("自包含單檔，可直接寄信或用瀏覽器開啟")),
+        ("md", "Markdown", tr("純文字格式，供下游 AI 產出 PRD 使用")),
+        ("json", "JSON", tr("機器可讀，供下游程式使用")),
+    ]
+
+
+def intake_formats():
+    """Intake Form 的輸出格式。它有自己的一組，**不再跟著 URD 勾的走** ——
+    以前要 Intake 出 PDF，URD 就得跟著出一份 PDF。"""
+    return [f for f in formats() if f[0] != "json"]
+
+
+def documents():
+    """這一頁的主軸：要交出去的三份文件。
+
+    使用者心裡想的是「我要把什麼交出去」，不是「我要 PDF」 —— 所以先選文件，
+    再選格式。三份的讀者不同（主管／IT／受訪者），所以各自勾選，
+    也刻意不做「全部匯出」。
     """
     return [
-        ("html", "HTML", tr("自包含單檔，可直接寄信或用瀏覽器開啟"), True),
-        ("docx", "DOCX", tr("Word 文件，可再編輯"), True),
-        ("pdf", "PDF", tr("列印與歸檔用"), True),
-        ("json", "JSON", tr("機器可讀，供下游程式使用"), True),
-        ("md", "Markdown", tr("純文字格式，供下游 AI 產出 PRD 使用"), True),
-        # **追問表是缺口清單唯一的出口。** 曾經有兩份：訪談大綱（讀的）與
-        # 追問表（填的），而它們的題目與編號本來就完全相同 —— 追問表只是多了
-        # 答案欄。兩個選項並存只是逼使用者在兩份一樣的東西之間挑一個，
-        # 而挑錯的那份收不回來（2026-09-14 使用者要求只留一份）。
-        #
-        # 只出 Word：要填這份表的是用人主管與受訪者，不是我們。`| Q-01 | … |`
-        # 多數人不知道是什麼，在裡面打字還要小心不要弄壞直線。
+        ("intake", tr("Intake Form（送 IT）"), ""),
+        ("urd", "URD", ""),
+        # 只出 Word：要填這份表的是用人主管與受訪者，不是我們。
         ("qa", tr("追問表（可回填）"),
-         tr("Word 表格，答案欄留白；問完丟回 Upload 頁就能跑下一輪"), True),
-        # **只有這次真的產出 Intake Form 時才看得到**（`set_project()` 會
-        # 依 `project.intake` 顯示／隱藏）。多數使用者不需要這份單子，
-        # 一個勾了也不會有東西的選項只會讓人以為功能壞了。
-        #
-        # 它**跟著上面勾選的格式走**，不自己固定出四種：使用者勾 PDF 就是
-        # 要 PDF，硬塞三個他沒要的檔案進同一個資料夾只是製造垃圾。
-        ("intake", tr("Intake Form（送 IT）"),
-         tr("依上面勾選的格式一併輸出；都沒勾時出 Word"), True),
+         tr("Word 表格，答案欄留白；問完丟回 Upload 頁就能跑下一輪")),
     ]
 
 
@@ -76,8 +83,11 @@ def options():
          tr("每個欄位底下附上對得回原文的引文"), False),
         ("appendix", tr("包含 Appendix"),
          tr("待確認事項 / 假設 / 名詞定義"), False),
+        # 只有 Markdown 才有這一段。沒勾 Markdown 時這個選項會變灰
+        # （`_sync_options()`）—— 以前勾了它卻沒勾 Markdown，什麼都不會發生，
+        # 畫面也不會講。
         ("handoff", tr("包含 PRD 交接註記"),
-         tr("寫在 Markdown 檔尾，需用文字編輯器開啟才看得到"), False),
+         tr("只在 Markdown 格式裡；寫在檔尾，需用文字編輯器開啟"), False),
     ]
 
 
@@ -90,141 +100,48 @@ class ExportPage(QWidget):
         super().__init__(parent)
         self.project: Optional[Project] = None
         self.lang = ""                  # "" = canonical，其餘是語言代碼
-        self.checks = {}
-        self._fmt_rows = {}          # key -> 整列 widget（見 _build 裡的理由）
+        self.checks = {}             # 文件 key -> 勾選框（intake / urd / qa）
+        self.fmt = {}                # 文件 key -> {格式 key: 可勾選的 Pill}
+        self._blocks = {}            # 文件 key -> 整個區塊（Intake 沒產出時整塊藏）
+        self._bodies = {}            # 文件 key -> 區塊的內容（沒勾時變灰）
+        self._pv = "urd"             # 右邊正在預覽哪一份
         self.opts = {}
         self._pending = []          # 還沒複核的項目名稱，見 refresh_confirmation()
         self._offlang = []          # 不是目標語言的段落，見 refresh_offlang()
         self._build()
 
     def _build(self):
+        # 比舊版寬 40px：URD 的五個格式標籤排成每列三個，英文的
+        # 「Markdown」在 320 的欄寬裡放不下（`uitest_scale` 會量）。
+        left_w = T.sp(346)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
         lay.setSpacing(T.S4)
 
-        # ---- 左：格式 + 選項 ----
-        left = QWidget(); left.setFixedWidth(T.sp(320))
+        # ---- 左：要匯出的文件 ----
+        # 一份文件一個區塊，各自勾選、各自只顯示自己支援的格式
+        # （2026-09-22 重做，理由見 `documents()`）。
+        left = QWidget(); left.setFixedWidth(left_w)
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(T.S4)
+        ll.setSpacing(T.S3)
 
-        fc, fl = card()
-        fl.addWidget(label("FORMAT", "Overline"))
-        for key, name, desc, enabled in formats():
-            row = QWidget(); row.setStyleSheet("background:transparent;")
-            rl = QHBoxLayout(row); rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(T.S3)
-            chk = QCheckBox()
-            chk.setChecked(enabled and key == "docx")
-            chk.setEnabled(enabled)
-            chk.stateChanged.connect(self._refresh_btn)
-            self.checks[key] = chk
-            rl.addWidget(chk, 0, Qt.AlignTop)
-            col = QVBoxLayout(); col.setSpacing(1)
-            n = QLabel(name)
-            n.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
-                            % (T.FS_MD, T.TEXT if enabled else T.TEXT_3))
-            d = QLabel(desc)
-            d.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
-            d.setWordWrap(True)
-            col.addWidget(n); col.addWidget(d)
-            rl.addLayout(col, 1)
-            fl.addWidget(row)
-            # 整列存起來：有些格式（Intake Form）只在這次真的產出時才該
-            # 出現，藏 checkbox 而留著說明文字會變成一段沒有勾選框的孤兒。
-            self._fmt_rows[key] = row
-        # 只針對「真正需要複核」的內容給守門，不是逼使用者對整份文件逐格
-        # 點頭——已經逐字對到訪談原文的欄位不必再確認一次（見
-        # core.completeness.confirmation_needed_stats）。
-        self.lb_confirm = label("", "Faint")
-        self.lb_confirm.setWordWrap(True)
-        fl.addWidget(self.lb_confirm)
-        # **「是哪幾項」要按得到，不能只放在 tooltip 裡。**
-        #
-        # 2026-09-04 使用者第二次回報「這段數字還是沒有動態調整」。實測
-        # 機制是好的（按下 at-risk 項目的確認鍵，數字當場就動），真正的
-        # 問題是他確認的東西**不在那份名單裡**，而畫面上看不出名單是誰。
-        # 第一次我把解釋寫進 tooltip —— 而同一天已經因為 AI Analysis 的 ⓘ
-        # 學過兩次「hover 才看得到 ＝ 等於沒有」，我又犯了同一個錯。
-        # 這次照這個專案已經驗證過的做法：一顆按得到的「查看」
-        # （§4.2a 的「AI 另外引用了 N 句話…查看」就是同一個模式）。
-        self.btn_pending = QPushButton(tr("查看待複核清單"))
-        self.btn_pending.setObjectName("Pill")
-        self.btn_pending.clicked.connect(self._show_pending)
-        self.btn_pending.setVisible(False)
-        fl.addWidget(self.btn_pending, 0, Qt.AlignLeft)
-        # **輸出語言沒被遵守，要在匯出之前就看得到。**
-        # 2026-09-17 的實測：一份 output_lang=en 的 URD，Appendix 三欄整段是
-        # 中文，而畫面、統計、頁尾全部正常 —— 使用者會直接把它寄給 ESMC。
-        # 判定在 `core.translate.off_language()`（本地決定性），這裡只呈現。
-        self.lb_offlang = label("", "Faint")
-        self.lb_offlang.setWordWrap(True)
-        self.lb_offlang.setVisible(False)
-        fl.addWidget(self.lb_offlang)
-        self.btn_offlang = QPushButton(tr("查看不是目標語言的段落"))
-        self.btn_offlang.setObjectName("Pill")
-        self.btn_offlang.clicked.connect(self._show_offlang)
-        self.btn_offlang.setVisible(False)
-        fl.addWidget(self.btn_offlang, 0, Qt.AlignLeft)
-        ll.addWidget(fc)
-
-        oc, ol = card()
-        ol.addWidget(label("OPTIONS", "Overline"))
-        for key, name, desc, default in options():
-            chk = QCheckBox(name)
-            chk.setChecked(default)
-            chk.setToolTip(desc)
-            chk.stateChanged.connect(self._refresh_preview)
-            self.opts[key] = chk
-            ol.addWidget(chk)
-            # 說明縮排對齊勾選框後面的文字，讀起來才是同一則
-            d = QLabel(desc)
-            d.setWordWrap(True)
-            d.setStyleSheet("color:%s; font-size:%dpx; margin-left:%dpx;"
-                            % (T.TEXT_3, T.FS_XS, T.sp(22)))
-            ol.addWidget(d)
-        ll.addWidget(oc)
-
-        # --- 語言 ---------------------------------------------------------
-        # **翻譯是這份 URD 的視圖，不是另一份文件**（docs/設計_翻譯視圖.md）。
-        # 所以它放在匯出這裡，而不是做成「再跑一次分析」。
-        lc, lcl = card()
-        lcl.addWidget(label("LANGUAGE", "Overline"))
-        # **翻譯的範圍要寫在畫面上**（2026-09-17 使用者直接問過「翻譯是針對
-        # URD Template 還是內容，還是逐字稿？」），但**一行就夠**
-        # （2026-09-18 使用者回報太長）。
-        #
-        # 保留的是兩個必要事實：翻什麼、什麼不翻。拿掉的是理由那一句
-        # （「翻過的引文對不回逐字稿，就不能當佐證」）—— 它解釋的是我們的
-        # 設計決定，而使用者在這個當下要的是「這顆按鈕會做什麼」。
-        # 理由移到翻譯鈕的 tooltip，想知道的人查得到。
-        self.lb_scope = label(
-            tr("翻譯 URD 內容與版面標籤；逐字稿與佐證引文保留原文。"), "Faint")
-        self.lb_scope.setWordWrap(True)
-        lcl.addWidget(self.lb_scope)
-        self.lang_combo = QComboBox()
-        self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
-        lcl.addWidget(self.lang_combo)
-        self.lb_lang = label("", "Faint")
-        self.lb_lang.setWordWrap(True)
-        lcl.addWidget(self.lb_lang)
-        self.btn_translate = QPushButton(tr("翻譯"))
-        self.btn_translate.setObjectName("Pill")
-        self.btn_translate.clicked.connect(
-            lambda: self.translate_requested.emit(self._target_lang()))
-        lcl.addWidget(self.btn_translate, 0, Qt.AlignLeft)
-        ll.addWidget(lc)
+        for key, title, desc in documents():
+            block, bl = self._block(key, title, desc)
+            if key == "urd":
+                self._build_urd_body(bl)
+            elif key == "intake":
+                bl.addWidget(self._row_label(tr("格式")))
+                bl.addLayout(self._chips("intake", intake_formats(), "docx"))
+            else:
+                bl.addWidget(self._row_label(tr("格式")))
+                bl.addWidget(label(tr("Word（固定）"), "Faint"))
+            ll.addWidget(block)
 
         ll.addStretch(1)
-        self.btn = QPushButton("Export")
-        self.btn.setObjectName("Primary")
-        self.btn.clicked.connect(self._export)
-        ll.addWidget(self.btn)
-        self.status = label("", "Faint")
-        self.status.setWordWrap(True)
-        ll.addWidget(self.status)
 
         # **左欄要包捲動區**，理由與 Upload 頁一模一樣：字級調到「特大」時，
-        # FORMAT + OPTIONS 兩張卡片需要的高度會超過視窗，Qt 就把每一列
+        # 三個文件區塊需要的高度會超過視窗，Qt 就把每一列
         # 壓到 minimum 以下且不報錯。實測加上第六種格式（訪談大綱）之後，
         # 縮放 1.3 就會踩到 —— 六個格式名稱全部從 26px 被壓成 20px。
         # tools/uitest_scale.py 就是在守這件事。
@@ -232,10 +149,26 @@ class ExportPage(QWidget):
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.setFixedWidth(T.sp(320))
-        left.setFixedWidth(T.sp(320) - T.sp(14))     # 留捲軸寬度，免得橫向溢出
+        left_scroll.setFixedWidth(left_w + T.sp(14))  # 留捲軸寬度，免得橫向溢出
         left_scroll.setWidget(left)
-        lay.addWidget(left_scroll)
+
+        # **匯出鈕釘在左欄底部，不跟著捲動。** 三個文件區塊加起來比 1440x900
+        # 的視窗高，放在捲動區裡的話，主要動作要捲到底才看得到
+        # （2026-09-22 改版時截圖抓到的）。
+        left_col = QWidget()
+        lc = QVBoxLayout(left_col)
+        lc.setContentsMargins(0, 0, 0, 0)
+        lc.setSpacing(T.S2)
+        lc.addWidget(left_scroll, 1)
+        self.btn = QPushButton()
+        self.btn.setObjectName("Primary")
+        self.btn.clicked.connect(self._export)
+        lc.addWidget(self.btn)
+        self.status = label("", "Faint")
+        self.status.setWordWrap(True)
+        lc.addWidget(self.status)
+        left_col.setFixedWidth(left_w + T.sp(14))
+        lay.addWidget(left_col)
 
         # ---- 右：預覽 ----
         right, rl = card(padding=0, spacing=0)
@@ -279,17 +212,218 @@ class ExportPage(QWidget):
         rl.addWidget(self.preview, 1)
         lay.addWidget(right, 1)
 
+    # -- 文件區塊 ---------------------------------------------------------
+    def _block(self, key: str, title: str, desc: str):
+        """一份文件的區塊：勾選框＋名稱＋（說明）＋縮排的內容。
+
+        點區塊的任何地方（不是按鈕的地方）都會把右邊的預覽換成這份文件 ——
+        以前右邊只預覽得到 URD，Intake 與追問表要匯出之後才看得到長什麼樣。
+        """
+        f = ClickableFrame()
+        f.setObjectName("DocBlock")
+        f.clicked.connect(lambda k=key: self._focus(k))
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(T.S4, T.S3, T.S4, T.S4)
+        lay.setSpacing(T.S2)
+        head = QHBoxLayout(); head.setSpacing(T.S2)
+        chk = QCheckBox()
+        chk.stateChanged.connect(lambda _s, k=key: self._on_doc_toggled(k))
+        head.addWidget(chk, 0, Qt.AlignTop)
+        col = QVBoxLayout(); col.setSpacing(1)
+        n = QLabel(title)
+        n.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
+        col.addWidget(n)
+        if desc:
+            d = QLabel(desc)
+            d.setWordWrap(True)
+            d.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
+            col.addWidget(d)
+        head.addLayout(col, 1)
+        lay.addLayout(head)
+        body = QWidget(); body.setStyleSheet("background:transparent;")
+        bl = QVBoxLayout(body)
+        # 內容縮排到勾選框後面，讀起來才是「這份文件的」設定
+        bl.setContentsMargins(T.sp(26), 0, 0, 0)
+        bl.setSpacing(T.S2)
+        lay.addWidget(body)
+        self.checks[key] = chk
+        self._blocks[key] = f
+        self._bodies[key] = body
+        self._style_block(key)
+        return f, bl
+
+    def _style_block(self, key: str):
+        """正在預覽的那一塊用主色框線 —— 右邊顯示的是哪一份，要看得出來。"""
+        f = self._blocks.get(key)
+        if f is None:
+            return
+        on = key == self._pv
+        f.setStyleSheet(
+            "QFrame#DocBlock { background:%s; border:%dpx solid %s; border-radius:%dpx; }"
+            "QFrame#DocBlock QLabel { background: transparent; border: none; }"
+            % (T.SURFACE, 2 if on else 1, T.PRIMARY if on else T.BORDER, T.R_CARD))
+
+    @staticmethod
+    def _row_label(text: str) -> QLabel:
+        lb = QLabel(text)
+        lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_XS, T.TEXT_2))
+        return lb
+
+    def _chips(self, doc_key: str, fmts, default: str) -> QGridLayout:
+        """可複選的格式標籤。每列三個；至少要留一個（見 `_on_fmt_toggled`）。"""
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(T.S1)
+        grid.setVerticalSpacing(T.S1)
+        self.fmt[doc_key] = {}
+        for i, (k, name, tip) in enumerate(fmts):
+            b = QPushButton(name)
+            b.setToolTip(tip)
+            b.setObjectName("Pill")
+            b.setCheckable(True)
+            b.setChecked(k == default)
+            b.toggled.connect(lambda on, d=doc_key, kk=k: self._on_fmt_toggled(d, kk, on))
+            self.fmt[doc_key][k] = b
+            grid.addWidget(b, i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        return grid
+
+    def _build_urd_body(self, bl):
+        bl.addWidget(self._row_label(tr("格式")))
+        bl.addLayout(self._chips("urd", formats(), "docx"))
+
+        bl.addWidget(spacer(T.S1))
+        bl.addWidget(self._row_label(tr("內容")))
+        for key, name, desc, default in options():
+            chk = QCheckBox(name)
+            chk.setChecked(default)
+            chk.setToolTip(desc)
+            chk.stateChanged.connect(self._refresh_preview)
+            self.opts[key] = chk
+            bl.addWidget(chk)
+            # **說明另起一個會換行的標籤**，不要塞進 QCheckBox 的文字裡 ——
+            # QCheckBox 不會換行也不會截斷，放不下就直接被切掉。
+            d = QLabel(desc)
+            d.setWordWrap(True)
+            d.setStyleSheet("color:%s; font-size:%dpx; margin-left:%dpx;"
+                            % (T.TEXT_3, T.FS_XS, T.sp(22)))
+            bl.addWidget(d)
+
+        # --- 語言 ---------------------------------------------------------
+        # **翻譯是這份 URD 的視圖，不是另一份文件**（docs/設計_翻譯視圖.md），
+        # 而且只作用在 URD —— 所以收進 URD 的區塊。範圍寫在畫面上、一行就夠
+        # （2026-09-17 使用者問過翻的是什麼；2026-09-18 回報太長），
+        # 理由在翻譯鈕的 tooltip。
+        bl.addWidget(spacer(T.S1))
+        bl.addWidget(self._row_label(tr("語言")))
+        self.lb_scope = label(
+            tr("翻譯 URD 內容與版面標籤；逐字稿與佐證引文保留原文。"), "Faint")
+        self.lb_scope.setWordWrap(True)
+        bl.addWidget(self.lb_scope)
+        self.lang_combo = QComboBox()
+        self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
+        bl.addWidget(self.lang_combo)
+        self.lb_lang = label("", "Faint")
+        self.lb_lang.setWordWrap(True)
+        bl.addWidget(self.lb_lang)
+        self.btn_translate = QPushButton(tr("翻譯"))
+        self.btn_translate.setObjectName("Pill")
+        self.btn_translate.clicked.connect(
+            lambda: self.translate_requested.emit(self._target_lang()))
+        bl.addWidget(self.btn_translate, 0, Qt.AlignLeft)
+
+        # --- 複核與語言守門 ------------------------------------------------
+        # 只針對「真正需要複核」的內容給守門，不是逼使用者對整份文件逐格
+        # 點頭（見 core.completeness.confirmation_needed_stats）。
+        bl.addWidget(spacer(T.S1))
+        self.lb_confirm = label("", "Faint")
+        self.lb_confirm.setWordWrap(True)
+        bl.addWidget(self.lb_confirm)
+        # **「是哪幾項」要按得到，不能只放在 tooltip 裡**（2026-09-04 回報兩次；
+        # hover 才看得到 ＝ 等於沒有）。
+        self.btn_pending = QPushButton(tr("查看待複核清單"))
+        self.btn_pending.setObjectName("Pill")
+        self.btn_pending.clicked.connect(self._show_pending)
+        self.btn_pending.setVisible(False)
+        bl.addWidget(self.btn_pending, 0, Qt.AlignLeft)
+        # **輸出語言沒被遵守，要在匯出之前就看得到**（2026-09-17 實測：
+        # output_lang=en 的 URD，Appendix 整段是中文，畫面卻一切正常）。
+        self.lb_offlang = label("", "Faint")
+        self.lb_offlang.setWordWrap(True)
+        self.lb_offlang.setVisible(False)
+        bl.addWidget(self.lb_offlang)
+        self.btn_offlang = QPushButton(tr("查看不是目標語言的段落"))
+        self.btn_offlang.setObjectName("Pill")
+        self.btn_offlang.clicked.connect(self._show_offlang)
+        self.btn_offlang.setVisible(False)
+        bl.addWidget(self.btn_offlang, 0, Qt.AlignLeft)
+
+    # -- 互動 -------------------------------------------------------------
+    def _focus(self, key: str):
+        if key not in self._blocks or self._blocks[key].isHidden():
+            return
+        self._pv = key
+        for k in self._blocks:
+            self._style_block(k)
+        self._refresh_preview_tag()
+        self._refresh_preview()
+
+    def _on_doc_toggled(self, key: str):
+        body = self._bodies.get(key)
+        if body is not None:
+            body.setEnabled(self.checks[key].isChecked())
+        if self.checks[key].isChecked():
+            self._focus(key)
+        self._refresh_btn()
+
+    def _on_fmt_toggled(self, doc_key: str, fmt_key: str, on: bool):
+        chips = self.fmt.get(doc_key, {})
+        # **至少留一個格式。** 勾了文件卻一個格式都沒有，按下匯出什麼都
+        # 不會發生 —— 那跟以前「勾了交接註記卻沒勾 Markdown」是同一種靜默。
+        if not on and not any(b.isChecked() for b in chips.values()):
+            chips[fmt_key].setChecked(True)
+            return
+        if doc_key == "urd":
+            self._sync_options()
+        self._refresh_btn()
+
+    def _sync_options(self):
+        """PRD 交接註記只在 Markdown 裡，沒勾 Markdown 就變灰。"""
+        h = self.opts.get("handoff")
+        md = self.fmt.get("urd", {}).get("md")
+        if h is not None and md is not None:
+            h.setEnabled(md.isChecked())
+
+    def _selected(self, doc_key: str) -> list:
+        """這份文件要輸出的格式；沒勾文件或區塊被藏起來時是空的。"""
+        chk = self.checks.get(doc_key)
+        blk = self._blocks.get(doc_key)
+        if chk is None or not chk.isChecked() or (blk is not None and blk.isHidden()):
+            return []
+        if doc_key == "qa":
+            return ["docx"]
+        return [k for k, b in self.fmt.get(doc_key, {}).items() if b.isChecked()]
+
+    def file_count(self) -> int:
+        return sum(len(self._selected(k)) for k in self.checks)
+
     # ------------------------------------------------------------------
     def set_project(self, project: Project):
         self.project = project
-        # 這次沒有產出 Intake Form 就把那個選項整個藏起來（連同它的說明）。
-        # 勾了也不會有東西的選項，使用者只會判定成「功能壞了」。
+        # 這次沒有產出 Intake Form 就把整個區塊藏起來 —— 勾了也不會有東西的
+        # 選項，使用者只會判定成「功能壞了」。有產出就**預設勾起來**：
+        # 勾了「同時產出 Intake Form」的人，這一趟要交出去的就是它。
         has_intake = getattr(project, "intake", None) is not None if project else False
-        row = self._fmt_rows.get("intake")
-        if row is not None:
-            row.setVisible(has_intake)
-            if not has_intake:
-                self.checks["intake"].setChecked(False)
+        self._blocks["intake"].setVisible(has_intake)
+        self.checks["intake"].setChecked(has_intake)
+        if not self.checks["urd"].isChecked() and not self.checks["qa"].isChecked():
+            self.checks["urd"].setChecked(True)
+        self._pv = "intake" if has_intake else "urd"
+        for k in self._blocks:
+            self._style_block(k)
+        for k, chk in self.checks.items():
+            self._bodies[k].setEnabled(chk.isChecked())
+        self._sync_options()
         self.refresh_languages()
         self._refresh_preview()
         self._refresh_btn()
@@ -302,6 +436,7 @@ class ExportPage(QWidget):
             # 六個格式裡找出哪一個才是他真正該拿的 —— 那是我們的判斷，
             # 不該推給他。其他格式維持原本的預設，他仍然拿得到草稿。
             self.checks["qa"].setChecked(True)
+            self._focus("qa")
             self.status.setText(
                 tr("本次沒有訪談逐字稿：URD 只是草稿，"
                    "真正可以帶去用的是已勾選的「追問表」。"))
@@ -567,7 +702,8 @@ class ExportPage(QWidget):
         沒有任何東西指回那顆可以切回來的下拉。
         """
         base = tr("樣式為簡化版，實際輸出以瀏覽器為準")
-        if not self.project:
+        if not self.project or self._pv != "urd":
+            # 翻譯只作用在 URD；預覽別份文件時講「正在看哪一版」只會誤導。
             self.pv_tag.setText(base)
             return
         if self.lang:
@@ -588,13 +724,22 @@ class ExportPage(QWidget):
                 "with_appendix": self.opts["appendix"].isChecked()}
 
     def _refresh_btn(self):
-        self.btn.setEnabled(bool(self.project) and any(c.isChecked() for c in self.checks.values()))
+        n = self.file_count() if self.project else 0
+        # 按鈕寫出會產生幾個檔案：勾完就知道會拿到什麼，不用猜。
+        self.btn.setText(tr("匯出 %d 個檔案") % n if n else tr("請勾選要匯出的文件"))
+        self.btn.setEnabled(bool(self.project) and n > 0)
         self.btn_browser.setEnabled(bool(self.project))
 
     def _refresh_preview(self):
         if not self.project:
             return
-        self.preview.setHtml(render.to_qt_preview(self._doc(), **self._kw()))
+        if self._pv == "intake" and getattr(self.project, "intake", None) is not None:
+            from export import intake_render
+            self.preview.setHtml(intake_render.to_qt_preview(self.project.intake))
+        elif self._pv == "qa":
+            self.preview.setHtml(_qa_preview_html(self._doc()))
+        else:
+            self.preview.setHtml(render.to_qt_preview(self._doc(), **self._kw()))
 
     def _open_in_browser(self):
         """inline 預覽只有 Qt rich-text 子集的樣式；要看真正的輸出就交給瀏覽器。
@@ -607,7 +752,14 @@ class ExportPage(QWidget):
         path = os.path.join(workspace_dir(),
                             "preview_%s.html" % self.project.doc.meta.urd_id)
         try:
-            _write(path, render.to_html(self._doc(), **self._kw()))
+            if self._pv == "intake" and getattr(self.project, "intake", None) is not None:
+                from export import intake_render
+                html = intake_render.to_html(self.project.intake)
+            elif self._pv == "qa":
+                html = _qa_preview_html(self._doc())
+            else:
+                html = render.to_html(self._doc(), **self._kw())
+            _write(path, html)
         except OSError as e:
             QMessageBox.warning(self, tr("無法產生預覽"), str(e))
             return
@@ -677,31 +829,32 @@ class ExportPage(QWidget):
         base = readable_stem(doc.meta)
         written = []
         try:
-            if self.checks["html"].isChecked():
+            urd = self._selected("urd")
+            if "html" in urd:
                 p = os.path.join(d, base + ".html")
                 _write(p, render.to_html(doc, **self._kw()))
                 written.append(p)
-            if self.checks["md"].isChecked():
+            if "md" in urd:
                 p = os.path.join(d, base + ".md")
                 _write(p, render.to_markdown(
                     doc, with_handoff=self.opts["handoff"].isChecked(),
                     solution=getattr(self.project, "solution", None), **self._kw()))
                 written.append(p)
-            if self.checks["qa"].isChecked():
-                written.append(docx_writer.write_qa_sheet(
-                    doc, os.path.join(d, base + "_追問表.docx")))
-            if self.checks["json"].isChecked():
+            if "json" in urd:
                 p = os.path.join(d, base + ".json")
                 _write(p, doc.to_json())
                 written.append(p)
-            if self.checks["docx"].isChecked():
+            if "docx" in urd:
                 written.append(docx_writer.write(
                     doc, os.path.join(d, base + ".docx"), **self._kw()))
-            if self.checks["pdf"].isChecked():
+            if "pdf" in urd:
                 written.append(pdf_writer.write(
                     doc, os.path.join(d, base + ".pdf"), **self._kw()))
-            if self.checks["intake"].isChecked():
-                written += self._export_intake(d, base)
+            if self._selected("qa"):
+                written.append(docx_writer.write_qa_sheet(
+                    doc, os.path.join(d, base + "_追問表.docx")))
+            if self._selected("intake"):
+                written += self._export_intake(d, base, self._selected("intake"))
         except Exception as e:                                  # noqa: BLE001
             # 已成功的檔案要保留並告知，不要讓使用者以為整批都失敗
             QMessageBox.warning(
@@ -711,12 +864,10 @@ class ExportPage(QWidget):
             return
         self.status.setText(tr("已輸出 %d 個檔案至 %s") % (len(written), d))
 
-    def _export_intake(self, d: str, base: str) -> list:
-        """Intake Form 的檔案。**跟著使用者已經勾選的文件格式走。**
+    def _export_intake(self, d: str, base: str, fmts: list) -> list:
+        """Intake Form 的檔案，**照它自己那一組格式**（2026-09-22 起）。
 
-        一個文件格式都沒勾（例如只勾了 JSON）時出 Word：這份單子的用途是
-        送進 IT 的收件流程，那裡要的是可列印、可轉寄的東西，
-        而 `.json` 不是 —— 空手而回比給一個預設格式更糟。
+        以前是跟著 URD 勾的格式走：要 Intake 出 PDF，URD 也得跟著出一份。
         """
         from export import intake_render
         form = getattr(self.project, "intake", None)
@@ -724,9 +875,7 @@ class ExportPage(QWidget):
             return []
         stem = os.path.join(d, base + "_IntakeForm")
         out = []
-        want = {k: self.checks[k].isChecked() for k in ("html", "md", "docx", "pdf")}
-        if not any(want.values()):
-            want["docx"] = True
+        want = {k: (k in fmts) for k in ("html", "md", "docx", "pdf")}
         if want["html"]:
             p = stem + ".html"
             _write(p, intake_render.to_html(form))
@@ -755,6 +904,31 @@ class ExportPage(QWidget):
         if p:
             docx_writer.write_qa_sheet(self._doc(), p)
             self.status.setText(tr("追問表已輸出：%s") % p)
+
+
+def _qa_preview_html(doc: URDDocument) -> str:
+    """追問表的預覽。**題目來自 `render.qa_sheet_groups()`**，跟 Word 版是
+    同一份 —— 預覽與檔案各自組一次的話，遲早一邊多一題。"""
+    from export.render import LBL, qa_sheet_groups
+    esc = lambda x: (str(x or "").replace("&", "&amp;").replace("<", "&lt;")
+                     .replace(">", "&gt;"))
+    cols = [LBL(doc, k) for k in ("qa_col_id", "qa_col_question", "qa_col_target",
+                                  "qa_col_answer", "qa_col_respondent")]
+    out = ["<h2>%s</h2>" % esc(LBL(doc, "qa_title")),
+           "<p style='color:%s'>%s</p>" % (T.TEXT_3, esc(LBL(doc, "qa_hint")))]
+    groups = qa_sheet_groups(doc)
+    if not groups:
+        out.append("<p><i>%s</i></p>" % esc(LBL(doc, "qa_no_gaps")))
+    for aspect, rows in groups:
+        out.append("<h3>%s</h3>" % esc(aspect))
+        out.append("<table width='100%%' cellspacing='0' cellpadding='6' "
+                   "style='border-collapse:collapse' border='1'>")
+        out.append("<tr>%s</tr>" % "".join(
+            "<th align='left' bgcolor='%s'>%s</th>" % (T.BG, esc(c)) for c in cols))
+        for r in rows:
+            out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % esc(c) for c in r))
+        out.append("</table>")
+    return "".join(out)
 
 
 def _write(path: str, text: str):

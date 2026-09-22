@@ -85,20 +85,28 @@ def test_no_dead_buttons(win, app):
 
     `QObject.receivers(signal)` 回傳接收者數量。0 就代表這顆按鈕是裝飾品。
     走遍四個章節與需求細節，因為卡片是切章節時才建的。
+
+    **可勾選的按鈕接 `toggled` 也算接線**（2026-09-22，Export 頁的格式標籤）：
+    它們要在程式設定勾選時也觸發（「至少留一個格式」靠這個），所以接的是
+    `toggled` 而不是 `clicked`。兩個都沒接的照樣算裝飾品。
     """
     print("\n[沒有裝飾用的按鈕]")
     from core.schema import SECTIONS
+
+    def wired(b):
+        return (b.receivers(b.clicked) > 0
+                or (b.isCheckable() and b.receivers(b.toggled) > 0))
     dead = []
     for spec in SECTIONS:
         win.tab_urd.show_section(spec.key)
         app.processEvents()
         for b in win.tab_urd.findChildren(QPushButton):
-            if b.receivers(b.clicked) == 0:
+            if not wired(b):
                 dead.append("%s / %r" % (spec.key, b.text()))
     for page in (win.tab_analysis, win.tab_export, win.tab_transcript,
                  win.processing, win.upload):
         for b in page.findChildren(QPushButton):
-            if b.receivers(b.clicked) == 0:
+            if not wired(b):
                 dead.append("%s / %r" % (type(page).__name__, b.text()))
     check(not dead, "每一顆按鈕都有接線", "沒接線的：%s" % "、".join(dead[:6]))
 
@@ -999,6 +1007,41 @@ def test_export_defaults(win):
     check(not on, "三個選項預設都不勾", "被勾起來的：%s" % on)
 
 
+def test_export_documents(win):
+    """Export 頁的主軸是**文件**，格式是每份文件自己的屬性（2026-09-22）。
+
+    以前 FORMAT 那張清單混了 URD 的五種格式與追問表、Intake Form 兩份獨立
+    文件，於是它們放在哪裡都不對；PRD 交接註記勾了卻沒勾 Markdown 時什麼都
+    不會發生；按鈕只寫「Export」，勾完不知道會拿到幾個檔案。
+    """
+    print("\n[Export：先選文件，再選格式]")
+    from export.render import LBL
+    ex = win.tab_export
+    check(ex.checks["urd"].isChecked(), "URD 預設勾起來")
+    check([k for k, b in ex.fmt["urd"].items() if b.isChecked()] == ["docx"],
+          "URD 預設只出 DOCX")
+    check(not ex.checks["qa"].isChecked(), "有訪談時追問表預設不勾")
+    check(not ex.opts["handoff"].isEnabled(),
+          "**沒勾 Markdown 時 PRD 交接註記是灰的**（以前勾了也不會有任何效果）")
+    ex.fmt["urd"]["md"].setChecked(True)
+    check(ex.opts["handoff"].isEnabled(), "勾了 Markdown 就選得到")
+    check(ex.file_count() == 2 and "2" in ex.btn.text(),
+          "按鈕寫出會產生幾個檔案", ex.btn.text())
+    ex.fmt["urd"]["md"].setChecked(False)
+    ex.fmt["urd"]["docx"].setChecked(False)
+    check(ex.fmt["urd"]["docx"].isChecked(),
+          "最後一個格式取消不掉（勾了文件卻零個檔案，按下去什麼都不會發生）")
+    ex.checks["qa"].setChecked(True)
+    check(ex._pv == "qa" and LBL(ex.project.doc, "qa_title") in ex.preview.toPlainText(),
+          "勾了追問表，右邊預覽就換成追問表", ex._pv)
+    check(ex.file_count() == 2, "追問表只有 Word 一種，算一個檔案", str(ex.file_count()))
+    ex.checks["urd"].setChecked(False)
+    ex.checks["qa"].setChecked(False)
+    check(not ex.btn.isEnabled(), "什麼都沒勾時匯出鈕停用", ex.btn.text())
+    ex.checks["urd"].setChecked(True)
+    ex._focus("urd")
+
+
 def test_processing_reset_restores_everything(app):
     """**Processing 頁的兩個終態之後，`reset()` 必須逐項回到初始值。**
 
@@ -1165,6 +1208,7 @@ def main() -> int:
     test_role_label(win, app)
     test_panel_labels(win)
     test_export_defaults(win)
+    test_export_documents(win)
     test_processing_reset_restores_everything(app)
     test_cancel_message_is_translatable(app)
     test_filename(project)
