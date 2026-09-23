@@ -171,6 +171,68 @@ def test_readonly_resources():
           "資源目錄找得到提示詞", P.resource_dir())
 
 
+def test_project_folder():
+    """**每個專案一個資料夾，名字取自逐字稿。**
+
+    2026-09-23 使用者要求：`.urdproj` 與匯出檔散在同一層，他分不出哪一份
+    屬於哪一個案子。每案一個資料夾之後，「存哪裡」不再是每次要回答的問題
+    —— 存放位置的設定因此從右上角選單降級成 Export 頁的一行說明。
+
+    這條檢查守的是那個前提：資料夾名稱要對、存檔要真的落在裡面、
+    使用者另存到別處之後匯出要跟著他走（不可以又跳回預設位置）。
+    """
+    import shutil
+    import tempfile
+    from core import project as P
+    from core import settings
+    from core.schema import Meta, Source, URDDocument
+
+    print("\n[每個專案一個資料夾]")
+    tmp = tempfile.mkdtemp(prefix="urd_folder_")
+    old = settings.get("workspace_dir", "")
+    try:
+        settings.set_value("workspace_dir", tmp)
+
+        doc = URDDocument.blank(Meta(title="SSP 提名", date="2026-09-22"))
+        doc.sources = [Source(id="T1", kind="interview",
+                              title="transcript (2).docx · 訪談逐字稿")]
+        check(P.folder_name(doc) == "transcript_(2)",
+              "資料夾名稱取自逐字稿檔名（去掉副檔名與來源說明）",
+              P.folder_name(doc))
+
+        folder = P.project_folder(doc)
+        check(os.path.isdir(folder) and os.path.dirname(folder) == tmp,
+              "資料夾建在存放位置底下", folder)
+        check(P.project_folder(doc) == folder,
+              "**同一份逐字稿重跑沿用同一個資料夾**（不加 _2，否則上一次的產出就找不到了）")
+
+        proj = P.Project(doc=doc)
+        path = proj.save()
+        check(os.path.dirname(os.path.abspath(path)) == folder,
+              ".urdproj 存進那個資料夾", path)
+        check(proj.folder() == folder, "Project.folder() 指向同一個地方")
+
+        # 使用者自己另存到別處之後，匯出要跟著檔案走
+        other = os.path.join(tmp, "另一個位置")
+        os.makedirs(other, exist_ok=True)
+        proj.save(os.path.join(other, "手動命名.urdproj"))
+        check(os.path.normpath(proj.folder()) == os.path.normpath(other),
+              "**另存到別處之後，folder() 跟著檔案走**，不會跳回預設位置",
+              proj.folder())
+
+        # 只有附件、沒有訪談時也要有名字
+        doc2 = URDDocument.blank(Meta(title="只有 SOP"))
+        doc2.sources = [Source(id="D1", kind="document", title="sample_sop.md")]
+        check(P.folder_name(doc2) == "sample_sop",
+              "沒有訪談時退回第一份來源的檔名", P.folder_name(doc2))
+        doc3 = URDDocument.blank(Meta(title="連來源都沒有"))
+        check(P.folder_name(doc3), "連來源都沒有時仍然給得出名字",
+              P.folder_name(doc3))
+    finally:
+        settings.set_value("workspace_dir", old)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     test_defaults()
     test_credentials_never_move()
@@ -178,6 +240,7 @@ def main() -> int:
     test_config_next_to_exe()
     test_migration()
     test_readonly_resources()
+    test_project_folder()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

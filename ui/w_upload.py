@@ -352,6 +352,11 @@ class UploadPage(QWidget):
         bl.addWidget(hline())
         bl.addWidget(spacer(T.S1))
 
+        # 資料夾名稱獨立一行：估算那一行已經有四段資訊，再塞就沒有人會讀。
+        self.folder_hint = label("", "Faint")
+        self.folder_hint.setWordWrap(True)
+        bl.addWidget(self.folder_hint)
+
         foot = QHBoxLayout()
         foot.setSpacing(T.S3)
         self.estimate = label(tr("尚未選擇逐字稿"), "Faint")
@@ -438,11 +443,21 @@ class UploadPage(QWidget):
         """
         if not self.transcripts:
             self.estimate.setText(tr("尚未選擇逐字稿"))
+            self.folder_hint.setText("")
             return
         ests = [tscript.estimate(d) for d, _p in self.transcripts]
         gl = Glossary.load(os.path.join(user_config_dir(), "glossary.json"),
                            resource_path("config", "glossary.json"))
         n_terms = sum(len(r.get("wrong", [])) for r in gl.rules)
+        # 按下去之前就讓他知道會建立哪個資料夾。純說明、沒有控制項 ——
+        # 位置的設定只有一個入口（Export 頁），這裡放第二個就是兩份真相。
+        first = self.transcripts[0][1] if self.transcripts else ""
+        if first:
+            from core.project import safe_filename
+            name = safe_filename(os.path.splitext(os.path.basename(first))[0])
+            self.folder_hint.setText(tr("會建立資料夾：%s") % name)
+        else:
+            self.folder_hint.setText("")
         self.estimate.setText(
             tr("預估 %d 段　·　約 %d 次 AI 呼叫　·　%d–%d 分鐘　·　詞表 %d 詞")
             % (sum(e["chunks"] for e in ests),

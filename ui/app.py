@@ -230,6 +230,7 @@ class MainWindow(QMainWindow):
         self.tab_transcript = TranscriptTab()
         self.tab_export = ExportPage()
         self.tab_export.translate_requested.connect(self.start_translate)
+        self.tab_export.change_location.connect(self.choose_workspace)
         # URD 放第一格。分頁順序是一種宣告：第一格放什麼，等於告訴使用者
         # 這個工具是做什麼的。AI Analysis 在第一格，它讀起來像評分器；
         # URD 在第一格，才是這個工具真正在賣的東西 —— 一份可追溯的文件（§11.1）。
@@ -588,18 +589,27 @@ class MainWindow(QMainWindow):
                 menu.addAction(act)
 
         menu.addSeparator()
-        menu.addSection(tr("檔案位置"))
-        act = QAction(tr("專案檔存放位置…"), self)
-        act.triggered.connect(self._choose_workspace)
+        # **只有一顆。** 以前這裡有兩項（設定存放位置、開啟資料夾），而且
+        # 「產出資料夾」開的其實是專案檔的位置 —— 匯出的 PDF 不一定在那裡。
+        # 每個專案有了自己的資料夾之後，「存哪裡」不再是每次要回答的問題，
+        # 根位置的設定因此降級到 Export 頁那一行說明後面（一個入口就好）。
+        act = QAction(tr("開啟專案資料夾"), self)
+        act.triggered.connect(lambda: self._reveal(self._project_folder()))
         menu.addAction(act)
-        act2 = QAction(tr("開啟產出資料夾"), self)
-        act2.triggered.connect(lambda: self._reveal(workspace_dir()))
-        menu.addAction(act2)
 
         menu.exec_(self.top.btn_scale.mapToGlobal(
             self.top.btn_scale.rect().bottomLeft()))
 
-    def _choose_workspace(self):
+    def _project_folder(self) -> str:
+        """目前這份專案的資料夾；還沒有專案就開根目錄。"""
+        if self.project is not None:
+            try:
+                return self.project.folder()
+            except Exception:                                  # noqa: BLE001
+                pass
+        return workspace_dir()
+
+    def choose_workspace(self):
         """讓使用者自己決定 `.urdproj` 放哪裡。
 
         **只有專案檔開放選位置。** 它是使用者要拿去開、去寄的東西；
@@ -617,6 +627,12 @@ class MainWindow(QMainWindow):
                                 tr("這個資料夾寫不進去，位置沒有變更：\n%s") % d)
             return
         settings.set_value("workspace_dir", d)
+        # 改完要立刻反映在 Export 頁那一行，否則使用者剛按完「變更…」，
+        # 畫面卻還寫著舊位置 —— 他會以為沒有生效（這個專案吃過三次虧）。
+        try:
+            self.tab_export._sync_location()
+        except Exception:                                      # noqa: BLE001
+            pass
         QMessageBox.information(
             self, tr("已變更"),
             tr("之後的專案檔會存到：\n%s\n\n"

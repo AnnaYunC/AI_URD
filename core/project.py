@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Dict, List, Optional
 
-from .schema import URDDocument
+from .schema import SRC_KIND_INTERVIEW, URDDocument
 from .transcript import TranscriptDoc
 
 if TYPE_CHECKING:                                  # pragma: no cover
@@ -520,6 +520,49 @@ def readable_stem(meta) -> str:
     return "URD_%s_%s" % (date, name)
 
 
+def folder_name(doc) -> str:
+    """這份 URD 的資料夾名稱：**取自逐字稿的檔名**。
+
+    使用者的心智模型是「這個案子的資料夾」，不是「所有專案檔擺在一起」。
+    名字用逐字稿檔名而不是 URD 標題，理由是他上傳的那個檔案是他自己命名、
+    自己認得的東西；標題可能還沒填，或事後被改掉。
+
+    沒有訪談（只有參考附件）時退回第一份來源，再退回 URD 標題。
+    """
+    title = ""
+    for src in (getattr(doc, "sources", None) or []):
+        if getattr(src, "kind", "") == SRC_KIND_INTERVIEW and src.title:
+            title = src.title
+            break
+    if not title:
+        for src in (getattr(doc, "sources", None) or []):
+            if src.title:
+                title = src.title
+                break
+    if not title:
+        title = getattr(getattr(doc, "meta", None), "title", "") or ""
+    # 來源標題可能是「transcript (2).docx · 訪談逐字稿」這種帶說明的字串
+    title = str(title).split("·")[0].strip()
+    stem = os.path.splitext(title)[0]
+    return safe_filename(stem) or "URD"
+
+
+def project_folder(doc, create: bool = True) -> str:
+    """這份 URD 專屬的資料夾。`.urdproj` 與六種匯出都落在裡面。
+
+    **同名就沿用，不加 `_2`。** 同一份逐字稿重跑一次是同一個案子，
+    檔案本身有 `unique_path()` 擋覆蓋，資料夾再分身只會讓使用者找不到
+    上一次的產出。
+    """
+    path = os.path.join(workspace_dir(), folder_name(doc))
+    if create:
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError:
+            return workspace_dir()                 # 建不起來就退回根目錄
+    return path
+
+
 def unique_path(path: str) -> str:
     """檔名已存在就加 `_2`、`_3`。
 
@@ -613,9 +656,16 @@ class Project:
         """
         return readable_stem(self.doc.meta) + PROJECT_EXT
 
+    def folder(self) -> str:
+        """這份專案的資料夾。已經存過檔就用檔案所在的位置 ——
+        使用者自己另存到別的地方之後，匯出不該又跑回預設位置去。"""
+        if self.path:
+            return os.path.dirname(os.path.abspath(self.path))
+        return project_folder(self.doc)
+
     def save(self, path: Optional[str] = None) -> str:
         path = path or self.path or unique_path(
-            os.path.join(workspace_dir(), self.default_filename()))
+            os.path.join(project_folder(self.doc), self.default_filename()))
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)

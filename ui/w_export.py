@@ -95,6 +95,9 @@ class ExportPage(QWidget):
     # 翻譯要開瀏覽器呼叫 AI，必須跑在自己的 QThread 上（鐵則 2），
     # 而執行緒是 MainWindow 在管的 —— 這裡只發出請求。
     translate_requested = pyqtSignal(str)
+    # 存放位置的設定入口在這一頁（見 `loc_label` 旁邊那一行的理由），
+    # 但真正改設定的邏輯在 MainWindow —— 這裡只發出請求。
+    change_location = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -164,6 +167,22 @@ class ExportPage(QWidget):
         self.btn.setObjectName("Primary")
         self.btn.clicked.connect(self._export)
         lc.addWidget(self.btn)
+        # **「檔案會存到哪」只在這一刻有人在意。**
+        # 所以根位置的設定入口放在這裡，而不是右上角的選單裡：它是一次性
+        # 設定，不值得佔用每次都要看的畫面，但「檔案跑去哪了」這個疑問
+        # 正好在按下匯出的前後發生（§UX：just-in-time）。
+        # 整個程式只有這一個入口 —— 兩個地方改同一件事就是兩份真相。
+        loc = QHBoxLayout(); loc.setContentsMargins(0, 0, 0, 0); loc.setSpacing(T.S2)
+        self.loc_label = label("", "Faint")
+        self.loc_label.setWordWrap(True)
+        loc.addWidget(self.loc_label, 1)
+        self.btn_loc = QPushButton(tr("變更…"))
+        self.btn_loc.setObjectName("Ghost")
+        self.btn_loc.setCursor(Qt.PointingHandCursor)
+        self.btn_loc.clicked.connect(self.change_location.emit)
+        loc.addWidget(self.btn_loc)
+        lc.addLayout(loc)
+
         self.status = label("", "Faint")
         self.status.setWordWrap(True)
         lc.addWidget(self.status)
@@ -196,7 +215,7 @@ class ExportPage(QWidget):
         # `%LOCALAPPDATA%\URD Studio\`（鐵則 8：可寫資料不放程式旁邊），
         # 但使用者只會去程式目錄找 —— 2026-09-02 回報「沒有 runs 資料夾」，
         # 其實它一直都在，只是在一個沒人會去翻的地方。
-        self.btn_files = QPushButton(tr("開啟資料夾"))
+        self.btn_files = QPushButton(tr("開啟執行紀錄"))
         self.btn_files.setObjectName("Pill")
         self.btn_files.setToolTip(
             tr("開啟存放專案檔與執行紀錄（runs）的資料夾。\n"
@@ -444,6 +463,22 @@ class ExportPage(QWidget):
             self.status.setText("")
         self.refresh_confirmation()
         self.refresh_offlang()
+        self._sync_location()
+
+
+    def _sync_location(self):
+        """畫面上寫清楚檔案會落在哪個資料夾。**只寫資料夾名稱，不寫完整路徑**
+        —— 完整路徑很長、會把左欄撐爆，而使用者要確認的是「是不是這個案子」。
+        完整路徑放 tooltip，選單的「開啟專案資料夾」則直接帶他過去。"""
+        if not hasattr(self, "loc_label"):
+            return
+        try:
+            folder = self.project.folder() if self.project else workspace_dir()
+        except Exception:                                      # noqa: BLE001
+            folder = workspace_dir()
+        self.loc_label.setText(tr("檔案會存到資料夾：%s") % os.path.basename(folder))
+        self.loc_label.setToolTip(folder)
+        self.btn_loc.setToolTip(tr("變更所有專案資料夾的存放位置（一次設定，之後沿用）"))
 
     def refresh_confirmation(self):
         """更新「需要複核的內容確認了多少」——每次進這頁或文件有異動都要重算，
@@ -817,7 +852,9 @@ class ExportPage(QWidget):
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
                 if r != QMessageBox.Yes:
                     return
-        d = QFileDialog.getExistingDirectory(self, tr("選擇輸出資料夾"), workspace_dir())
+        d = QFileDialog.getExistingDirectory(
+            self, tr("選擇輸出資料夾"),
+            self.project.folder() if self.project else workspace_dir())
         if not d:
             return
         doc: URDDocument = self._doc()
@@ -898,7 +935,7 @@ class ExportPage(QWidget):
             return
         p, _ = QFileDialog.getSaveFileName(
             self, tr("匯出追問表"),
-            os.path.join(workspace_dir(),
+            os.path.join(self.project.folder(),
                         "%s_追問表.docx" % readable_stem(self.project.doc.meta)),
             "Word (*.docx)")
         if p:

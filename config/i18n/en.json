@@ -152,7 +152,6 @@
   "完成": "Done",
   "完成編輯": "Finish editing",
   "將逐字稿拖曳至此，或點擊選擇檔案": "Drop a transcript here, or click to choose a file",
-  "專案檔存放位置…": "Project file location…",
   "專案背景、目的與可衡量的商業目標": "Project background, purpose and measurable business goals",
   "尋找": "Find",
   "導入後期望的流程樣貌": "How the process should look once this is in place",
@@ -240,7 +239,6 @@
   "標題（選填）": "Title (optional)",
   "樣式為簡化版，實際輸出以瀏覽器為準": "Simplified preview. Open in a browser to see the real output.",
   "機器可讀，供下游程式使用": "Machine readable, for downstream tools",
-  "檔案位置": "File locations",
   "檔案內容為空或無法解析": "The file is empty or could not be parsed",
   "正在預覽：%s": "Previewing: %s",
   "歸不了類": "Unclassified",
@@ -394,8 +392,6 @@
   "開啟執行紀錄": "Open run log",
   "開啟存放專案檔與執行紀錄（runs）的資料夾。\n那些檔案不在程式目錄，而在你的個人資料夾底下。": "Open the folder holding project files and run logs.\nThey sit next to the program.",
   "開啟所在資料夾": "Open containing folder",
-  "開啟產出資料夾": "Open output folder",
-  "開啟資料夾": "Open folder",
   "開始：%s": "Started: %s",
   "關閉": "Close",
   "隱藏佐證": "Hide evidence",
@@ -416,5 +412,10 @@
   "（已遮罩 %d 處）": "(%d items masked)",
   "（未填）": "(not set)",
   "（未選擇）": "(none selected)",
-  "＋ 新增列": "+ Add row"
+  "＋ 新增列": "+ Add row",
+  "開啟專案資料夾": "Open project folder",
+  "檔案會存到資料夾：%s": "Files are saved to folder: %s",
+  "變更…": "Change…",
+  "變更所有專案資料夾的存放位置（一次設定，之後沿用）": "Change where all project folders are kept (set once, reused afterwards)",
+  "會建立資料夾：%s": "Folder to be created: %s"
 }
