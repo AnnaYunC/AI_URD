@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
@@ -192,6 +193,60 @@ HOTSPOT_DY = 18                      # 圖示中心與列中心的容許垂直�
 # 上一版就是這樣把確認鍵點到 x=34。動作鈕一定聚在右端。
 HOTSPOT_ZONE = 0.6
 HOTSPOT_CLUSTER = 10                 # 這個距離內視為同一顆（button 與它裡面的 svg）
+
+
+def _norm_input(s: str) -> str:
+    """比對用的正規化：空白一律收斂。
+
+    rich text 編輯器會把換行換成 `<br>`、把連續空白吃掉、偶爾插入
+    零寬字元 —— 要求逐位元組相同只會製造假警報，而假警報在這裡的代價是
+    「明明寫進去了卻不肯送出」，比沒有檢查更糟。
+    """
+    return re.sub(r"\s+", " ", str(s or "")).strip()
+
+
+def input_matches(expected: str, got: str) -> bool:
+    """輸入框裡的東西是不是我們要送的那一段。
+
+    2026-09-23 公司實測：`p0_terms_0_prompt.txt` 的內容完全正確，而真正
+    送進 t-Genie 的只有一個 `[` —— 那正好是提示詞的第一個字元（對話標記
+    `[URD Studio]` 的開頭）。模型於是回「你的訊息好像是空的」，一趟就這樣
+    白跑了。**寫進去之後要讀回來比對**，這是唯一能當場發現的方法。
+
+    比對刻意有一點容差：長度差 2% 以內、而且頭尾各 120 個字相同就算過。
+    編輯器正規化空白、補一個零寬字元都不該擋住送出。
+    """
+    exp, got = _norm_input(expected), _norm_input(got)
+    if exp == got:
+        return True
+    if not exp or not got:
+        return False
+    if abs(len(got) - len(exp)) > max(8, len(exp) // 50):
+        return False
+    n = min(120, len(exp), len(got))
+    return exp[:n] == got[:n] and exp[-n:] == got[-n:]
+
+
+def input_diagnosis(expected: str, got: str) -> str:
+    """寫不進去時，把「像什麼原因」直接寫進錯誤訊息。
+
+    下一次進公司只會看到這一段文字，所以它要自己說得出下一步該做什麼。
+    """
+    exp, got = str(expected or ""), str(got or "")
+    lines = ["提示詞 %d 字，輸入框實際只有 %d 字。" % (len(exp), len(got)),
+             "輸入框開頭：%r" % got[:80]]
+    if got and exp.startswith(got) and len(got) <= 4:
+        lines.append(
+            "只收到開頭的幾個字元。常見原因是前端把 `%s` 當成指令／提及的"
+            "觸發字元而彈出選單，把後面的內容吃掉 —— 試著把 "
+            "config/tgenie_profile.json 的 conversation_marker 改成不以 "
+            "`[` 開頭的寫法（例如 `URD Studio ·`），再跑一次 --selftest。"
+            % got[:1])
+    elif not got:
+        lines.append(
+            "輸入框是空的。可能是 input_box 選到了別的元素，或前端換成了 "
+            "contenteditable 的編輯器 —— --selftest 會印出實際的標籤名稱。")
+    return "\n".join(lines)
 
 
 def pick_hotspots(boxes, cy: float, row_x: float = None, row_w: float = None):
@@ -413,9 +468,8 @@ class TGenieProvider(AIProvider):
                 else self.cfg.conversation_marker
             prompt = "%s\n%s" % (head, prompt)
             self._fresh = False
-        # fill() 一次寫入並觸發 input 事件；type() 對數千字的提示詞會慢到不可用，
-        # 且換行會被前端當成送出。
-        box.fill(prompt)
+        # **寫進去之後一定要讀回來比對**（見 `input_matches`）。
+        self._write_prompt(box, prompt)
         page.wait_for_timeout(150)
 
         if self.cfg.send_button:
@@ -433,6 +487,85 @@ class TGenieProvider(AIProvider):
             raise TimeoutError("等待回覆出現逾時")
 
         return self._wait_stable(deadline, tag)
+
+    # -- 把提示詞寫進輸入框 ---------------------------------------------
+    def _read_input(self, box) -> str:
+        """輸入框現在的內容。textarea 與 contenteditable 的讀法不同。"""
+        try:
+            tag = str(box.evaluate("el => el.tagName") or "").lower()
+        except Exception:                                     # noqa: BLE001
+            tag = ""
+        try:
+            if tag in ("textarea", "input"):
+                return box.input_value()
+            return box.inner_text()
+        except Exception:                                     # noqa: BLE001
+            return ""
+
+    def _write_prompt(self, box, prompt: str) -> None:
+        """把提示詞寫進輸入框，**確認寫進去了才回來**。
+
+        三種寫法由快到慢排：`fill()` 對 textarea 最快也最穩；
+        `insert_text` 走真實的 input 事件，rich text 編輯器（Lexical /
+        ProseMirror 這類）通常只吃這種；最後才用 JS 直接設值並補發事件。
+        每一種寫完都讀回來比對，全部失敗就**放棄送出**並說明原因 ——
+        送出一段殘缺的提示詞，換回來的是一份沒有人看得懂哪裡不對的 URD，
+        而一次完整 pipeline 要二十分鐘。
+        """
+        page = self._page
+        tried = []
+        for name, writer in (("fill", self._write_fill),
+                             ("insert_text", self._write_insert_text),
+                             ("js", self._write_js)):
+            try:
+                writer(box, prompt)
+            except Exception as e:                            # noqa: BLE001
+                tried.append("%s：拋出 %s" % (name, e))
+                continue
+            page.wait_for_timeout(120)
+            got = self._read_input(box)
+            if input_matches(prompt, got):
+                if name != "fill":
+                    self._log("warn",
+                              "輸入框要用 %s 才寫得進去（fill 不管用，"
+                              "前端很可能換成了 rich text 編輯器）" % name)
+                return
+            tried.append("%s：寫進 %d / %d 字" % (name, len(got), len(prompt)))
+        raise ProviderError(
+            "提示詞沒有完整寫進 t-Genie 的輸入框，已放棄送出。\n"
+            + input_diagnosis(prompt, self._read_input(box))
+            + "\n試過的寫法：" + "；".join(tried))
+
+    @staticmethod
+    def _write_fill(box, prompt: str) -> None:
+        box.fill(prompt)
+
+    def _write_insert_text(self, box, prompt: str) -> None:
+        box.click()
+        self._page.keyboard.press("Control+A")
+        self._page.keyboard.press("Delete")
+        # insert_text 發的是真的 `insertText` 事件，而且不逐字模擬按鍵 ——
+        # 數千字的提示詞用 type() 會慢到不可用（而且換行會被當成送出）。
+        self._page.keyboard.insert_text(prompt)
+
+    @staticmethod
+    def _write_js(box, prompt: str) -> None:
+        """直接設值並補發事件。React 的受控元件不吃直接賦值，所以要走
+        原生 setter，否則框裡看得到字、送出去的卻是舊的狀態。"""
+        box.evaluate(
+            """(el, text) => {
+                if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+                    const proto = el.tagName === 'TEXTAREA'
+                        ? window.HTMLTextAreaElement.prototype
+                        : window.HTMLInputElement.prototype;
+                    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+                    setter.call(el, text);
+                } else {
+                    el.textContent = text;
+                }
+                el.dispatchEvent(new Event('input', {bubbles: true}));
+                el.dispatchEvent(new Event('change', {bubbles: true}));
+            }""", prompt)
 
     def _read_last(self) -> str:
         """最後一則回覆的純文字。讀不到就回空字串，不要讓輪詢因此中斷。"""
@@ -1006,6 +1139,67 @@ class TGenieProvider(AIProvider):
                 pass
         self._pw = self._browser = self._context = self._page = None
 
+    def probe_input(self) -> str:
+        """輸入框的體質探測。**在送出任何東西之前跑，成本是零。**
+
+        2026-09-23 公司實測：提示詞落盤的內容完全正確，送進 t-Genie 的卻只有
+        一個 `[`。那一趟因此白跑，而且看不出原因 —— 畫面、log、runs/ 全都
+        正常，只有模型回「你的訊息好像是空的」。這一段把「輸入框到底是什麼
+        東西、哪一種寫法寫得進去」直接印出來，下一次進公司就不必再猜。
+        """
+        out = ["--- 輸入框體質 ---"]
+        try:
+            box = self._page.locator(self.cfg.input_box).first
+            info = box.evaluate(
+                """el => ({tag: el.tagName, editable: el.isContentEditable,
+                           maxlen: el.maxLength, ro: el.readOnly === true,
+                           name: el.getAttribute('name') || ''})""")
+            out.append("元素：%s  contentEditable=%s  maxlength=%s  readonly=%s  name=%s"
+                       % (info.get("tag"), info.get("editable"),
+                          info.get("maxlen"), info.get("ro"), info.get("name")))
+            if info.get("tag") != "TEXTAREA":
+                out.append("  ↑ 不是 textarea。fill() 對 rich text 編輯器常常只寫進一部分，"
+                           "下面的寫法測試會告訴你哪一種可用。")
+            if 0 < int(info.get("maxlen") or -1) < self.cfg.max_prompt_chars:
+                out.append("  ↑ **maxlength 比 max_prompt_chars 小**，提示詞會被前端截斷。")
+        except Exception as e:                                # noqa: BLE001
+            return "\n".join(out + ["[NG] 讀不到輸入框：%s" % e])
+
+        sample = "\n".join(["[URD Studio] probe",
+                            '第二行 {"k": "v"} 含大括號與中文',
+                            "第三行 ]"])
+        for name, writer in (("fill", self._write_fill),
+                             ("insert_text", self._write_insert_text),
+                             ("js", self._write_js)):
+            try:
+                writer(box, sample)
+                self._page.wait_for_timeout(150)
+                got = self._read_input(box)
+                mark = "OK" if input_matches(sample, got) else "NG"
+                out.append("[%s] %-11s 寫進 %d / %d 字　開頭：%r"
+                           % (mark, name, len(got), len(sample), got[:40]))
+            except Exception as e:                            # noqa: BLE001
+                out.append("[NG] %-11s 拋出 %s" % (name, e))
+        # **A/B：第一個字元是不是 `[` 有差嗎？** 2026-09-23 送進去的正好只有
+        # 一個 `[`，而那是對話標記的開頭。若換掉開頭就寫得進去，那答案就定了
+        # ——把 conversation_marker 改成不以 `[` 開頭即可，不必改程式。
+        plain = sample.replace("[URD Studio] probe", "URD Studio probe", 1)
+        try:
+            self._write_fill(box, plain)
+            self._page.wait_for_timeout(150)
+            got = self._read_input(box)
+            out.append("[%s] %-11s 寫進 %d / %d 字（同一段但開頭沒有 `[`）"
+                       % ("OK" if input_matches(plain, got) else "NG",
+                          "fill 無括號", len(got), len(plain)))
+        except Exception as e:                                # noqa: BLE001
+            out.append("[NG] fill 無括號  拋出 %s" % e)
+
+        try:                                                  # 不要把探測內容留在框裡
+            self._write_fill(box, "")
+        except Exception:                                     # noqa: BLE001
+            pass
+        return "\n".join(out)
+
     # -- 自我檢測 --------------------------------------------------------
     def self_test(self) -> tuple[bool, str]:
         """連線自我檢測：逐項回報，方便前端改版時定位是哪一個 selector 失效。
@@ -1052,6 +1246,9 @@ class TGenieProvider(AIProvider):
                         % (idle_n, self.cfg.response_timeout_sec))
                 else:
                     report.append("[OK] 停止鈕語意正確（閒置時命中 0 個）")
+
+            # --- 輸入框體質。送出之前先確認寫得進去（2026-09-23）---
+            report.append(self.probe_input())
 
             # --- 有界的往返測試 ---
             # ping 只是一句「回覆 OK」，正常幾秒內就結束。用完整的

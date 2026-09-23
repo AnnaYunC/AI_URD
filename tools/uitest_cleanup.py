@@ -407,6 +407,43 @@ def test_prune_runs():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_input_matches():
+    """**送出去的東西必須跟我們以為送的一樣。**
+
+    2026-09-23 公司實測：`p0_terms_0_prompt.txt` 落盤的內容完全正確，
+    真正送進 t-Genie 的卻只有一個 `[` —— 提示詞的第一個字元。模型回
+    「你的訊息好像是空的」，一趟就這樣白跑，而畫面、log、runs/ 全部正常。
+
+    這條檢查守的是那道守門本身：寫進輸入框之後讀回來比對，不一致就不准
+    送出。容差要夠寬（編輯器會正規化空白），但不能寬到放過「只寫進一個
+    字元」——兩邊都驗。
+    """
+    print("\n[輸入框寫入的守門]")
+    from ai.tgenie import input_diagnosis, input_matches
+
+    prompt = "[URD Studio] p0_terms\n你是專有名詞校正助手。\n請回傳 JSON。"
+    check(input_matches(prompt, prompt), "原樣寫進去 -> 通過")
+    check(input_matches(prompt, prompt.replace("\n", "\n\n")),
+          "編輯器把換行變成兩個 -> 仍然通過（空白正規化）")
+    check(input_matches(prompt, " " + prompt + "\n"),
+          "前後多了空白 -> 仍然通過")
+
+    check(not input_matches(prompt, "["),
+          "**只寫進一個 `[` -> 擋下來**（2026-09-23 真的發生過）")
+    check(not input_matches(prompt, ""), "輸入框是空的 -> 擋下來")
+    check(not input_matches(prompt, prompt[:len(prompt) // 2]),
+          "只寫進一半 -> 擋下來")
+    check(not input_matches(prompt, prompt.replace("JSON", "YAML")),
+          "內容被改掉 -> 擋下來")
+
+    # 診斷訊息要自己說得出下一步。埋在幾十行輸出裡的一句「失敗」沒有用。
+    msg = input_diagnosis(prompt, "[")
+    check("conversation_marker" in msg and "--selftest" in msg,
+          "只收到開頭時，診斷會指出可能是 `[` 觸發選單並給出下一步", msg)
+    check("contenteditable" in input_diagnosis(prompt, ""),
+          "輸入框全空時，診斷會指向選錯元素或 rich text 編輯器")
+
+
 def main() -> int:
     test_pick()
     test_old_offset_would_miss()
@@ -415,6 +452,7 @@ def main() -> int:
     test_auto_cleanup()
     test_translate_worker_cleans_up()
     test_prune_runs()
+    test_input_matches()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

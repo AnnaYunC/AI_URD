@@ -917,6 +917,16 @@ CHECKS = [
     ("export/labels.py", "Citations not found in the transcript",
      "未驗證引文的警語不再有單複數問題"),
 
+    # --- 送出去的東西要跟我們以為送的一樣（2026-09-23 公司實測）---
+    ("ai/tgenie.py", "def input_matches",
+     "提示詞寫進輸入框之後會讀回來比對"),
+    ("ai/tgenie.py", "def _write_prompt",
+     "fill 不管用時會換 insert_text / JS，全部失敗就不送出"),
+    ("ai/tgenie.py", "def probe_input",
+     "--selftest 會先探測輸入框的體質"),
+    ("tools/uitest_cleanup.py", "def test_input_matches",
+     "有工具在守輸入框寫入的守門"),
+
     # --- 真實產出回歸（2026-09-23，SSP 提名案例）---
     ("ai/prompts/p3b_narrative.md", "每一條「擋下來」的規則",
      "to-be 流程圖要蓋得到需求裡的每一條阻擋規則"),

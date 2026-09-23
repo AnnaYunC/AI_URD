@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-23.2"
+BUILD = "2026-09-23.3"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "提示詞兩條：to-be 流程圖要涵蓋每一條阻擋規則、User Roles 不得重複或混進會後待辦"
+BUILD_NOTE = "提示詞寫進 t-Genie 輸入框之後會讀回來比對，不一致就不送出；--selftest 先探測輸入框體質"
 
 
 def git_head() -> str:
