@@ -11,7 +11,8 @@
 ## 0. 一段話總覽
  
 **PyQt5 桌面應用**，多檔專案。流程：**Upload（填單 + 上傳逐字稿）→ Processing（AI pipeline，
-8 步）→ Workbench（AI Analysis / URD / Transcript / Export 四分頁）**。
+最多 10 步）→ Workbench（URD / AI Analysis / Transcript / Export 四分頁）**。
+勾了「同時產出 Intake Form」時多一個分頁，而且它排在 URD 前面、是預設落點（§6.0）。
 逐字稿經本地前處理（行號 `L0001`、PII 遮罩、切 chunk）後送公司 Web AI（t-Genie，用它網頁上的預設模型，
 無 API，走 Playwright 瀏覽器自動化），產出的每個欄位都帶 **source / confidence /
 evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**本地決定性計算**，
@@ -19,7 +20,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
  
 ---
  
-## 0.1 現在走到哪裡（2026-09-02 交接快照）
+## 0.1 現在走到哪裡（2026-09-23 交接快照）
 
 **接手第一件事：跑一次驗收,確認你拿到的是綠的。**
 
@@ -60,6 +61,11 @@ python main.py --provider tgenie --selftest
 
 流程圖（as-is / to-be）在 URD 分頁直接畫出來，`Edit` 開圖形編輯器，
 四種匯出都內嵌圖片。
+
+**每一次有訪談的分析都會多產一段「可能作法」**（Solution Preview，P7）：
+這個需求會進入哪一種 solution、大概怎麼做、業界怎麼做、有沒有適合交給 AI 的
+部分。它在 AI Analysis 分頁的最後一段，**不進 URD、不進匯出的文件本體**
+（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
 ### 2026-09-23：Emma 25 項的真實結果、三個不拋錯的 bug、每案一個資料夾
 
@@ -126,6 +132,25 @@ python main.py --provider tgenie --selftest
 `.urdproj` 與六種匯出都落在裡面；右上角選單只剩「開啟專案資料夾」；
 根位置的設定移到 Export 頁「檔案會存到資料夾：◯◯　變更…」那一行。
 **全程只有一個入口**（§3.3a 的同一條規則）。
+### 2026-09-22～23：UI 與分類這一條線（索引）
+
+上面那一節記的是「真實產出與前處理」那條線。同一批還有另一條線 —— 使用者
+逐項回報的介面與分類問題，各自的細節在下面幾節，這裡只留一張對照表，
+免得接手的人以為 §0.1 就是全部。
+
+| 回報 | 處理 | 細節 |
+|---|---|---|
+| 勾了 Intake Form 的話，它應該在 URD 之前而且是預設頁 | 照做；沒勾的人畫面完全不變 | 下面「2026-09-22：五項小調整」 |
+| 「可能作法」不用讓使用者勾，每次必跑 | 拿掉勾選，`start_pipeline()` 寫死 `want_solution = True` | 同上 |
+| AI Analysis 的標題大小／語言／字形／粗度不統一 | 訂成三層、全部跟著介面語系、字重一律 600 | 同上 |
+| 以第一次使用者的視角讀一次所有標題與說明 | 13 處去雜訊（設計理由不該寫進說明文字）；順帶抓到 `60%%` 與兩處英文介面露出中文 | 同上 |
+| 追問表與 Intake Form 是獨立檔案，放 FORMAT 不對、放 OPTIONS 也不對 | Export 頁主軸改成**文件**，格式變成每份文件自己的屬性 | 「2026-09-22：Export 頁改成『先選文件，再選格式』」 |
+| 不應該有一個選項叫「系統解」 | `nature` 欄位整個拿掉；四類改成 IT 解／HRDS 開發／HRDS 顧問服務／User 自己可動手 | 「2026-09-23：四條路徑的名稱定案」 |
+
+**兩條線在同一天交錯進行（兩個 session 共用同一個 repo）**，所以看 git log
+時會看到兩批交替的 commit。內容沒有重疊，只有 `tools/selfcheck.py` 兩邊都加過
+標記（純新增，沒有互相覆蓋）。
+
 ### 2026-09-18：逐字稿一併產出 Intake Form（**推翻 2026-09-04 的「決定不做」**）
 
 使用者的需求：有一群使用者（War Room Team）希望逐字稿同時產出 Intake Form，
@@ -153,12 +178,14 @@ python main.py --provider tgenie --selftest
 | 接觸點 | 沒勾的人看到 | 勾了的人看到 |
 |---|---|---|
 | Upload 頁 | 選項清單裡一個沒勾的項目 | 勾起來，而且**記住**（`settings.want_intake`）|
-| Processing | 步驟列**只有八列**（Intake 那列整列隱藏）| 九列 |
-| 工作台 | 四個分頁，跟改動前一模一樣 | 五個，Intake Form 排第二 |
-| Export | 沒有那個格式選項 | 有，**跟著已勾選的格式走**（都沒勾時出 Word）|
+| Processing | Intake 那一列整列隱藏 | 多一列 |
+| 工作台 | 四個分頁，跟改動前一模一樣 | 五個，**Intake Form 排第一且是預設落點**（2026-09-22 改）|
+| Export | 沒有那個文件區塊 | 有，**而且有自己的一組格式**（2026-09-22 改，以前是跟著 URD 勾的走）|
 
-**URD 仍然是第一格**（§6.0：分頁順序是一種宣告）。Intake Form 排第二而不是
-最後，因為它跟 URD 是一起送出去的東西，不是附屬資訊。
+當時的決定是「URD 仍然是第一格，Intake Form 排第二」。**2026-09-22 使用者
+改了這一條**：勾了 Intake Form 的人，這一趟要交出去的第一份就是它，所以它
+排在 URD 前面、而且是預設落點。沒勾的人這個分頁不存在，URD 照舊第一格 ——
+§6.0 的宣告仍然成立，Intake 是它唯一的例外。
 
 #### 誠實性：兩個欄位 AI 一律不填
 
@@ -1767,9 +1794,14 @@ QPushButton 都必須至少有一個接收者（`receivers(clicked) > 0`）。
    （2026-09-23，169 個 cue、6 位發言者、四種存檔格式結果一致）。
    `<v Speaker>` voice span 那一種**仍然只在合成樣本上驗過**。
 6. **Windows 打包**（§10 第 1 項，beta 唯一阻塞項）。
-7. **P7 Solution Preview 的分類準不準、模型聽不聽話**（2026-09-21 落地）。
-   三道本地守門都有負向控制，但 mock 永遠照著劇本演 —— 真實模型會不會
-   編一條清單外的公司限制、會不會硬塞行號，只有真實 response 看得到。
+7. **P7「可能作法」的分類準不準、模型聽不聽話**（2026-09-21 落地，
+   2026-09-23 定案四類）。三道本地守門（不進 URD／不准有行號／環境限制只收
+   清單裡的）都有負向控制，但 mock 永遠照著劇本演 —— 真實模型會不會編一條
+   清單外的公司限制、會不會硬塞行號，只有真實 response 看得到。
+   **其中一條連本地都擋不了**：「不可以宣稱 RP / LMS / PeopleSoft 已經有某個
+   功能，只能寫『可能已經有，建議先問 HRDS』」—— 程式看不出一句自由文字是不是
+   在宣稱某個系統的功能，所以它目前**只有提示詞守著**。等 HR 系統的功能清單
+   （`docs/HR系統訪談清單.md`）問回來，這一類的判斷才會真的準。
 
 ### 下一步
 
@@ -2004,10 +2036,11 @@ ui/
   w_terms.py            專有名詞校正確認對話框
   tab_urd.py            三欄工作台（SummaryBar / OutlineRail / FieldCard /
                         RequirementTable / RequirementDetailCard / EvidencePanel）
-  tab_analysis.py       Quality Score / Suggestions / Interview Strategy
+  tab_analysis.py       訪談品質 / 改善建議 / 追問表 / 可能作法（§0.1 2026-09-21）
   tab_transcript.py     逐字稿檢視與追溯落點
-  w_export.py           格式選擇 / 選項 / 即時預覽 / 在瀏覽器中開啟；
-                        匯出前的複核守門（§0.1 2026-09-04）
+  w_export.py           **要匯出的文件**（URD / Intake Form / 追問表，各自選格式）/
+                        即時預覽 / 在瀏覽器中開啟；匯出前的複核守門
+                        （§0.1 2026-09-04、2026-09-22 主軸改成文件）
   w_find.py             全域尋找對話框（Ctrl+F）
   w_intake.py           Intake Form 填單頁（§0.1 2026-09-04，新增）
   widgets/common.py     Pill / NumberBadge / ScoreRing / MiniBar / ProgressDot 等
