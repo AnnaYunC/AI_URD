@@ -382,6 +382,85 @@ def run_pipeline(win):
     return box.get("p")
 
 
+def audit_narrow_window(app) -> bool:
+    """**把視窗拖到最小時，版面不可以被裁掉。**
+
+    2026-09-23 使用者回報「手動拖拉視窗時畫面怪怪的」。量下來是三件事，
+    每一件都不拋錯：
+
+    1. 需求清單只有 REQUIREMENT 那一欄在縮（1200px 時剩 68px），再窄就
+       整張表被裁掉右半邊 —— PRIORITY 只剩「PRIC」，完成日與來源整個不見。
+    2. User Roles 這類表格的欄寬是建構當下依內容算的，之後完全不管容器
+       變多窄。
+    3. 兩張表都是 `setFixedHeight` 的，所以 Qt 生出來的水平捲軸被切在高度
+       外面：欄位看不到，也**捲不過去**。
+    4. NFR 那一節（四個 pill 的欄位最寬）在最小視窗下把整個 URD 推出
+       水平捲軸 —— §6.9 明文禁止的那一種。
+
+    所以這裡量的是最小視窗尺寸（`MainWindow` 的 minimumSize）下的七個章節。
+    """
+    from PyQt5.QtWidgets import QTableWidget
+    from ui.tab_urd import RequirementTable
+
+    T.apply_scale(1.0)
+    app.setStyleSheet(T.qss())
+    win = _window(1440, 900)
+    if win is None:
+        print("[NG] 最小視窗：mock pipeline 沒跑完")
+        return False
+    win.stack.setCurrentIndex(PAGE_WORKBENCH)
+    win.tabs.setCurrentWidget(win.tab_urd)
+    w, h = win.minimumWidth() or 1100, win.minimumHeight() or 700
+    win.resize(w, h)
+    QApplication.processEvents()
+
+    bad = []
+    for key in ("background", "overview", "req_list", "req_detail",
+                "roles_scope", "nfr", "appendix"):
+        win.tab_urd.outline.select(key)
+        for _ in range(3):
+            QApplication.processEvents()
+
+        hb = win.tab_urd.scroll.horizontalScrollBar()
+        if hb.maximum() > 0:
+            bad.append("%s：整頁出現水平捲軸（溢出 %d px）" % (key, hb.maximum()))
+
+        for tb in win.tab_urd.findChildren(QTableWidget):
+            if not tb.isVisible():
+                continue
+            cols = sum(tb.columnWidth(c) for c in range(tb.columnCount()))
+            if cols <= tb.viewport().width():
+                continue
+            # 放不下可以，但捲軸要真的在高度裡面，不然使用者捲不過去
+            rows = sum(tb.rowHeight(r) for r in range(tb.rowCount()))
+            room = tb.height() - tb.horizontalHeader().height() - rows
+            if room < tb.horizontalScrollBar().sizeHint().height():
+                bad.append("%s：表格欄位被裁掉 %d px，而水平捲軸不在高度裡"
+                           "（餘 %d px）" % (key, cols - tb.viewport().width(), room))
+
+        rq = win.tab_urd.findChild(RequirementTable)
+        if rq is not None and rq.isVisible():
+            if rq.tb.columnWidth(1) < T.sp(rq.REQ_MIN):
+                bad.append("%s：REQUIREMENT 欄被壓到 %d（下限 %d）"
+                           % (key, rq.tb.columnWidth(1), T.sp(rq.REQ_MIN)))
+            for c, floor in rq.COL_MIN.items():
+                if rq.tb.columnWidth(c) < T.sp(floor):
+                    bad.append("%s：第 %d 欄被壓到 %d（下限 %d）"
+                               % (key, c, rq.tb.columnWidth(c), T.sp(floor)))
+
+    win.close()
+    win.deleteLater()
+    QApplication.processEvents()
+    if bad:
+        print("")
+        print("[NG] 最小視窗 %dx%d：%d 處被裁掉" % (w, h, len(bad)))
+        for line in bad:
+            print("   ", line)
+        return False
+    print("[OK] 最小視窗 %dx%d：七個章節都沒有被裁掉，也沒有水平捲軸" % (w, h))
+    return True
+
+
 def sweep(app, scale: float, width: int, height: int):
     T.apply_scale(scale)
     f = QFont("Microsoft JhengHei")
@@ -460,6 +539,7 @@ def main() -> int:
     extra_ok = audit_window_default_size()
     extra_ok = audit_app_font_families() and extra_ok
     extra_ok = (not audit_english_fits(app)) and extra_ok
+    extra_ok = audit_narrow_window(app) and extra_ok
 
     total = 0
     for scale in T.SCALE_STEPS:

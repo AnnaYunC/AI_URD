@@ -382,6 +382,12 @@ class FieldCard(QFrame):
         row = QHBoxLayout(); row.setSpacing(T.S2)
         t = QLabel(self.spec.label)
         t.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
+        # **標題要能換行。** 不換行的 QLabel 最小寬度就是整串文字，
+        # 而這一列還有來源 pill 與信心度 —— `Security / Compliance` 這種
+        # 長標題會把整張卡片的最小寬度撐到 437px，於是視窗拉窄時整個 URD
+        # 出現水平捲軸（§6.9 明文禁止的那一種）。標題是內容不是 chrome，
+        # 換行不是截斷（同 `RequirementDetailCard` 的處理）。
+        t.setWordWrap(True)
         row.addWidget(t)
         if self.spec.optional:
             row.addWidget(Pill.plain("Optional"))
@@ -509,7 +515,7 @@ class FieldCard(QFrame):
     def _table_widget(self) -> QWidget:
         cols = self.spec.columns or []
         rows = list(self.fld.value or [])
-        tb = QTableWidget(len(rows), len(cols))
+        tb = FitTable(len(rows), len(cols))
         tb.setHorizontalHeaderLabels([c.upper() for c in cols])
         tb.verticalHeader().setVisible(False)
         tb.setEditTriggers(QAbstractItemView.AllEditTriggers if self.editing
@@ -572,21 +578,30 @@ class FieldCard(QFrame):
         hh.setSectionResizeMode(QHeaderView.Interactive)
         hh.setStretchLastSection(True)
         hh.setMinimumSectionSize(T.sp(70))
+        ws = []
         for c in range(tb.columnCount()):
             texts = [tb.item(r, c).text() for r in range(tb.rowCount()) if tb.item(r, c)]
             need = max([fm.horizontalAdvance(t) for t in texts] or [0])
             head = fm.horizontalAdvance(str(cols[c]).upper() if c < len(cols) else "")
             # +24 是 QSS `::item` 的左右 padding；上限避免一欄把別欄擠沒
             w = max(T.sp(90), min(T.sp(320), max(need, head) + T.sp(24)))
-            tb.setColumnWidth(c, w)
+            ws.append(w)
+        # **算出來的是「理想寬度」，不是最終寬度。** 容器放不下時由
+        # `FitTable.refit()` 按比例收，收到 `minimumSectionSize` 為止。
+        if isinstance(tb, FitTable):
+            tb.set_base_widths(ws)
+        else:
+            for c, w in enumerate(ws):
+                tb.setColumnWidth(c, w)
 
     @staticmethod
     def _fit_table_height(tb: QTableWidget, rh: int):
         """列數變了就要重算高度。表格是 `setFixedHeight` 的（不然它會用
         Qt 預設的 sizeHint 撐開整張卡片），所以新增列之後不重算的話，
         新那一列會直接被切在可視範圍外 —— 看起來就像「按了沒反應」。"""
-        head_h = tb.horizontalHeader().sizeHint().height() + 2
-        tb.setFixedHeight(min(T.sp(420), head_h + rh * max(1, tb.rowCount())))
+        if isinstance(tb, FitTable):
+            tb.set_row_height(rh)          # resize 時才重算得出來
+        fit_table_height(tb, rh)
 
     def _sync_table(self, tb: QTableWidget):
         """把整張表寫回 `Field.value`。新增/刪除列與逐格編輯共用同一條路徑，
@@ -876,6 +891,66 @@ class FieldCard(QFrame):
 # ==========================================================================
 # Requirement list / detail
 # ==========================================================================
+class FitTable(QTableWidget):
+    """欄寬依內容給，但**視窗變窄時要跟著收**，收到下限才讓它自己捲。
+
+    2026-09-23 拖拉視窗時實測：欄寬是建構當下依內容算的，之後完全不管
+    容器變多寬 —— 1100px 的視窗下 User Roles 的 PERMISSION LEVELS 那一欄
+    被裁掉一半。更糟的是表格是 `setFixedHeight` 的，所以 Qt 生出來的水平
+    捲軸被切在高度外面：欄位看不到，也捲不過去。
+    """
+
+    def __init__(self, rows: int, cols: int, parent=None):
+        super().__init__(rows, cols, parent)
+        self._base_w: List[int] = []
+        self._row_h = 0
+
+    def set_base_widths(self, widths):
+        """依內容算出來的理想寬度。放得下就照用，放不下才按比例收。"""
+        self._base_w = [int(w) for w in widths]
+        self.refit()
+
+    def set_row_height(self, rh: int):
+        self._row_h = int(rh)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.refit()
+
+    def refit(self):
+        avail = self.viewport().width()
+        if self._base_w and avail > 0:
+            floor = self.horizontalHeader().minimumSectionSize()
+            widths = list(self._base_w)
+            room = sum(max(0, w - floor) for w in widths)
+            over = sum(widths) - avail
+            if over > 0 and room > 0:
+                take, used, last = min(over, room), 0, len(widths) - 1
+                for i, w in enumerate(widths):
+                    part = (take - used) if i == last else                         max(0, w - floor) * take // room
+                    used += part
+                    widths[i] = w - part
+            for c, w in enumerate(widths[:self.columnCount()]):
+                if self.columnWidth(c) != w:
+                    self.setColumnWidth(c, w)
+        if self._row_h:
+            fit_table_height(self, self._row_h)
+
+
+def fit_table_height(tb: QTableWidget, rh: int):
+    """表格的固定高度。**橫向捲軸出現時要把它的高度算進來。**
+
+    不算的話捲軸會被切在固定高度外面 —— 欄位被裁掉了，使用者卻沒有
+    任何辦法捲過去看（2026-09-23 實測，需求清單與 User Roles 都中）。
+    """
+    head_h = tb.horizontalHeader().sizeHint().height() + 2
+    h = min(T.sp(420), head_h + rh * max(1, tb.rowCount()))
+    if sum(tb.columnWidth(c) for c in range(tb.columnCount()))             > tb.viewport().width():
+        h += tb.horizontalScrollBar().sizeHint().height()
+    if tb.height() != h:
+        tb.setFixedHeight(h)
+
+
 class RequirementTable(QFrame):
     row_activated = pyqtSignal(str)
     focused = pyqtSignal(object)
@@ -889,6 +964,16 @@ class RequirementTable(QFrame):
     # （範例 `2025/12/E，The new regulation takes effect.`），78px 連日期都快放不下。
     # 加寬的空間來自 User Roles 砍掉兩欄之後省下來的橫向預算。
     COL_W = ((0, 86), (2, 126), (3, 150), (4, 104))
+    # 視窗變窄時每一欄最少留多少。**ID 不在裡面 —— 它一格都不讓**，
+    # `REQ-01` 被截成 `RE…` 就等於這份文件的識別碼不見了。
+    # 其餘三欄的下限是「內容還看得懂」的寬度：優先級要放得下下拉
+    # （`PriorityEditor` 的最小寬 76 ＋ QSS 的左右各 12）、完成日要放得下
+    # 一個日期、來源要放得下 `Extracted` 的 pill。
+    COL_MIN = {2: 104, 3: 92, 4: 88}
+    # REQUIREMENT 欄的下限。2026-09-23 實測：它是唯一會縮的欄，於是視窗
+    # 拉到 1200 時它只剩 **68px**（標題與摘要各剩兩三個字），再窄一點整張
+    # 表就被裁掉右半邊 —— 而那才是使用者真正要讀的一欄。
+    REQ_MIN = 240
 
     def __init__(self, doc: URDDocument, parent=None):
         super().__init__(parent)
@@ -913,7 +998,11 @@ class RequirementTable(QFrame):
             "QTableWidget { alternate-background-color:%s; border:none; }" % T.SURFACE_ALT)
         h = self.tb.horizontalHeader()
         h.setSectionResizeMode(0, QHeaderView.Fixed)
-        h.setSectionResizeMode(1, QHeaderView.Stretch)
+        # **REQUIREMENT 欄不用 Stretch。** Stretch 的規則是「把剩下的空間
+        # 給我」，而空間不夠時它會一路縮到 `minimumSectionSize`（24px），
+        # 固定欄則一格都不讓 —— 結果就是最重要的一欄先消失。改成自己算
+        # （`_fit_columns`）：先收固定欄，收到下限才讓表格自己捲。
+        h.setSectionResizeMode(1, QHeaderView.Interactive)
         for c in (2, 3, 4):
             h.setSectionResizeMode(c, QHeaderView.Fixed)
         # 表格現在與其他章節同寬（不再全寬溢出），四個固定欄因此收窄 ——
@@ -923,6 +1012,7 @@ class RequirementTable(QFrame):
         self.tb.setFrameShape(QFrame.NoFrame)
         self.tb.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._fill()
+        self._fit_columns()
         self._apply_row_heights()
         self.tb.itemSelectionChanged.connect(self._on_sel)
         self.tb.itemChanged.connect(self._on_item_changed)
@@ -968,10 +1058,55 @@ class RequirementTable(QFrame):
         所以重算是決定性的，不會來回抖動。
         """
         super().showEvent(e)
+        self._fit_columns()
         self._apply_row_heights()
+
+    def resizeEvent(self, e):
+        """欄寬跟著視窗走。**拖拉視窗時這一段才是使用者看得到的東西。**"""
+        super().resizeEvent(e)
+        self._fit_columns()
+        self._apply_row_heights()
+
+    def _fit_columns(self):
+        """把可用寬度分給五欄。優先序：ID > REQUIREMENT > 其餘三欄。
+
+        2026-09-23 拖拉視窗時實測的症狀（1920 正常、1100 壞掉）：
+        REQUIREMENT 一路被壓到 68px，而 PRIORITY / EXPECTED / SOURCE
+        三欄合計 380px 一格都不讓；再窄就整張表被裁掉右半邊，
+        而且**看不到水平捲軸** —— 表格是固定高度的，捲軸被切在高度外面。
+
+        所以這裡的規則是：空間夠就用基準寬度；不夠就先按比例收那三欄
+        （各自有下限），REQUIREMENT 至少保住 `REQ_MIN`；連下限都放不下時
+        讓表格自己橫向捲動，捲軸的高度由 `_apply_row_heights()` 補進去。
+        """
+        avail = self.tb.viewport().width()
+        if avail <= 0:
+            return
+        full = {c: T.sp(w) for c, w in self.COL_W}
+        want = sum(full.values()) + T.sp(self.REQ_MIN)
+        widths = dict(full)
+        if avail < want:
+            flex = [(c, full[c], T.sp(self.COL_MIN[c])) for c in sorted(self.COL_MIN)]
+            room = sum(f - m for _c, f, m in flex)
+            take = min(want - avail, room)
+            used = 0
+            for i, (c, f, m) in enumerate(flex):
+                part = (take - used) if i == len(flex) - 1 else (f - m) * take // room
+                used += part
+                widths[c] = f - part
+        widths[1] = max(T.sp(self.REQ_MIN),
+                        avail - sum(widths[c] for c in (0, 2, 3, 4)))
+        for c, w in widths.items():
+            if self.tb.columnWidth(c) != w:
+                self.tb.setColumnWidth(c, w)
 
     def _apply_row_heights(self):
         total = self.tb.horizontalHeader().height() + 2
+        # 連欄寬的下限都放不下時表格會自己橫向捲動，而它是固定高度的 ——
+        # 不把捲軸的高度加進來，捲軸就被切在高度外面：欄位被裁掉了，
+        # 使用者卻連捲過去看的辦法都沒有（2026-09-23 實測）。
+        if sum(self.tb.columnWidth(c) for c in range(self.tb.columnCount()))                 > self.tb.viewport().width():
+            total += self.tb.horizontalScrollBar().sizeHint().height()
         for r in range(self.tb.rowCount()):
             h = self._row_height(r)
             if self.tb.rowHeight(r) != h:
@@ -1876,7 +2011,21 @@ class URDTab(QWidget):
         used = 0 if self.outline.isHidden() else self.outline.width()
         free = self.body.width() - used - T.EVIDENCE_W - self.paper_cap()
         extra = max(0, min(free // 2, T.EVIDENCE_W_MAX - T.EVIDENCE_W))
-        self.evidence.setFixedWidth(T.EVIDENCE_W + extra)
+        want = T.EVIDENCE_W + extra
+        # **視窗窄的時候反過來：讓寬度給白紙。** 1100x700（最小視窗）下
+        # 兩個側欄吃掉 510px，紙就差那二十幾 px 放不下，於是整個 URD 出現
+        # 水平捲軸 —— §6.9 明文禁止的那一種，而且拖拉視窗時特別明顯。
+        # 基準是紙**真正需要**的最小寬度，不是 `paper_cap()`（那是上限）。
+        need = self.editor_holder.minimumSizeHint().width()
+        # 分隔線與間距也吃寬度，而且是常數 —— 用現在量得到的差額回推，
+        # 比在這裡重數一次 layout 的邊距可靠（數錯了不會拋錯，只會少幾 px，
+        # 正好就是那條水平捲軸）。
+        chrome = (self.body.width() - used - self.evidence.width()
+                  - self.scroll.viewport().width())
+        room = self.body.width() - used - chrome - need
+        if want > room:
+            want = max(T.EVIDENCE_W_MIN, min(want, room))
+        self.evidence.setFixedWidth(want)
 
     def _set_outline_visible(self, on: bool):
         """左欄收合。
@@ -2054,6 +2203,11 @@ class URDTab(QWidget):
 
         self.editor_lay.addStretch(1)
         self.scroll.verticalScrollBar().setValue(0)
+        # 換節之後側欄要重算一次：紙需要的最小寬度是**跟著內容變的**
+        # （NFR 那一節有四個 pill 的欄位，比別節寬），而換節本身不會觸發
+        # resize。延到事件迴圈下一輪才量得到新內容的最小寬度（鐵則 14 的
+        # 手法，這裡是為了量測時機，不是為了避免銷毀）。
+        QTimer.singleShot(0, self._fit_side_panels)
 
     def _narrow(self) -> QVBoxLayout:
         """紙裡的內容欄（守行寬上限），回傳它的 layout。

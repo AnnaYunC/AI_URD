@@ -917,6 +917,20 @@ CHECKS = [
     ("export/labels.py", "Citations not found in the transcript",
      "未驗證引文的警語不再有單複數問題"),
 
+    # --- 拖拉視窗：版面要跟著收，不是把右邊裁掉（2026-09-23）---
+    ("ui/tab_urd.py", "def _fit_columns",
+     "需求清單的欄寬跟著視窗走，固定欄也會收"),
+    ("ui/tab_urd.py", "REQ_MIN = 240",
+     "REQUIREMENT 欄有下限，不會被壓到剩幾十 px"),
+    ("ui/tab_urd.py", "class FitTable",
+     "一般表格（User Roles / Glossary）的欄寬也跟著容器收"),
+    ("ui/tab_urd.py", "def fit_table_height",
+     "表格放不下時水平捲軸的高度有算進固定高度"),
+    ("ui/theme.py", "_BASE_EVIDENCE_W_MIN",
+     "視窗窄的時候佐證面板讓寬度給白紙"),
+    ("tools/uitest_scale.py", "def audit_narrow_window",
+     "有工具在守最小視窗下的裁切與水平捲軸"),
+
     # --- Teams 匯出的 Word 逐字稿（cue 區塊格式）---
     ("core/transcript.py", "def _looks_like_speaker",
      "認得出「整行只有發言者名字」"),

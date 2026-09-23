@@ -146,6 +146,10 @@ _BASE_READ_MAX_WIDE = 1100
 # 佐證面板刻意偏窄：引文通常只有一兩句，而省下來的寬度給白紙更有用。
 _BASE_EVIDENCE_W = 260
 _BASE_EVIDENCE_W_MAX = 320
+# 視窗窄的時候反過來：佐證面板讓寬度給白紙。1100px 的視窗（最小尺寸）下
+# 兩個側欄就吃掉 510px，紙放不下就會冒出水平捲軸 —— 那是 §6.9 明文禁止
+# 的東西。引文通常只有一兩句，窄一點仍然讀得完；紙放不下則是整頁都歪掉。
+_BASE_EVIDENCE_W_MIN = 200
 
 S1, S2, S3, S4, S5, S6 = _BASE_SPACING
 R_CARD, R_INPUT, R_PILL = _BASE_RADIUS
@@ -155,6 +159,7 @@ READ_MAX, READ_MAX_WIDE = _BASE_READ_MAX, _BASE_READ_MAX_WIDE
 READ_MAX_ROOMY, READ_STEP = _BASE_READ_MAX_ROOMY, _BASE_READ_STEP
 PAPER_MAX, PAPER_STEP = _BASE_PAPER_MAX, _BASE_PAPER_STEP
 EVIDENCE_W, EVIDENCE_W_MAX = _BASE_EVIDENCE_W, _BASE_EVIDENCE_W_MAX
+EVIDENCE_W_MIN = _BASE_EVIDENCE_W_MIN
 
 # 行高。**注意：QSS 沒有 line-height**，`setStyleSheet("line-height:...")`
 # 會被 Qt 靜默忽略（實測同一段文字加不加那一行，渲染高度完全一樣）。
@@ -186,6 +191,7 @@ def apply_scale(factor: float) -> float:
     global UI_SCALE, S1, S2, S3, S4, S5, S6, R_CARD, R_INPUT, R_PILL
     global FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL
     global FS_READ, READ_MAX, READ_MAX_WIDE, EVIDENCE_W, EVIDENCE_W_MAX
+    global EVIDENCE_W_MIN
     global READ_MAX_ROOMY, READ_STEP, PAPER_MAX, PAPER_STEP
 
     UI_SCALE = max(0.8, min(2.0, float(factor or 1.0)))
@@ -198,6 +204,7 @@ def apply_scale(factor: float) -> float:
     # 使用者把字調大是想看得清楚，不是想每行只剩 28 個字。
     READ_MAX, READ_MAX_WIDE = sp(_BASE_READ_MAX), sp(_BASE_READ_MAX_WIDE)
     EVIDENCE_W, EVIDENCE_W_MAX = sp(_BASE_EVIDENCE_W), sp(_BASE_EVIDENCE_W_MAX)
+    EVIDENCE_W_MIN = sp(_BASE_EVIDENCE_W_MIN)
     READ_MAX_ROOMY, READ_STEP = sp(_BASE_READ_MAX_ROOMY), sp(_BASE_READ_STEP)
     PAPER_MAX, PAPER_STEP = sp(_BASE_PAPER_MAX), sp(_BASE_PAPER_STEP)
     return UI_SCALE
