@@ -53,6 +53,11 @@ class TGenieConfig:
     input_box: str = 'textarea[name="chat-input-textarea"]'
     send_button: str = ""                     # 留空則用 Enter 送出
     assistant_message: str = ".assistant-message"
+    # 我們自己送出去的那一則訊息。**用來分辨「寫不進去」與「送出時被截斷」**
+    # ——兩者的症狀一模一樣（模型說看不到內容），但要改的地方完全不同。
+    # 選不到就跳過並 log 一則 warn，不影響流程；正確的值用 --report 的
+    # DOM 探測找得到。
+    user_message: str = ".user-message"
     last_response: str = ".assistant-message:last-of-type .prose"
     # 停止生成鈕。**這是完成判定最可靠的訊號**，留空會退化成只靠文字穩定，
     # 而模型在開始輸出前的思考期間文字同樣「連續不變」—— 換成 Opus 之後思考
@@ -477,6 +482,8 @@ class TGenieProvider(AIProvider):
         else:
             box.press("Enter")
 
+        self._verify_sent(prompt)
+
         # 等待新的一則回覆節點出現
         deadline = time.time() + self.cfg.response_timeout_sec
         while time.time() < deadline:
@@ -566,6 +573,37 @@ class TGenieProvider(AIProvider):
                 el.dispatchEvent(new Event('input', {bubbles: true}));
                 el.dispatchEvent(new Event('change', {bubbles: true}));
             }""", prompt)
+
+    def _verify_sent(self, prompt: str) -> None:
+        """前端**真的送出去**的是不是我們寫進去的那一段。
+
+        寫入已經比對過了（`_write_prompt`），但那只管到按下送出之前。
+        前端如果在送出時截斷，症狀一模一樣（模型說看不到內容），而要改的
+        地方完全不同 —— 一個是寫入方式，一個是 `max_prompt_chars`。
+        只 log 不中斷：訊息已經送出去了，攔也攔不回來。
+        """
+        sel = (self.cfg.user_message or "").strip()
+        if not sel:
+            return
+        try:
+            loc = self._page.locator(sel)
+            if loc.count() == 0:
+                if not getattr(self, "_warned_user_msg", False):
+                    self._warned_user_msg = True
+                    self._log("warn",
+                              "找不到使用者訊息節點（user_message=%s），"
+                              "無法確認前端送出的內容是否完整" % sel)
+                return
+            sent = loc.last.inner_text()
+        except Exception as e:                                # noqa: BLE001
+            self._log("warn", "讀不到已送出的訊息：%s" % e)
+            return
+        if not input_matches(prompt, sent):
+            self._log("warn",
+                      "**前端送出的內容與輸入框不同**：寫進去 %d 字，"
+                      "送出的只有 %d 字。輸入框那關已經驗過，所以問題出在"
+                      "送出這一步（多半是前端截斷）—— 調低 max_prompt_chars。"
+                      % (len(prompt), len(sent)))
 
     def _read_last(self) -> str:
         """最後一則回覆的純文字。讀不到就回空字串，不要讓輪詢因此中斷。"""
@@ -1180,6 +1218,36 @@ class TGenieProvider(AIProvider):
                            % (mark, name, len(got), len(sample), got[:40]))
             except Exception as e:                            # noqa: BLE001
                 out.append("[NG] %-11s 拋出 %s" % (name, e))
+        # **長度階梯。** 2026-09-23 公司實測：47 個字的樣本四種寫法全過，
+        # 但真正的 p0_terms 提示詞是幾千字（逐字稿 chunk 就 3500 字），
+        # 送進去卻只剩一個 `[`。所以斷點跟長度或內容有關，而那是量得出來的
+        # —— 一次探測幾秒鐘，總比再跑一趟二十分鐘的 pipeline 便宜。
+        out.append("--- 長度階梯（找出從哪個長度開始寫不進去）---")
+        unit = ('第 %02d 行：停留時間不足時不允許提名，例外走 DD 簽核。'
+                '{"level": "62.T", "duration": 6} [備註] <<<URD_JSON>>>')
+        for size in (500, 2000, 3500, 6000, 10000, self.cfg.max_prompt_chars):
+            if size > self.cfg.max_prompt_chars:
+                continue
+            body = []
+            while sum(len(x) for x in body) < size:
+                body.append(unit % (len(body) + 1))
+            long_text = "[URD Studio] probe\n" + "\n".join(body)[:size]
+            try:
+                self._write_fill(box, long_text)
+                self._page.wait_for_timeout(200)
+                got = self._read_input(box)
+                okk = input_matches(long_text, got)
+                out.append("[%s] %6d 字　實際寫進 %d 字" %
+                           ("OK" if okk else "NG", len(long_text), len(got)))
+                if not okk:
+                    out.append("  ↑ **斷點在這裡。** 上一行的長度是可用的上限；"
+                               "把 config/tgenie_profile.json 的 max_prompt_chars "
+                               "調到那個值以下，pipeline 就會自動切更小的 chunk。")
+                    break
+            except Exception as e:                            # noqa: BLE001
+                out.append("[NG] %6d 字　拋出 %s" % (size, e))
+                break
+
         # **A/B：第一個字元是不是 `[` 有差嗎？** 2026-09-23 送進去的正好只有
         # 一個 `[`，而那是對話標記的開頭。若換掉開頭就寫得進去，那答案就定了
         # ——把 conversation_marker 改成不以 `[` 開頭即可，不必改程式。

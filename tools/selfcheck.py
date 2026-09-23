@@ -924,6 +924,10 @@ CHECKS = [
      "fill 不管用時會換 insert_text / JS，全部失敗就不送出"),
     ("ai/tgenie.py", "def probe_input",
      "--selftest 會先探測輸入框的體質"),
+    ("ai/tgenie.py", "長度階梯",
+     "--selftest 量得出「從哪個長度開始寫不進去」"),
+    ("ai/tgenie.py", "def _verify_sent",
+     "分得出「寫不進去」與「送出時被截斷」"),
     ("tools/uitest_cleanup.py", "def test_input_matches",
      "有工具在守輸入框寫入的守門"),
 
