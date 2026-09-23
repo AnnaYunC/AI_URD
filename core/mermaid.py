@@ -51,7 +51,12 @@ _LAYOUT_RE = re.compile(r"^\s*%%\s*urd-layout:\s*(.*)$", re.I)
 _COMMENT_RE = re.compile(r"^\s*%%")
 _IGNORABLE_RE = re.compile(r"^\s*(classDef|class|style|linkStyle|click|direction)\b", re.I)
 # subgraph / end 目前不支援。碰到就整份放棄，交回文字編輯。
-_UNSUPPORTED_RE = re.compile(r"^\s*(subgraph|end)\b", re.I)
+# `subgraph` 一定是關鍵字；`end` 只有**單獨成行**時才是（它是用來關閉
+# subgraph 的）。2026-09-23 實測踩到：AI 把終點節點取名 `End`，於是
+# `End([完成 SSP 更新且津貼生效])` 被當成關鍵字，**整張圖解析失敗**，
+# 匯出靜默退回一段 Mermaid 原始碼。而我們自己的提示詞就寫著「一定要有
+# 起點與終點」—— 取名 End 再自然不過，這個坑是我們自己挖的。
+_UNSUPPORTED_RE = re.compile(r"^\s*subgraph\b|^\s*end\s*;?\s*$", re.I)
 
 _ID = r"[A-Za-z0-9_][\w\-]*"
 

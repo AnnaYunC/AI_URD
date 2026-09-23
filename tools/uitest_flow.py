@@ -75,6 +75,38 @@ def test_reject():
     check(MM.parse("") is not None, "空字串回空 Flow 而不是 None")
 
 
+def test_node_named_end():
+    """**節點取名 `End` 不可以讓整張圖失效。**
+
+    2026-09-23 真實產出踩到：AI 畫的 to-be 流程圖終點寫成
+    `End([完成 SSP 更新且津貼生效])`，而 `end` 是 Mermaid 關閉 subgraph
+    關閉 subgraph 的關鍵字 —— 舊的判斷式把「以 subgraph 或 end 開頭」
+    `parse()` 回 None，匯出**靜默退回一段 Mermaid 原始碼**。
+
+    最諷刺的是這個坑是我們自己挖的：`p3b_narrative.md` 明文要求
+    「一定要有起點與終點」，而終點節點取名 End 再自然不過。
+
+    關鍵字只有**單獨成行**時才算，所以兩個方向都要驗：End 節點要能畫，
+    真正的 subgraph／end 仍然要退回文字（那是 §10 第 9 項的決定）。
+    """
+    print("\n[節點取名 End]")
+    flow = MM.parse("flowchart LR\n  S([開始]) --> A[做事]\n  A --> End([完成])\n")
+    check(flow is not None, "**終點節點叫 End，整張圖仍然解析得出來**")
+    if flow is not None:
+        check(len(flow.nodes) == 3 and len(flow.edges) == 2,
+              "節點與邊的數量正確",
+              "%d 節點 / %d 邊" % (len(flow.nodes), len(flow.edges)))
+        check(any(n.id == "End" for n in flow.nodes), "End 真的變成一個節點")
+        check(MM.parse(MM.dumps(flow)) is not None, "序列化回去還讀得回來")
+
+    check(MM.parse("flowchart LR\n  A --> ENDING[尾聲]\n") is not None,
+          "以 end 開頭的其他識別字（ENDING）也不受影響")
+    check(MM.parse("flowchart LR\n subgraph X\n A-->B\n end\n") is None,
+          "真正的 subgraph 仍然退回文字（寧可讓人用文字改，也不要吃掉一半）")
+    check(MM.parse("flowchart LR\n A --> B\n end\n") is None,
+          "單獨成行的 end 仍然當成關鍵字")
+
+
 def test_dialects():
     """AI 實際寫得出來的 Mermaid 方言都要畫得出圖。
 
@@ -371,6 +403,7 @@ def main() -> int:
     app = QApplication(sys.argv[:1])                        # noqa: F841
     test_roundtrip()
     test_reject()
+    test_node_named_end()
     test_dialects()
     test_layout()
     test_link_mode()

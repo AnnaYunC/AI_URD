@@ -940,6 +940,11 @@ CHECKS = [
     ("tools/uitest_cleanup.py", "def test_input_matches",
      "有工具在守輸入框寫入的守門"),
 
+    ("core/mermaid.py", "只有**單獨成行**時才是",
+     "節點取名 End 不會讓整張流程圖失效"),
+    ("tools/uitest_flow.py", "def test_node_named_end",
+     "有工具在守 End 節點"),
+
     # --- 真實產出回歸（2026-09-23，SSP 提名案例）---
     ("ai/prompts/p3b_narrative.md", "每一條「擋下來」的規則",
      "to-be 流程圖要蓋得到需求裡的每一條阻擋規則"),
