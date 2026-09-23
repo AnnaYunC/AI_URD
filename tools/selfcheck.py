@@ -917,6 +917,14 @@ CHECKS = [
     ("export/labels.py", "Citations not found in the transcript",
      "未驗證引文的警語不再有單複數問題"),
 
+    # --- 真實產出回歸（2026-09-23，SSP 提名案例）---
+    ("ai/prompts/p3b_narrative.md", "每一條「擋下來」的規則",
+     "to-be 流程圖要蓋得到需求裡的每一條阻擋規則"),
+    ("ai/prompts/p3c_roles_nfr.md", "同一個角色只能出現一列",
+     "角色不得重複列出"),
+    ("ai/prompts/p3c_roles_nfr.md", "會議待辦不是角色",
+     "會後待辦不得被當成系統角色"),
+
     # --- 拖拉視窗：版面要跟著收，不是把右邊裁掉（2026-09-23）---
     ("ui/tab_urd.py", "def _fit_columns",
      "需求清單的欄寬跟著視窗走，固定欄也會收"),

@@ -22,7 +22,7 @@ APP_NAME = "URD Studio"
 BUILD = "2026-09-23.2"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "可能作法的四類改成 IT 解／HRDS 開發／HRDS 顧問服務／User 自己可動手，拿掉「系統解」"
+BUILD_NOTE = "提示詞兩條：to-be 流程圖要涵蓋每一條阻擋規則、User Roles 不得重複或混進會後待辦"
 
 
 def git_head() -> str:
