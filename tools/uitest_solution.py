@@ -182,8 +182,15 @@ def test_route_gatekeeping():
     check(sol.normalize("") == sol.OTHER, "空值落到 other")
     # **後果是查表得到的，不是 AI 寫的** —— 這是這個設計的核心。
     for k in sc.keys():
-        check(bool(sc.owner(k)) and bool(sc.nature(k)) and bool(sc.next_step(k)),
-              "%s 有 owner / nature / next_step" % k)
+        check(bool(sc.owner(k)) and bool(sc.next_step(k)),
+              "%s 有 owner / next_step" % k)
+    # **不可以再長出 `nature`（系統解／非系統解）。** 它不是分類，而畫面上
+    # 一旦顯示就會被讀成第五個選項（2026-09-23 使用者回報）。
+    import json as _json
+    raw = _json.load(open(os.path.join(ROOT, "config", "solution_scheme.json"),
+                          encoding="utf-8"))
+    check(not any("nature" in r for r in raw["routes"]),
+          "詞彙表沒有 nature 欄位（那不是分類）")
 
 
 def test_secondary_drops_unknown(proj):
@@ -272,8 +279,11 @@ def test_ui(proj):
     check("討論的起點" in texts or "起點" in texts, "警語出現在畫面上")
     check("無法點回逐字稿" in texts, "明講它沒有佐證")
     from core import solution as sol
-    check(sol.scheme().owner(proj.solution.route) in texts,
-          "「找誰」出現在畫面上")
+    sc = sol.scheme()
+    check(sc.next_step(proj.solution.route) in texts,
+          "「下一步」出現在畫面上（誰做什麼寫在這裡，不是 pill）")
+    check("系統解" not in texts,
+          "**畫面上不再出現「系統解」**（那不是分類，使用者會讀成第五個選項）")
     # 負向控制：把 route 換成清單外的值，畫面要說「歸不了類」而不是硬挑一類。
     import copy
     bad = copy.deepcopy(proj.solution)

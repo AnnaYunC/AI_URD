@@ -283,9 +283,11 @@ class AnalysisTab(QWidget):
         row = QHBoxLayout(); row.setSpacing(T.S2)
         known = sp.route in sc.keys()
         if known:
+            # **只有一顆 pill：類別。** 曾經並排三顆（類別／系統解／找 HRDS），
+            # 而「系統解」根本不是分類，使用者讀成第五個選項（2026-09-23 回報）；
+            # 「找 HRDS」則跟「HRDS 開發」這個類別名重複。誰做什麼寫在下一步那一行，
+            # 那裡才講得完「HRDS 提單、IT 開發」這種兩段式的答案。
             row.addWidget(Pill(sc.label(sp.route, lang), T.INDIGO, T.INDIGO_SOFT))
-            row.addWidget(Pill.plain(sc.nature(sp.route, lang)))
-            row.addWidget(Pill.plain(tr("找 %s") % sc.owner(sp.route, lang)))
         else:
             # AI 挑了清單外的值。**明講歸不了類並附上原文**，不要硬塞一個
             # 看起來合理的分類 —— 四選一猜錯，使用者會照著去找錯的人。

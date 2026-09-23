@@ -1,61 +1,53 @@
 {
-  "_comment": "落地路徑詞彙表。AI 只能從 key 裡面挑一個，認不出來會落到 other。owner/nature/next_step 是本地查表得到的，不是 AI 生成的。key 是內部識別碼、不顯示給人看：`it_system` 保留舊名是為了已存的 .urdproj 讀得回來，它的意思是「HR 系統功能」，其中 RP 是 HRDS 開發的。使用者的對口一律是 HRDS（2026-09-22 使用者說明），所以沒有任何一條路徑的 owner 是 IT。",
+  "_comment": "落地路徑詞彙表。AI 只能從 key 裡面挑一個，認不出來會落到 other。owner / next_step 是本地查表得到的，不是 AI 生成的。**四類的軸是「誰動手」**（2026-09-23 使用者定案）：IT／HRDS 開發／HRDS 顧問／使用者自己。key 是內部識別碼、不顯示給人看，`it_system` 與 `hrds_tool` 保留舊名是為了已存的 .urdproj 讀得回來。**不要再加 `nature`（系統解／非系統解）**：它不是分類，而畫面上一旦顯示它就會被讀成第五個選項（2026-09-23 使用者回報）；它對使用者也沒有任何行動含意。",
   "routes": [
     {
       "key": "it_system",
-      "label": "HR 系統功能",
-      "label_en": "HR System",
-      "owner": "HRDS",
-      "owner_en": "HRDS",
-      "nature": "系統解",
-      "nature_en": "System",
-      "hint": "動到 RP / LMS / PeopleSoft 本身的功能。",
-      "hint_en": "Changes RP / LMS / PeopleSoft themselves.",
-      "next_step": "找 HRDS 提需求。RP 由 HRDS 直接開發；LMS 與 PeopleSoft 由 HRDS 協助向 IT 提單，最後由 IT 開發。",
-      "next_step_en": "Raise it with HRDS. RP is built by HRDS; for LMS and PeopleSoft, HRDS files the request with IT, and IT builds it.",
-      "prompt_hint": "要改的是公司 HR 系統本身的功能（加欄位、改流程、改報表、系統間串接）。公司的 HR 系統只有三個：RP（選／用，只有台灣與美國在用，HRDS 開發）、LMS（育，全 Region 統一，IT 開發）、PeopleSoft（留／薪酬，全 Region 統一，IT 開發）。"
+      "label": "IT 解",
+      "label_en": "IT Solution",
+      "owner": "IT（HRDS 協助提單）",
+      "owner_en": "IT (HRDS files the request)",
+      "hint": "要動 LMS 或 PeopleSoft 本身的功能。",
+      "hint_en": "Changes LMS or PeopleSoft itself.",
+      "next_step": "找 HRDS。他會協助你向 IT 提單，最後由 IT 開發。",
+      "next_step_en": "Talk to HRDS; they file the request with IT, and IT builds it.",
+      "prompt_hint": "要改的是 IT 負責的 HR 系統本身：LMS（育，全 Region 統一）或 PeopleSoft（留／薪酬，全 Region 統一）的功能 —— 加欄位、改流程、改報表、系統間串接。"
     },
     {
       "key": "hrds_tool",
-      "label": "HRDS 小工具",
-      "label_en": "HRDS Tool",
+      "label": "HRDS 開發",
+      "label_en": "HRDS Build",
       "owner": "HRDS",
       "owner_en": "HRDS",
-      "nature": "系統解",
-      "nature_en": "System",
-      "hint": "數位轉型、流程自動化、提升工作效率與產出 —— HRDS 開一支桌機版工具。",
-      "hint_en": "Digital transformation / automation — HRDS builds a desktop tool.",
-      "next_step": "找 HRDS 討論開發範圍與時程。產出是一支不需安裝環境的桌機版 .exe。",
-      "next_step_en": "Talk to HRDS about scope and timeline; the output is a standalone desktop .exe.",
-      "prompt_hint": "不動上面三個 HR 系統，而是另外做一支桌機版小工具（.exe）把重複的人工步驟自動化，例如批次整理檔案、自動產報表、把兩份資料對起來。需求所在的 Region 沒有對應系統時（例如日本的選／用沒有 RP），通常也落在這裡。"
-    },
-    {
-      "key": "self_serve",
-      "label": "自己就做得到",
-      "label_en": "Self-Serve",
-      "owner": "使用者自己",
-      "owner_en": "The requestor",
-      "nature": "非系統解",
-      "nature_en": "Non-system",
-      "hint": "現有工具就做得到，缺的是範例或作法。",
-      "hint_en": "Existing tools already cover it; what is missing is an example or a method.",
-      "next_step": "照下面的建議自己試一次。系統本來就有這個功能、只是不會操作的話，找 HRDS。",
-      "next_step_en": "Try it yourself with the suggestions below. If the system already does this and you just don't know how, ask HRDS.",
-      "prompt_hint": "使用者用手上現有的工具就能自己完成，只是缺一個範例、公式、範本或作法。也包括「RP / LMS / PeopleSoft 其實已經有這個功能，只是不會操作」—— 那不需要開發。"
+      "hint": "RP 的功能調整，或另外做一支桌機小工具。",
+      "hint_en": "A change to RP, or a new desktop tool.",
+      "next_step": "找 HRDS 討論範圍與時程。RP 的調整與桌機小工具都是 HRDS 自己開發。",
+      "next_step_en": "Talk to HRDS about scope and timeline; HRDS builds both RP changes and desktop tools.",
+      "prompt_hint": "動手的是 HRDS，兩種情形都算：(a) 要改 RP（選／用，只有台灣與美國在用，HRDS 開發）本身的功能；(b) 不動任何 HR 系統，另外做一支桌機版小工具（.exe）把重複的人工步驟自動化，例如批次整理檔案、自動產報表、把兩份資料對起來。需求所在的 Region 沒有對應系統時（例如日本的選／用沒有 RP），通常也落在這裡。"
     },
     {
       "key": "hrds_advisory",
-      "label": "HRDS 顧問討論",
+      "label": "HRDS 顧問服務",
       "label_en": "HRDS Advisory",
       "owner": "HRDS",
       "owner_en": "HRDS",
-      "nature": "非系統解",
-      "nature_en": "Non-system",
-      "hint": "不需要程式，需要的是一份文件、一套作法或一個 solution idea。",
-      "hint_en": "No software needed — what is needed is a document, a method, or a solution idea.",
+      "hint": "不需要程式，要的是一份文件、一套作法或一個 solution idea。",
+      "hint_en": "No software needed — a document, a method, or a solution idea.",
       "next_step": "找 HRDS 討論。產出會是一份文件或一套作法，不是一個系統。",
       "next_step_en": "Talk to HRDS; the output will be a document or a method, not a system.",
       "prompt_hint": "不需要特定的程式幫忙 —— 使用者要的可能是一份文件、一份流程建議、一個 solution idea，或是把問題重新界定一次。"
+    },
+    {
+      "key": "self_serve",
+      "label": "User 自己可動手",
+      "label_en": "Self-Serve",
+      "owner": "你自己（HRDS 可以教）",
+      "owner_en": "You (HRDS can show you how)",
+      "hint": "用現有的 AI 工具，或系統本來就有的功能就做得到。",
+      "hint_en": "Existing AI tools, or a function the system already has.",
+      "next_step": "照下面的建議自己試一次。不知道怎麼操作就找 HRDS，他們可以教你。",
+      "next_step_en": "Try it yourself with the suggestions below; if you are unsure how, HRDS can show you.",
+      "prompt_hint": "使用者自己就完成得了，不需要任何人開發。兩種情形：(a) 用現有的 AI 工具（公司只有 t-Genie 網頁版）或手上的 Excel 就做得到，缺的只是一個範例、公式或作法；(b) RP / LMS / PeopleSoft 可能本來就有這個功能，只是使用者不知道。**第 (b) 種你只能寫「可能已經有，建議先問 HRDS」** —— 你並不知道這三個系統各有哪些功能，寫成「LMS 已經有這個功能」是在編造。"
     }
   ]
 }

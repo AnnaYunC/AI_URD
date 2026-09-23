@@ -26,8 +26,17 @@ URD 的每一個欄位都能點回某個人在某一刻說的某一句話（§11
 
 `route` 是四選一（詞彙表在 `config/solution_scheme.json`），AI 只挑一個 key
 並說明理由。**「該找誰、下一步做什麼」不問 AI** —— 那是每一條路徑固定的
-`owner` / `nature` / `next_step`，本地查表得到。同一份輸入跑兩次，分類可能
-會飄，但「判成 hrds_tool 就是找 HRDS」永遠不會飄。
+`owner` / `next_step`，本地查表得到。同一份輸入跑兩次，分類可能會飄，
+但「判成 hrds_tool 就是找 HRDS 開發」永遠不會飄。
+
+**四類的軸是「誰動手」**（2026-09-23 使用者定案）：IT 解 / HRDS 開發 /
+HRDS 顧問服務 / User 自己可動手。第二類叫「開發」而不是「小工具」，
+是因為 RP 是 HRDS 開發的系統 —— 改 RP 的功能既不是 IT 解、也不是小工具，
+不改名的話那件事無處可放。
+
+**不要再加 `nature`（系統解／非系統解）欄位。** 它曾經存在並顯示在畫面上，
+而使用者讀到的是「第五個分類」（2026-09-23 回報）；它對使用者也沒有任何
+行動含意 —— 知道這是不是系統解，不會改變他下一步要做什麼。
 
 ## 公司環境限制的事實來源是一份外置清單
 
@@ -98,8 +107,6 @@ class Route:
     label_en: str = ""
     owner: str = ""
     owner_en: str = ""
-    nature: str = ""
-    nature_en: str = ""
     hint: str = ""
     hint_en: str = ""
     next_step: str = ""
@@ -135,10 +142,6 @@ class Scheme:
         r = self.by_key(key)
         return _pick_lang(r.owner, r.owner_en, lang) if r else ""
 
-    def nature(self, key: str, lang: str = "") -> str:
-        r = self.by_key(key)
-        return _pick_lang(r.nature, r.nature_en, lang) if r else ""
-
     def hint(self, key: str, lang: str = "") -> str:
         r = self.by_key(key)
         return _pick_lang(r.hint, r.hint_en, lang) if r else ""
@@ -151,8 +154,8 @@ class Scheme:
         """給提示詞用的四段說明。AI 只能從這裡面挑一個 key。"""
         out = []
         for r in self.routes:
-            out.append("- `%s`（%s，%s，由 %s 負責）：%s"
-                       % (r.key, r.label, r.nature, r.owner, r.prompt_hint or r.hint))
+            out.append("- `%s`（%s，由 %s 負責）：%s"
+                       % (r.key, r.label, r.owner, r.prompt_hint or r.hint))
         return "\n".join(out)
 
 
@@ -185,15 +188,13 @@ def _load_scheme() -> Scheme:
             key=str(d.get("key", "")), label=str(d.get("label", "")),
             label_en=str(d.get("label_en", "")),
             owner=str(d.get("owner", "")), owner_en=str(d.get("owner_en", "")),
-            nature=str(d.get("nature", "")), nature_en=str(d.get("nature_en", "")),
             hint=str(d.get("hint", "")), hint_en=str(d.get("hint_en", "")),
             next_step=str(d.get("next_step", "")),
             next_step_en=str(d.get("next_step_en", "")),
             prompt_hint=str(d.get("prompt_hint", ""))))
     if not routes:
         # 設定檔壞掉不該讓整個功能消失：留一條路徑，內容照樣顯示得出來。
-        routes = [Route(key="hrds_advisory", label="HRDS 顧問討論",
-                        owner="HRDS", nature="非系統解")]
+        routes = [Route(key="hrds_advisory", label="HRDS 顧問服務", owner="HRDS")]
     return Scheme(routes=routes)
 
 
@@ -213,8 +214,8 @@ def reload() -> Scheme:
 def normalize(value: str) -> str:
     """把 AI 回的路徑收斂成合法 key。容忍 key、中英顯示標籤與去標點的近似。
 
-    認不出來一律回 `OTHER` —— 四選一裡猜一個，有 25% 的機率把「自己就做得到」
-    講成「要改 RP」，而使用者會照著去做。
+    認不出來一律回 `OTHER` —— 四選一裡猜一個，有 25% 的機率把「User 自己
+    可動手」講成「要改 RP」，而使用者會照著去做。
     """
     sc = scheme()
     v = str(value or "").strip()
@@ -312,14 +313,13 @@ class SolutionPreview:
 
 
 def summary_line(sp: "SolutionPreview", lang: str = "") -> str:
-    """一行式結論：`HRDS 小工具 · 系統解 · 找 HRDS`。
+    """一行式結論：`HRDS 開發　·　HRDS`。
 
-    **三個欄位全部是查表得到的**，不是 AI 寫的一句話 —— 所以它在畫面、
+    **兩個欄位都是查表得到的**，不是 AI 寫的一句話 —— 所以它在畫面、
     在 PRD 交接註記、在任何地方都完全一致。
     """
     sc = scheme()
-    parts = [sc.label(sp.route, lang), sc.nature(sp.route, lang),
-             sc.owner(sp.route, lang)]
+    parts = [sc.label(sp.route, lang), sc.owner(sp.route, lang)]
     return "　·　".join(p for p in parts if p)
 
 
@@ -334,7 +334,6 @@ def as_handoff(sp: "SolutionPreview", lang: str = "") -> Dict[str, object]:
     return {
         "_ai_guess": "以下為 AI 對落地方式的推測，非訪談內容、無逐字稿佐證，不可引用為需求",
         "route": sc.label(sp.route, lang),
-        "route_nature": sc.nature(sp.route, lang),
         "route_owner": sc.owner(sp.route, lang),
         "route_reason": sp.route_reason,
         "secondary": [sc.label(k, lang) for k in sp.secondary],

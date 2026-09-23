@@ -192,7 +192,6 @@
   "待確認事項與假設；下游 AI 產 PRD 時據此避免把推測當事實": "Open items and assumptions, so a downstream AI writing the PRD does not treat guesses as facts",
   "待複核清單": "Review list",
   "必問（依缺漏欄位列出）": "Must-ask (from missing fields)",
-  "找 %s": "Owner: %s",
   "找不到「%s」": "\"%s\" not found",
   "找到之後按 Enter 或雙擊就會跳到那個章節。這裡只找不改 —— 要換掉一個講錯的專有名詞，請在下一次分析的「專有名詞校正」那一步做，那裡才會連逐字稿與佐證引文一起改。": "Press Enter or double-click a result to jump to that section. This only finds — it changes nothing. To replace a misheard term, do it in the terminology-correction step of the next analysis; that is the only place where the transcript and the quoted evidence are changed together.",
   "技術細節": "Technical details",

@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-09-23.1"
+BUILD = "2026-09-23.2"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "拖拉視窗時版面會跟著收：需求清單與 User Roles 的欄寬自適應、佐證面板讓寬度、不再出現水平捲軸"
+BUILD_NOTE = "可能作法的四類改成 IT 解／HRDS 開發／HRDS 顧問服務／User 自己可動手，拿掉「系統解」"
 
 
 def git_head() -> str:

@@ -1045,6 +1045,12 @@ CHECKS = [
 
     # --- 2026-09-21：Solution Preview（落地路徑）---
     ("config/solution_scheme.json", "hrds_tool", "四條落地路徑的詞彙表外置"),
+    ("config/solution_scheme.json", "HRDS 開發",
+     "第二類叫「開發」不叫「小工具」—— RP 是 HRDS 開發的系統（2026-09-23）"),
+    ("config/solution_scheme.json", "User 自己可動手",
+     "四類的軸是「誰動手」"),
+    ("tools/uitest_solution.py", "詞彙表沒有 nature 欄位",
+     "「系統解」不會再長回來（它不是分類）"),
     ("config/env_constraints.json", "constraints",
      "公司環境限制是使用者自己維護的外置清單"),
     ("core/solution.py", "def strip_refs",
