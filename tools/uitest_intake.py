@@ -406,6 +406,14 @@ def test_request():
           "bg=%s scope=%s" % (tab.card_bg.pos(), tab.card_scope.pos()))
     check(tab.card_pain.y() == tab.card_kpi.y() == tab.card_wish.y(),
           "下層三張同一列")
+    bg_right = tab.card_bg.geometry().right()
+    kpi_right = tab.card_kpi.geometry().right()
+    check(abs(bg_right - kpi_right) <= 1 and tab.card_bg.x() == tab.card_pain.x(),
+          "Background／Request 的寬度對齊下層 Pain-point＋Benefit",
+          "bg 右緣 %d、KPI 右緣 %d" % (bg_right, kpi_right))
+    check(abs(tab.card_scope.x() - tab.card_wish.x()) <= 1
+          and abs(tab.card_scope.width() - tab.card_wish.width()) <= 1,
+          "Scope 跟 System wish date 同寬、切齊")
     tab.resize(700, 900)
     QApplication.processEvents()
     check(tab.card_scope.y() > tab.card_bg.y() and tab.card_scope.x() == tab.card_bg.x(),

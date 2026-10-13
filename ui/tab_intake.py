@@ -120,7 +120,9 @@ class IntakeTab(QWidget):
         return frame
 
     def _place_cards(self, narrow: bool):
-        """寬：上 2 下 3（6 欄格線，上層各佔 3、下層各佔 2）。窄：一欄由上往下。"""
+        """寬：6 欄格線。上層 Background／Request 佔 4 欄，右緣對齊下層
+        Pain-point＋Benefit；Scope 佔 2 欄，跟 System wish date 同寬（2026-10-13
+        使用者要求）。下層三張各佔 2。窄：一欄由上往下。"""
         if narrow == self._narrow:
             return
         self._narrow = narrow
@@ -134,8 +136,8 @@ class IntakeTab(QWidget):
             for r, c in enumerate(cards):
                 g.addWidget(c, r, 0, 1, 6)
         else:
-            g.addWidget(self.card_bg, 0, 0, 1, 3)
-            g.addWidget(self.card_scope, 0, 3, 1, 3)
+            g.addWidget(self.card_bg, 0, 0, 1, 4)
+            g.addWidget(self.card_scope, 0, 4, 1, 2)
             g.addWidget(self.card_pain, 1, 0, 1, 2)
             g.addWidget(self.card_kpi, 1, 2, 1, 2)
             g.addWidget(self.card_wish, 1, 4, 1, 2)
@@ -201,7 +203,8 @@ class IntakeTab(QWidget):
     def _section_scope(self, cl):
         self._head(cl, "Scope",
                    tr("影響到哪些人、哪些地區（組織範圍，不是 URD 的功能範圍）。"))
-        self._scope_checks = self._checks(cl, scope_options(), cols=2)
+        # 跟 System wish date 同寬（三分之一），一欄排下來才不會把英文切掉。
+        self._scope_checks = self._checks(cl, scope_options(), cols=1)
         self.lb_scope_empty = self._empty_note()
         cl.addWidget(self.lb_scope_empty)
         self.in_scope_other = QLineEdit()
