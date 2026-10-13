@@ -2754,10 +2754,17 @@ URD 只是一份 0/6 的草稿，落在草稿上會讓人以為那就是成果�
 ### 6.1 Design tokens（`ui/theme.py`，唯一來源）
  
 背景 `#F8F9FA` / 表面 `#FFFFFF` / 邊框 `#E0E3E7` / 分隔 `#EEF0F2`；
-文字 `#1F2328` `#5F6368` `#9AA0A6`；Primary `#1A73E8`（soft `#E8F0FE`）；
-Extracted `#1E8E3E`、Inferred `#B06000`（accent `#F9AB00`）、Missing `#80868B`、
-Error `#D93025`；圓角 8 / 6 / 999；間距階 4 / 8 / 12 / 16 / 24 / 32；
-UI 字級 11 / 13 / 14 / 16 / 20 / 26；**內文另有一個 token `FS_READ` = 16**。
+文字 `#1F2328` `#5F6368` `#6E7378`（停用另用 `TEXT_DISABLED` `#9AA0A6`）；Primary `#1967D2`（soft `#E8F0FE`）；
+Extracted `#137333`、Inferred `#A85A00`（accent `#F9AB00`）、Missing `#646A6F`、
+Error `#C5221F`；輸入框框線 `INPUT_BORDER` `#8F959B`；圓角 8 / 6 / 999；間距階 4 / 8 / 12 / 16 / 24 / 32；
+UI 字級 12 / 13 / 14 / 16 / 20 / 26；**內文另有一個 token `FS_READ` = 16**。
+
+**對比度一律過 WCAG AA**（2026-10-13 依 UI-UX-Pro-Max 的無障礙準則實測後調整）：
+文字 ≥ 4.5:1（含 pill 的字印在自己的淺色底上），輸入框邊界 ≥ 3:1，最小字級 12px。
+舊的最淡文字色 `#9AA0A6` 在白底只有 2.64:1，而它裝的是提示與存放位置這類真的資訊。
+`selfcheck` 的「設計 token 對比度」契約用算的守著；匯出（`export/*`）用同一組值。
+UI-UX-Pro-Max 推薦的青綠／橘配色與 Plus Jakarta Sans **沒有採用**：青綠會跟 Extracted 的綠撞在一起，
+那個字型沒有中文、又要從 Google 載入（公司網路連不到）。
  
 原則：層次靠**間距 + 背景明度差**（白卡片 `#FFFFFF` 疊在 `#F8F9FA` 上），
 不用陰影、不用裝飾性 Unicode。**框線本身是訊號，不是裝飾** —— 見 §6.4。

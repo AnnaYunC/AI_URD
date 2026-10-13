@@ -297,7 +297,7 @@ def _handoff_block(doc: URDDocument, ds, solution=None) -> str:
 # ==========================================================================
 _CSS = """
 :root{--bg:#F8F9FA;--sf:#FFF;--bd:#E0E3E7;--dv:#EEF0F2;--tx:#1F2328;--t2:#5F6368;
---t3:#9AA0A6;--pr:#1A73E8;--gn:#1E8E3E;--am:#B06000;--gy:#80868B;}
+--t3:#6E7378;--pr:#1967D2;--gn:#137333;--am:#A85A00;--gy:#646A6F;}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);line-height:1.65;
 font-family:"Microsoft JhengHei","Noto Sans TC","PingFang TC",sans-serif;font-size:14px}
@@ -318,15 +318,15 @@ font-weight:700;vertical-align:middle}
 .p-extracted{background:#E6F4EA;color:var(--gn)}
 .p-inferred{background:#FEF7E0;color:var(--am)}
 .p-missing{background:#F1F3F4;color:var(--gy)}
-.p-must{background:#FCE8E6;color:#D93025}
+.p-must{background:#FCE8E6;color:#C5221F}
 .p-should{background:#FEF7E0;color:var(--am)}
 .p-nice{background:#F1F3F4;color:var(--gy)}
 .p-custom{background:#F1F3F4;color:#5F6368}
 .note{margin:10px 0;padding:10px 12px;background:#FAFBFC;border:1px solid var(--bd);
       border-left:3px solid var(--gy);border-radius:6px;font-size:13px}
 .note b{color:#5F6368;font-size:11px;letter-spacing:.04em}
-.note .stamp{color:#9AA0A6;font-size:11px;margin-left:6px}
-.ev-warn{color:#B06000;font-size:12px;margin:6px 0 0 14px}
+.note .stamp{color:#6E7378;font-size:11px;margin-left:6px}
+.ev-warn{color:#A85A00;font-size:12px;margin:6px 0 0 14px}
 .note .note-title{font-weight:600;color:#1F2328;margin-top:4px}
 table{width:100%;border-collapse:collapse;background:var(--sf);border:1px solid var(--bd);
 border-radius:8px;overflow:hidden;margin:10px 0}
@@ -725,13 +725,13 @@ def _one_line(value) -> str:
 # 不支援 flex/grid/border-radius/letter-spacing，因此預覽另走 table-based 版面。
 # 匯出用的 to_html() 仍維持現代 CSS，兩者內容一致、樣式各自最佳化。）
 # ==========================================================================
-_QP = {"extracted": ("#1E8E3E", "#E6F4EA"), "inferred": ("#B06000", "#FEF7E0"),
-       "missing": ("#80868B", "#F1F3F4"), "Must Have": ("#D93025", "#FCE8E6"),
-       "Should Have": ("#B06000", "#FEF7E0"), "Nice to Have": ("#80868B", "#F1F3F4")}
+_QP = {"extracted": ("#137333", "#E6F4EA"), "inferred": ("#A85A00", "#FEF7E0"),
+       "missing": ("#646A6F", "#F1F3F4"), "Must Have": ("#C5221F", "#FCE8E6"),
+       "Should Have": ("#A85A00", "#FEF7E0"), "Nice to Have": ("#646A6F", "#F1F3F4")}
 
 
 def _qpill(text: str, key: str = "") -> str:
-    fg, bg = _QP.get(key or text, ("#80868B", "#F1F3F4"))
+    fg, bg = _QP.get(key or text, ("#646A6F", "#F1F3F4"))
     return ('<span style="background-color:%s; color:%s; font-size:11px;">'
             '&nbsp;%s&nbsp;</span>' % (bg, fg, _h(BADGE.get(text, text))))
 
@@ -757,9 +757,9 @@ def _qtable(cols, rows) -> str:
 
 def _qquote(e, doc: URDDocument) -> str:
     return ('<table border="0" cellpadding="6" cellspacing="0" width="100%%">'
-            '<tr><td width="3" bgcolor="#1A73E8"></td>'
+            '<tr><td width="3" bgcolor="#1967D2"></td>'
             '<td bgcolor="#FAFBFC" style="font-size:12px; color:#5F6368;">'
-            '<font color="#1A73E8"><b>%s</b></font>　%s：%s</td></tr></table>'
+            '<font color="#1967D2"><b>%s</b></font>　%s：%s</td></tr></table>'
             % (_h(e.line_ref), _h(_who(doc, e)), _h(e.quote)))
 
 
@@ -769,7 +769,7 @@ def _qnote(nt, doc) -> str:
     stamp = " ".join(b for b in (nt.author, nt.created_at) if b)
     title = ('<b>%s</b><br>' % _h(nt.title.strip())) if (nt.title or "").strip() else ""
     return ('<table border="0" cellpadding="6" cellspacing="0" width="100%%">'
-            '<tr><td width="3" bgcolor="#80868B"></td>'
+            '<tr><td width="3" bgcolor="#646A6F"></td>'
             '<td bgcolor="#FAFBFC" style="font-size:12px; color:#1F2328;">'
             '<font color="#5F6368" size="1"><b>' + LBL(doc, "note_human") + '</b> %s</font><br>%s%s'
             '</td></tr></table>'
@@ -782,7 +782,7 @@ def _qevidence(doc: URDDocument, items) -> str:
     good, bad = evcheck.cited(items), evcheck.unverified(items)
     out = [_qquote(e, doc) for e in good]
     if bad:
-        out.append('<p style="font-size:12px; color:#B06000;">%s</p>'
+        out.append('<p style="font-size:12px; color:#A85A00;">%s</p>'
                    % (LBL(doc, "evidence_unverified") % len(bad)))
     return "".join(out)
 
@@ -848,7 +848,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
         P.append(_qh(2, spec.title))
         if spec.kind == "requirement_list":
             if not doc.requirements:
-                P.append('<p style="color:#9AA0A6;"><i>%s</i></p>' % LBL(doc, "no_requirements"))
+                P.append('<p style="color:#6E7378;"><i>%s</i></p>' % LBL(doc, "no_requirements"))
             else:
                 P.append(_qtable(["ID", "Item", "Description (User Story)", "Priority",
                    "Expected (Date & Reason)"],
@@ -892,7 +892,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                     continue
                 P.append(_qh(3, fs.label, _qpill(f.source)))
                 if f.is_empty():
-                    P.append('<p style="color:#9AA0A6;"><i>%s</i></p>' % LBL(doc, "not_obtained"))
+                    P.append('<p style="color:#6E7378;"><i>%s</i></p>' % LBL(doc, "not_obtained"))
                 elif fs.kind == "list":
                     P.append('<ul style="margin-top:2px;">%s</ul>'
                              % "".join('<li style="font-size:13px;">%s</li>' % _h(x)

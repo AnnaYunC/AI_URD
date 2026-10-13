@@ -25,7 +25,7 @@ def _page_html(doc: URDDocument, body: str) -> str:
         '<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\','
         '\'PingFang TC\',sans-serif;'
         'color:#1F2328;">%s'
-        '<p style="margin-top:24px; font-size:8pt; color:#9AA0A6;">%s</p>'
+        '<p style="margin-top:24px; font-size:8pt; color:#6E7378;">%s</p>'
         '</body></html>' % (body, render.footer_text(doc)))
 
 

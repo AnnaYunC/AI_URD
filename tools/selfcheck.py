@@ -1643,6 +1643,58 @@ def _contract_no_qss_line_height():
     return out
 
 
+def _contrast_ratio(a: str, b: str) -> float:
+    """WCAG 2.x 相對亮度對比。"""
+    def lum(h):
+        c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+# (前景 token, 背景 token, 下限, 為什麼)。文字 4.5、控制項邊界 3（WCAG 1.4.11）。
+CONTRAST_PAIRS = [
+    ("TEXT", "SURFACE", 4.5, "內文"), ("TEXT_2", "SURFACE", 4.5, "次要文字"),
+    ("TEXT_3", "SURFACE", 4.5, "提示／說明（Faint）"), ("TEXT_3", "BG", 4.5, "灰底上的提示"),
+    ("PRIMARY", "SURFACE", 4.5, "連結與主色字"), ("PRIMARY", "PRIMARY_SOFT", 4.5, "選中的格式 chip"),
+    ("GREEN", "GREEN_SOFT", 4.5, "Extracted pill"), ("AMBER", "AMBER_SOFT", 4.5, "Inferred pill"),
+    ("GREY", "GREY_SOFT", 4.5, "Missing pill"), ("RED", "RED_SOFT", 4.5, "Must Have pill"),
+    ("INDIGO", "INDIGO_SOFT", 4.5, "參考文件 pill"),
+    ("INPUT_BORDER", "SURFACE", 3.0, "白紙上輸入框的邊界"),
+]
+
+
+def _contract_contrast(tokens: dict = None):
+    """**設計 token 的對比度要過 WCAG AA。**
+
+    2026-10-13 依 UI-UX-Pro-Max 的無障礙準則實測：最淡的文字色在白底只有
+    2.64:1（要 4.5），而它裝的是提示、存放位置這類真的資訊；pill 的字印在
+    自己的淺色底上也有三組不到 4.5。這一類退化**不會拋錯**，誰哪天把顏色調淡
+    一點，畫面照樣正常 —— 所以用算的守著。停用色（TEXT_DISABLED）不在此列，
+    停用的東西本來就該看起來不能用。
+    """
+    import re
+    if tokens is None:
+        src = _read("ui/theme.py")
+        tokens = dict(re.findall(r'^([A-Z_0-9]+)\s*=\s*"(#[0-9A-Fa-f]{6})"', src, re.M))
+    out = []
+    for fg, bg, need, why in CONTRAST_PAIRS:
+        if fg not in tokens or bg not in tokens:
+            out.append("ui/theme.py 找不到 %s 或 %s（%s）" % (fg, bg, why))
+            continue
+        r = _contrast_ratio(tokens[fg], tokens[bg])
+        if r < need:
+            out.append("%s %s 在 %s %s 上只有 %.2f:1，要 ≥ %.1f（%s）"
+                       % (fg, tokens[fg], bg, tokens[bg], r, need, why))
+    # 負向控制：把提示色換回舊值，這條契約一定要叫。
+    if tokens.get("_neg") is None and not out:
+        bad = dict(tokens, TEXT_3="#9AA0A6", _neg="1")
+        if not _contract_contrast(bad):
+            out.append("負向控制失敗：TEXT_3 換回 #9AA0A6 時對比度契約沒有叫")
+    return out
+
+
 def _contract_no_stale_api_refs():
     """不可以有人引用一個已經不存在的函式。
 
@@ -1776,6 +1828,7 @@ CONTRACTS = [
     ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
     ("tooltip 字典不得含 Markdown", _contract_no_markdown_in_tooltips),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
+    ("設計 token 對比度（WCAG AA）", _contract_contrast),
     ("介面字串不得在模組層級翻譯", _contract_no_module_level_tr),
     ("品質評分 key 對照", _contract_quality_keys),
     ("提示詞變數對照", _contract_prompt_vars),

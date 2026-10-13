@@ -114,7 +114,7 @@ td{border:1px solid #E0E3E7;padding:8px 12px;vertical-align:top;}
 td.k{width:220px;color:#5F6368;background:#F8F9FA;}
 ul,ol{margin:8px 0;padding-left:22px;}
 li{margin:4px 0;}
-.empty{color:#9AA0A6;font-style:italic;}
+.empty{color:#6E7378;font-style:italic;}
 """
 
 
@@ -185,7 +185,7 @@ def to_qt_preview(form: IntakeForm) -> str:
 
 
 def _qt_empty() -> str:
-    return "<span style='color:#9AA0A6;'><i>%s</i></span>" % _h(EMPTY)
+    return "<span style='color:#6E7378;'><i>%s</i></span>" % _h(EMPTY)
 
 
 def _qt_list(items, *, ordered: bool) -> str:

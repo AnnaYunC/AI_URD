@@ -18,27 +18,35 @@ BORDER = "#E0E3E7"
 DIVIDER = "#EEF0F2"
 # 可以輸入的東西要比「容器」的框深一階：輸入框跟卡片同一個 #E0E3E7 的話，
 # 在白紙上幾乎看不見，使用者分不出哪裡能打字（2026-10-13 UI/UX 審查）。
-INPUT_BORDER = "#C4C9CF"
-INPUT_BORDER_HOVER = "#9AA0A6"
+# 控制項的邊界要 ≥ 3:1（WCAG 1.4.11）—— 白紙上的白色輸入框，框就是唯一的線索。
+INPUT_BORDER = "#8F959B"
+INPUT_BORDER_HOVER = "#5F6368"
 
 TEXT = "#1F2328"
 TEXT_2 = "#5F6368"
-TEXT_3 = "#9AA0A6"
+# 最淡的一階**仍然要能讀**：它裝的是提示、存放位置、說明這類真的資訊。
+# 舊值 #9AA0A6 在白底只有 2.64:1（WCAG AA 要 4.5），2026-10-13 依
+# UI-UX-Pro-Max 的無障礙準則實測後加深。停用狀態另用 TEXT_DISABLED ——
+# 停用的東西本來就該看起來不能用，對比度規範也不要求它。
+TEXT_3 = "#6E7378"
+TEXT_DISABLED = "#9AA0A6"
 
-PRIMARY = "#1A73E8"
-PRIMARY_HOVER = "#1765CC"
-PRIMARY_PRESS = "#155AB6"
+# 語意色一律在白底、灰底、自己的淺色底上都 ≥ 4.5:1（pill 的字就是印在淺色底上）。
+# 色相不變，只是同色系深一階；匯出（export/*）用的是同一組值。
+PRIMARY = "#1967D2"
+PRIMARY_HOVER = "#185ABC"
+PRIMARY_PRESS = "#174EA6"
 PRIMARY_SOFT = "#E8F0FE"
 PRIMARY_RING = "#A8C7FA"
 
-GREEN = "#1E8E3E"
+GREEN = "#137333"
 GREEN_SOFT = "#E6F4EA"
-AMBER = "#B06000"
+AMBER = "#A85A00"
 AMBER_ACCENT = "#F9AB00"
 AMBER_SOFT = "#FEF7E0"
-RED = "#D93025"
+RED = "#C5221F"
 RED_SOFT = "#FCE8E6"
-GREY = "#80868B"
+GREY = "#646A6F"
 GREY_SOFT = "#F1F3F4"
 
 # 語意對應
@@ -112,7 +120,8 @@ _BASE_SPACING = (4, 8, 12, 16, 24, 32)
 _BASE_RADIUS = (8, 6, 999)
 # 正文 14px：URD 是長時間閱讀的文件，13px 對多數人偏小。
 # XS 保留 11px —— 那是標籤與徽章，不是內文。
-_BASE_FONT = (11, 13, 14, 16, 20, 26)
+# 最小一階 12px：11px 的 pill 與小標低於可讀下限（UI-UX-Pro-Max：正文不得 < 12px）。
+_BASE_FONT = (12, 13, 14, 16, 20, 26)
 
 # **閱讀字級與 UI chrome 字級刻意分開。**
 # 內文是要一句一句讀完的，chrome（按鈕、pill、表頭）是要一眼掃過的，
@@ -348,7 +357,7 @@ QPushButton {
    「我可以按」，而它按了不會有任何反應。 */
 QPushButton:hover:enabled  { background: %(grey_soft)s; }
 QPushButton:pressed:enabled{ background: %(divider)s; }
-QPushButton:disabled { color: %(text3)s; background: %(surface)s; border-color: %(divider)s; }
+QPushButton:disabled { color: %(text_dis)s; background: %(surface)s; border-color: %(divider)s; }
 
 QPushButton#Primary {
     background: %(primary)s; color: #FFFFFF; border: 1px solid %(primary)s; font-weight: 600;
@@ -379,7 +388,7 @@ QPushButton#Pill:hover:enabled { background: %(grey_soft)s; }
    `color` 會把停用色蓋回去 —— 停用的按鈕看起來和能按的一模一樣。
    2026-09-14 使用者回報「最後一筆還是有『下一筆』，點了沒反應」就是這個。 */
 QPushButton#Pill:disabled {
-    color: %(text3)s; background: transparent; border-color: %(divider)s;
+    color: %(text_dis)s; background: transparent; border-color: %(divider)s;
 }
 /* 可勾選的 Pill 用來表示「模式開著」（流程圖編輯器的「連線」「原始碼」）。
    模式看不出開關狀態的話，使用者會以為按鈕沒反應。 */
@@ -408,7 +417,7 @@ QLineEdit:hover, QTextEdit:hover, QComboBox:hover, QDateEdit:hover { border-colo
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEdit:focus {
     border: 2px solid %(primary)s; padding: 6px 9px;
 }
-QLineEdit:disabled, QTextEdit:disabled { background: %(grey_soft)s; color: %(text3)s; }
+QLineEdit:disabled, QTextEdit:disabled { background: %(grey_soft)s; color: %(text_dis)s; }
 
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox::down-arrow { image: none; width: 0px; height: 0px;
@@ -490,13 +499,13 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 /* ---------- 其他 ---------- */
 QCheckBox { spacing: 8px; color: %(text)s; background: transparent; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #B9BEC3;
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %(input_border)s;
     border-radius: 3px; background: %(surface)s; }
 QCheckBox::indicator:checked { background: %(primary)s; border-color: %(primary)s; }
 /* 停用的勾選框要**看得出**是停用的。上面那條寫死了文字色，所以 Qt 自己的
    停用灰被蓋掉 —— 2026-09-22 Export 頁「PRD 交接註記」沒勾 Markdown 時
    停用，畫面上卻跟能按的一模一樣（與 `Pill:disabled` 同一個坑）。 */
-QCheckBox:disabled { color: %(text3)s; }
+QCheckBox:disabled { color: %(text_dis)s; }
 QCheckBox::indicator:disabled { background: %(divider)s; border-color: %(divider)s; }
 QProgressBar { background: %(divider)s; border: none; border-radius: 3px; height: 6px;
     text-align: center; color: transparent; }
@@ -508,6 +517,7 @@ QSplitter::handle:horizontal { width: 1px; }
 """ % dict(
         font=FONT_UI, mono=FONT_MONO, bg=BG, surface=SURFACE, surface_alt=SURFACE_ALT,
         border=BORDER, divider=DIVIDER, text=TEXT, text2=TEXT_2, text3=TEXT_3,
+        text_dis=TEXT_DISABLED,
         input_border=INPUT_BORDER, input_border_h=INPUT_BORDER_HOVER,
         primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS,
         primary_soft=PRIMARY_SOFT, ring=PRIMARY_RING, grey_soft=GREY_SOFT,

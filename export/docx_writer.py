@@ -25,11 +25,11 @@ BADGE = {"extracted": "Extracted", "inferred": "Inferred", "missing": "Missing"}
 # 與 ui/theme.py 對齊的色票（python-docx 用 RGBColor，這裡先存 hex）
 C_TEXT = "1F2328"
 C_MUTED = "5F6368"
-C_FAINT = "9AA0A6"
-C_GREEN = "1E8E3E"
-C_AMBER = "B06000"
-C_GREY = "80868B"
-C_RED = "D93025"
+C_FAINT = "6E7378"
+C_GREEN = "137333"
+C_AMBER = "A85A00"
+C_GREY = "646A6F"
+C_RED = "C5221F"
 C_ROW_ALT = "FAFBFC"
 C_LINE = "E0E3E7"
 
@@ -253,7 +253,7 @@ def _quote(doc, ev):
     pf = p.paragraph_format
     pf.left_indent = Pt(14)
     pf.space_after = Pt(2)
-    _run(p, ev.line_ref, size=8, bold=True, color="1A73E8", mono=True)
+    _run(p, ev.line_ref, size=8, bold=True, color="1967D2", mono=True)
     _run(p, "　%s：%s" % (ev.speaker, ev.quote), size=9, color=C_MUTED)
 
 
@@ -354,7 +354,7 @@ def _notes(d, doc_model: URDDocument, target: str):
         p = cell.paragraphs[0]
         _run(p, LBL(doc_model, "note_human"), size=8, bold=True, color="5F6368")
         if stamp:
-            _run(p, "　" + stamp, size=8, color="9AA0A6")
+            _run(p, "　" + stamp, size=8, color="6E7378")
         # 標題自己一段並加粗 —— 跟 URD 欄位一樣的「標題 + 內文」結構。
         if (nt.title or "").strip():
             _run(cell.add_paragraph(), nt.title.strip(), size=10, bold=True)
@@ -377,7 +377,7 @@ def _req_list(d, doc_model: URDDocument):
 def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
     for r in doc_model.requirements:
         p = _para(d, "", space_before=12, space_after=2)
-        _run(p, r.id, size=9, bold=True, color="1A73E8", mono=True)
+        _run(p, r.id, size=9, bold=True, color="1967D2", mono=True)
         _run(p, "　%s" % r.item, size=12, bold=True)
         _run(p, "　%s" % _prio(doc_model, r), size=8, bold=True,
              color=_prio_color(r))
