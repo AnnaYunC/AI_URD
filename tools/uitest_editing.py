@@ -1187,8 +1187,15 @@ def test_feedback_code(win, project, app):
           "失敗時標出停在哪一步、需求數寫 -", fc)
 
     app.clipboard().setText("")
-    win.tab_export.btn_fb.click()
-    app.processEvents()
+    # 設定了表單網址時這顆鈕也會開瀏覽器；驗收不可以真的開。
+    from ui import w_export
+    orig_open = w_export._open_external
+    w_export._open_external = lambda u: True
+    try:
+        win.tab_export.btn_fb.click()
+        app.processEvents()
+    finally:
+        w_export._open_external = orig_open
     check(app.clipboard().text() == code, "按下複製鈕，剪貼簿裡就是那一行",
           app.clipboard().text())
     check(code in win.tab_export.status.text(), "複製了什麼照實印在畫面上")
@@ -1201,6 +1208,90 @@ def test_feedback_code(win, project, app):
     finally:
         feedback.scenario_codes = orig
     check(bad != "S3", "負向控制：情境判斷壞掉時，S3 那一條檢查真的會抓到")
+
+
+def test_feedback_forms(win, app):
+    """**按鈕直接帶到 UAT 表單：複製代碼＋開表單一次做完。**
+
+    守四件事，全部不拋錯：
+    1. A／B 不可以接反。使用回饋開到問題回報，那一批回應全部進錯表單。
+    2. 開表單之前代碼已經在剪貼簿裡 —— 第一題要貼的就是它。
+    3. 設定檔沒有網址時退回「只複製」，回報問題的按鈕不出現（不是灰掉）。
+    4. 只收 https://，設定檔寫壞時不開一個看不懂的東西。
+    """
+    print("\n[回饋表單按鈕]")
+    from core import feedback
+    from ui import w_export, w_processing
+
+    url_a = feedback.form_url(feedback.FORM_USAGE)
+    url_b = feedback.form_url(feedback.FORM_ISSUE)
+    check(url_a.startswith("https://") and url_b.startswith("https://") and url_a != url_b,
+          "設定檔裡有兩份不同的表單網址", "%s / %s" % (url_a, url_b))
+
+    opened = []
+    orig_e, orig_p = w_export._open_external, w_processing._open_external
+    w_export._open_external = lambda u: opened.append(u) or True
+    w_processing._open_external = lambda u: opened.append(u) or True
+    page = win.tab_export
+    try:
+        page._sync_feedback_buttons()
+        code = page.feedback_code()
+        app.clipboard().setText("")
+        page.btn_fb.click(); app.processEvents()
+        check(opened[-1:] == [url_a], "「填使用回饋」開的是表單 A", str(opened))
+        check(app.clipboard().text() == code, "開表單時代碼已經在剪貼簿裡")
+        check(not page.btn_issue.isHidden(), "有表單 B 網址時，Export 頁有「回報問題」")
+        page.btn_issue.click(); app.processEvents()
+        check(opened[-1:] == [url_b], "「回報問題」開的是表單 B", str(opened))
+
+        pp = win.processing
+        pp.set_feedback_code("2026-01-01.1 | S1 | zh-TW | - | - | - | fail@Extract")
+        app.clipboard().setText("")
+        pp.btn_fb.click(); app.processEvents()
+        check(opened[-1:] == [url_b], "失敗時的按鈕開的是表單 B", str(opened))
+        check(app.clipboard().text().endswith("fail@Extract"), "失敗時代碼也先複製了")
+        pp.reset()
+
+        # 沒有網址：退回只複製，回報問題的按鈕不出現。
+        orig_url = feedback.form_url
+        feedback.form_url = lambda kind: ""
+        try:
+            page._sync_feedback_buttons()
+            n = len(opened)
+            page.btn_fb.click(); app.processEvents()
+            check(len(opened) == n, "設定檔沒有網址時不開任何東西")
+            check(page.btn_issue.isHidden(), "設定檔沒有網址時「回報問題」不出現")
+            check(app.clipboard().text() == code, "沒有網址時仍然照樣複製代碼")
+        finally:
+            feedback.form_url = orig_url
+            page._sync_feedback_buttons()
+
+        # 設定檔寫壞（不是 https）就當作沒有。
+        import json, tempfile
+        from core import project as proj
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "config"))
+        with open(os.path.join(d, "config", feedback.FORMS_FILE), "w", encoding="utf-8") as f:
+            json.dump({"usage": "javascript:alert(1)", "issue": "http://x"}, f)
+        orig_rd = proj.resource_dir
+        proj.resource_dir = lambda: d
+        try:
+            check(feedback.form_url(feedback.FORM_USAGE) == "" and feedback.form_url(feedback.FORM_ISSUE) == "",
+                  "不是 https:// 的網址一律不收")
+        finally:
+            proj.resource_dir = orig_rd
+
+        # 負向控制：A／B 接反時，第一條要叫。
+        orig_url = feedback.form_url
+        feedback.form_url = lambda kind: orig_url(feedback.FORM_ISSUE if kind == feedback.FORM_USAGE
+                                                  else feedback.FORM_USAGE)
+        try:
+            page.btn_fb.click(); app.processEvents()
+            check(opened[-1] != url_a, "負向控制：表單接反時，「開的是表單 A」那一條真的會抓到")
+        finally:
+            feedback.form_url = orig_url
+    finally:
+        w_export._open_external, w_processing._open_external = orig_e, orig_p
 
 
 def test_cancel_message_is_translatable(app):
@@ -1296,6 +1387,7 @@ def main() -> int:
     test_processing_reset_restores_everything(app)
     test_cancel_message_is_translatable(app)
     test_feedback_code(win, project, app)
+    test_feedback_forms(win, app)
     test_filename(project)
     win.close()
 

@@ -422,5 +422,13 @@
   "複製回饋代碼": "Copy feedback code",
   "還沒有分析結果，沒有回饋代碼可以複製": "No analysis yet, so there is no feedback code to copy",
   "已複製回饋代碼：%s": "Feedback code copied: %s",
-  "填「問題回報」表單時貼上，工程師就知道是哪一版、停在哪一步": "Paste it into the issue report form so engineers know which version ran and where it stopped"
+  "填「問題回報」表單時貼上，工程師就知道是哪一版、停在哪一步": "Paste it into the issue report form so engineers know which version ran and where it stopped",
+  "回報問題": "Report an issue",
+  "當掉、結果不對，或希望它可以改成怎樣": "Crashes, wrong results, or ideas for improvement",
+  "填使用回饋": "Give feedback",
+  "按下會複製回饋代碼並開啟表單，第一題直接貼上": "Copies your feedback code and opens the form; paste it into the first question",
+  "已複製回饋代碼並開啟表單，第一題直接貼上：%s": "Feedback code copied and form opened; paste it into the first question: %s",
+  "已複製回饋代碼並開啟表單，第二題直接貼上：%s": "Feedback code copied and form opened; paste it into the second question: %s",
+  "已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s": "Feedback code copied, but the browser could not be opened. Open this link yourself: %s",
+  "開不了瀏覽器，請自行開啟：%s": "The browser could not be opened. Open this link yourself: %s"
 }

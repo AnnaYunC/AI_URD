@@ -140,6 +140,29 @@ def from_worker(worker, failed_step: str = "") -> str:
                  outcome="fail@" + (failed_step or "?"))
 
 
+FORMS_FILE = "feedback_forms.json"
+FORM_USAGE = "usage"      # 表單 A：使用回饋
+FORM_ISSUE = "issue"      # 表單 B：問題回報
+
+
+def form_url(kind: str) -> str:
+    """表單網址，讀隨程式散佈的 `config/feedback_forms.json`。
+
+    **刻意不走個人覆寫檔**：網址是我們發的，不是使用者的偏好；走覆寫檔的話
+    換一份表單就要靠三方合併才換得過去（§5.4 的坑）。UAT 結束把它清空，
+    按鈕就消失。只收 `https://`，設定檔寫壞時寧可不顯示按鈕，也不要開一個
+    使用者看不懂的東西。
+    """
+    import json
+    from .project import resource_dir
+    try:
+        with open(os.path.join(resource_dir(), "config", FORMS_FILE), encoding="utf-8") as f:
+            url = str(json.load(f).get(kind, "") or "").strip()
+    except Exception:                                     # noqa: BLE001
+        return ""
+    return url if url.startswith("https://") else ""
+
+
 def parse(code: str) -> dict:
     """反向：一行代碼 -> 七個欄位。給分流與驗收工具用。"""
     parts = [p.strip() for p in (code or "").split("|")]

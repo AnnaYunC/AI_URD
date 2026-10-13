@@ -192,16 +192,27 @@ class ExportPage(QWidget):
         # 匯出完、檔案寄出去之前，正好就站在這一頁（§UX：just-in-time）。
         # 它跟上面的存放位置是同一種東西：一次性、低頻、但在這一刻剛好需要，
         # 所以同樣做成一行淡字＋一顆 Ghost 鈕，不跟匯出鈕搶注意力。
-        fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(T.S2)
-        self.fb_label = label(tr("填使用回饋表單時，第一題貼上回饋代碼"), "Faint")
+        # 設定了表單網址（`config/feedback_forms.json`）時，按鈕直接帶到表單：
+        # 複製代碼＋開表單一次做完，使用者不必自己去找連結。說明文字獨立一行，
+        # 兩顆按鈕在下一行 —— 左欄是固定寬，英文放不進同一列。
+        self.fb_label = label("", "Faint")
         self.fb_label.setWordWrap(True)
-        fb.addWidget(self.fb_label, 1)
-        self.btn_fb = QPushButton(tr("複製回饋代碼"))
+        lc.addWidget(self.fb_label)
+        fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(T.S2)
+        self.btn_fb = QPushButton("")
         self.btn_fb.setObjectName("Ghost")
         self.btn_fb.setCursor(Qt.PointingHandCursor)
         self.btn_fb.clicked.connect(self._copy_feedback_code)
         fb.addWidget(self.btn_fb)
+        self.btn_issue = QPushButton(tr("回報問題"))
+        self.btn_issue.setObjectName("Ghost")
+        self.btn_issue.setCursor(Qt.PointingHandCursor)
+        self.btn_issue.setToolTip(tr("當掉、結果不對，或希望它可以改成怎樣"))
+        self.btn_issue.clicked.connect(self._open_issue_form)
+        fb.addWidget(self.btn_issue)
+        fb.addStretch(1)
         lc.addLayout(fb)
+        self._sync_feedback_buttons()
         left_col.setFixedWidth(left_w + T.sp(14))
         lay.addWidget(left_col)
 
@@ -932,7 +943,35 @@ class ExportPage(QWidget):
             self.status.setText(tr("還沒有分析結果，沒有回饋代碼可以複製"))
             return
         QApplication.clipboard().setText(code)
-        self.status.setText(tr("已複製回饋代碼：%s") % code)
+        url = feedback.form_url(feedback.FORM_USAGE)
+        if not url:
+            self.status.setText(tr("已複製回饋代碼：%s") % code)
+        elif _open_external(url):
+            self.status.setText(tr("已複製回饋代碼並開啟表單，第一題直接貼上：%s") % code)
+        else:
+            self.status.setText(tr("已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s") % url)
+
+    def _open_issue_form(self):
+        """問題回報不一定發生在失敗時（結果不對、想要新功能），所以這裡也要有入口。
+        代碼照樣先複製 —— 表單 B 第二題要它。"""
+        url = feedback.form_url(feedback.FORM_ISSUE)
+        if not url:
+            return
+        code = self.feedback_code()
+        if code:
+            QApplication.clipboard().setText(code)
+        if not _open_external(url):
+            self.status.setText(tr("開不了瀏覽器，請自行開啟：%s") % url)
+        elif code:
+            self.status.setText(tr("已複製回饋代碼並開啟表單，第二題直接貼上：%s") % code)
+
+    def _sync_feedback_buttons(self):
+        """依設定檔決定按鈕長相。沒有網址 = 回到只複製代碼，不是灰掉的按鈕。"""
+        has_usage = bool(feedback.form_url(feedback.FORM_USAGE))
+        self.btn_fb.setText(tr("填使用回饋") if has_usage else tr("複製回饋代碼"))
+        self.fb_label.setText(tr("按下會複製回饋代碼並開啟表單，第一題直接貼上")
+                              if has_usage else tr("填使用回饋表單時，第一題貼上回饋代碼"))
+        self.btn_issue.setVisible(bool(feedback.form_url(feedback.FORM_ISSUE)))
 
     def _export_intake(self, d: str, base: str, fmts: list) -> list:
         """Intake Form 的檔案，**照它自己那一組格式**（2026-09-22 起）。
@@ -974,6 +1013,11 @@ class ExportPage(QWidget):
         if p:
             docx_writer.write_qa_sheet(self._doc(), p)
             self.status.setText(tr("追問表已輸出：%s") % p)
+
+
+def _open_external(url: str) -> bool:
+    """用預設瀏覽器開網址。獨立成一個函式，驗收工具才攔得到（不會真的開瀏覽器）。"""
+    return bool(QDesktopServices.openUrl(QUrl(url)))
 
 
 def _qa_preview_html(doc: URDDocument) -> str:

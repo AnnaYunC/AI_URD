@@ -1,0 +1,5 @@
+{
+  "_說明": "UAT 回饋表單的網址（docs/UAT回饋架構.md）。usage＝表單 A 使用回饋，issue＝表單 B 問題回報。留空字串的話，工具裡對應的「開啟表單」按鈕就不出現，只剩複製回饋代碼。UAT 結束後清空即可，不必改程式。",
+  "usage": "https://forms.cloud.microsoft/r/081E6NSmC8",
+  "issue": "https://forms.cloud.microsoft/r/RxppzLJqBf"
+}

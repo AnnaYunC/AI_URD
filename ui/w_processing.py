@@ -7,15 +7,21 @@
 from __future__ import annotations
 
 from core.i18n import tr
-from PyQt5.QtCore import Qt, QTime, QTimer, pyqtSignal
+from PyQt5.QtCore import Qt, QTime, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
                              QProgressBar, QPushButton, QScrollArea, QStackedWidget,
                              QVBoxLayout, QWidget)
 
 from ai.engine import OPTIONAL_STEPS, ST_INTAKE, ST_SOLUTION, STEPS
-from core import settings
+from core import feedback, settings
 from . import theme as T
 from .widgets.common import NumberBadge, card, hline, label, spacer
+
+
+def _open_external(url: str) -> bool:
+    """用預設瀏覽器開網址。獨立成一個函式，驗收工具才攔得到（不會真的開瀏覽器）。"""
+    return bool(QDesktopServices.openUrl(QUrl(url)))
 
 
 class StepRow(QWidget):
@@ -449,13 +455,22 @@ class ProcessingPage(QWidget):
 
     def set_feedback_code(self, code: str):
         self._fb_code = code or ""
+        # 設定了問題回報表單的網址時，按鈕直接帶過去（複製＋開表單）。
+        self.btn_fb.setText(tr("回報問題") if feedback.form_url(feedback.FORM_ISSUE)
+                            else tr("複製回饋代碼"))
         self.btn_fb.setVisible(bool(self._fb_code))
 
     def _copy_feedback_code(self):
         if not self._fb_code:
             return
         QApplication.clipboard().setText(self._fb_code)
-        self.status.setText(tr("已複製回饋代碼：%s") % self._fb_code)
+        url = feedback.form_url(feedback.FORM_ISSUE)
+        if not url:
+            self.status.setText(tr("已複製回饋代碼：%s") % self._fb_code)
+        elif _open_external(url):
+            self.status.setText(tr("已複製回饋代碼並開啟表單，第二題直接貼上：%s") % self._fb_code)
+        else:
+            self.status.setText(tr("已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s") % url)
 
     def set_failed(self, msg: str):
         self._elapsed.stop()
