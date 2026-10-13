@@ -10,7 +10,7 @@ from PyQt5.QtCore import Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
                              QHBoxLayout, QLabel, QScrollArea,
-                             QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
+                             QMessageBox, QPushButton, QSizePolicy, QTextBrowser, QVBoxLayout,
                              QWidget)
 
 from core import feedback
@@ -20,7 +20,7 @@ from core import translate as tr_mod
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
-from .widgets.common import ClickableFrame, ElidedLabel, card, hline, label, spacer
+from .widgets.common import ClickableFrame, ElidedLabel, card, hline, label, reading_column, spacer
 
 def formats():
     """URD 的輸出格式。**一定要是函式，不可以是模組層級的常數。**
@@ -260,11 +260,18 @@ class ExportPage(QWidget):
         hl.addWidget(self.btn_files)
         rl.addWidget(head)
         rl.addWidget(hline())
+        # **預覽是一張紙，不是一塊滿版的文字區。** 寬螢幕上滿版的話，表格被拉到
+        # 1400 多 px、一行字橫跨整個螢幕，看起來不像一份文件（2026-10-13 UI/UX
+        # 審查）。灰底上放一張有行寬上限的白紙，跟 URD 分頁同一個隱喻（§6.5b）。
+        holder, paper, pl = reading_column(T.READ_MAX_WIDE, margin=T.S4)
+        paper.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview = QTextBrowser()
         self.preview.setFrameShape(QFrame.NoFrame)
-        self.preview.setStyleSheet("QTextBrowser { background:%s; border:none; padding:%dpx; }"
-                                   % (T.SURFACE, T.S4))
-        rl.addWidget(self.preview, 1)
+        self.preview.setStyleSheet(
+            "QTextBrowser { background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx; }"
+            % (T.SURFACE, T.BORDER, T.R_CARD, T.S5))
+        pl.addWidget(self.preview, 1)
+        rl.addWidget(holder, 1)
         lay.addWidget(right, 1)
 
     # -- 文件區塊 ---------------------------------------------------------
@@ -320,8 +327,10 @@ class ExportPage(QWidget):
 
     @staticmethod
     def _row_label(text: str) -> QLabel:
+        # 小標要比底下的說明文字**深、大一階**，掃視時才找得到每一組從哪裡開始。
+        # 以前是 11px 灰字，跟選項下面的灰色說明分不出層級（2026-10-13 UI/UX 審查）。
         lb = QLabel(text)
-        lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_XS, T.TEXT_2))
+        lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_SM, T.TEXT))
         return lb
 
     def _chips(self, doc_key: str, fmts, default: str) -> QGridLayout:

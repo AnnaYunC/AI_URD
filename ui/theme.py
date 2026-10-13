@@ -16,6 +16,10 @@ SURFACE = "#FFFFFF"
 SURFACE_ALT = "#FAFBFC"
 BORDER = "#E0E3E7"
 DIVIDER = "#EEF0F2"
+# 可以輸入的東西要比「容器」的框深一階：輸入框跟卡片同一個 #E0E3E7 的話，
+# 在白紙上幾乎看不見，使用者分不出哪裡能打字（2026-10-13 UI/UX 審查）。
+INPUT_BORDER = "#C4C9CF"
+INPUT_BORDER_HOVER = "#9AA0A6"
 
 TEXT = "#1F2328"
 TEXT_2 = "#5F6368"
@@ -396,11 +400,11 @@ QPushButton#Danger:hover { background: %(red_soft)s; border-color: %(red)s; }
 
 /* ---------- 輸入 ---------- */
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateEdit, QSpinBox {
-    background: %(surface)s; border: 1px solid %(border)s; border-radius: %(r_input)dpx;
+    background: %(surface)s; border: 1px solid %(input_border)s; border-radius: %(r_input)dpx;
     padding: 7px 10px; color: %(text)s; selection-background-color: %(primary_soft)s;
     selection-color: %(text)s;
 }
-QLineEdit:hover, QTextEdit:hover, QComboBox:hover, QDateEdit:hover { border-color: #C6CACE; }
+QLineEdit:hover, QTextEdit:hover, QComboBox:hover, QDateEdit:hover { border-color: %(input_border_h)s; }
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEdit:focus {
     border: 2px solid %(primary)s; padding: 6px 9px;
 }
@@ -504,6 +508,7 @@ QSplitter::handle:horizontal { width: 1px; }
 """ % dict(
         font=FONT_UI, mono=FONT_MONO, bg=BG, surface=SURFACE, surface_alt=SURFACE_ALT,
         border=BORDER, divider=DIVIDER, text=TEXT, text2=TEXT_2, text3=TEXT_3,
+        input_border=INPUT_BORDER, input_border_h=INPUT_BORDER_HOVER,
         primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS,
         primary_soft=PRIMARY_SOFT, ring=PRIMARY_RING, grey_soft=GREY_SOFT,
         red=RED, red_soft=RED_SOFT,

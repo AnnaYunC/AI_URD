@@ -29,7 +29,7 @@ from core.i18n import tr
 from core.intake import (IntakeForm, KPI_POINT_COUNT, pain_point_options,
                          scope_options)
 from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QLineEdit,
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QLineEdit,
                              QScrollArea, QVBoxLayout, QWidget)
 
 from . import theme as T
@@ -72,7 +72,19 @@ class IntakeTab(QWidget):
         # 流程圖，全部是勾選框與單行輸入框（§6.4 的判準）。用 1100 的話
         # Background 那個輸入框一行會排到 60 幾個全形字，超出中文的舒適區，
         # 而右邊那一大片空白也不會因此變得有用。
-        holder, col, cl = reading_column(T.READ_MAX, margin=T.S4, spacing=T.S3)
+        # **放在一張白紙上**，跟 URD 分頁同一個隱喻（§6.5b）。直接浮在灰底上的話，
+        # 輸入框、勾選框跟背景幾乎融在一起，看不出「這是一張要送出去的單子」
+        # （2026-10-13 UI/UX 審查）。紙寬 = 行寬 + 左右內距，文字行寬仍是 760。
+        holder, col, cl = reading_column(T.READ_MAX + 2 * T.S5, margin=T.S4, spacing=T.S2)
+        col.setObjectName("Paper")
+        # objectName 限定 ＋ 子項重置（§8 第一條坑）。全域 `QWidget { background }`
+        # 會讓勾選框與兩欄容器在白紙上各畫一塊灰底。
+        col.setStyleSheet(
+            "QWidget#Paper { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QWidget#Paper QLabel, QWidget#Paper QCheckBox, QWidget#Paper QWidget#PaperRow"
+            " { background: transparent; }"
+            % (T.SURFACE, T.BORDER, T.R_CARD))
+        cl.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
         self._col = cl
 
         cl.addWidget(label(tr("送 IT 的初步需求單"), "H2"))
@@ -94,12 +106,34 @@ class IntakeTab(QWidget):
 
     # -- 各區塊 ---------------------------------------------------------
     def _head(self, cl, title: str, hint: str = ""):
-        cl.addWidget(spacer(T.S2))
-        cl.addWidget(label(title, "Overline"))
+        """區塊標題要是**視覺錨點**：深色、加粗、比內文大一階（H3）。
+        以前是 11px 的灰色 Overline，跟底下同樣灰色的說明分不出層級，
+        掃視時找不到每一區從哪裡開始。
+
+        間距照親密性：區塊之間空一大段（S5），標題、說明、欄位之間只留
+        layout 的 S2 —— 標題屬於底下的欄位，不屬於上面那一區。"""
+        cl.addWidget(spacer(T.S5))
+        cl.addWidget(label(title, "H3"))
         if hint:
-            h = label(hint, "Faint")
+            h = label(hint, "Muted")
             h.setWordWrap(True)
             cl.addWidget(h)
+
+    @staticmethod
+    def _pair(cl, left, right):
+        """兩個短欄位並排（各自是 [標題, 輸入框]）。只用在短欄位上 —— 長文字
+        並排會讓每一欄只剩 20 幾個字，比一欄更難讀。"""
+        row = QWidget()
+        row.setObjectName("PaperRow")
+        g = QGridLayout(row)
+        g.setContentsMargins(0, 0, 0, 0)       # Qt 預設 9px，會讓這一列比其他欄位內縮
+        g.setHorizontalSpacing(T.S4)
+        g.setVerticalSpacing(T.S2)
+        for c, (title, w) in enumerate((left, right)):
+            g.addWidget(label(title, "Label"), 0, c)
+            g.addWidget(w, 1, c)
+            g.setColumnStretch(c, 1)
+        cl.addWidget(row)
 
     def _empty_note(self) -> "QWidget":
         """「訪談中沒有談到」。**留白不夠，要明講。**
@@ -114,7 +148,7 @@ class IntakeTab(QWidget):
         return lb
 
     def _section_background(self, cl):
-        self._head(cl, "BACKGROUND",
+        self._head(cl, "Background",
                    tr("為什麼需要做這件事，1–3 點業務脈絡。"))
         self.box_background = edit_box("", rows=4)
         self.box_background.textChanged.connect(self._on_edit)
@@ -123,7 +157,7 @@ class IntakeTab(QWidget):
         cl.addWidget(self.lb_bg_empty)
 
     def _section_choices(self, cl):
-        self._head(cl, "SCOPE",
+        self._head(cl, "Scope",
                    tr("影響到哪些人、哪些地區（組織範圍，不是 URD 的功能範圍）。"))
         self._scope_checks = self._checks(cl, scope_options())
         self.lb_scope_empty = self._empty_note()
@@ -133,7 +167,7 @@ class IntakeTab(QWidget):
         self.in_scope_other.textChanged.connect(self._on_edit)
         cl.addWidget(self.in_scope_other)
 
-        self._head(cl, "PAIN POINTS", tr("現在的問題出在哪裡。"))
+        self._head(cl, "Pain Points", tr("現在的問題出在哪裡。"))
         self._pain_checks = self._checks(cl, pain_point_options())
         self.lb_pain_empty = self._empty_note()
         cl.addWidget(self.lb_pain_empty)
@@ -143,16 +177,28 @@ class IntakeTab(QWidget):
         cl.addWidget(self.in_pain_other)
 
     def _checks(self, cl, options):
+        """選項排成兩欄：一欄一個短詞的話，右邊三分之二都是空的，整頁被拉得
+        又長又稀。先直後橫（同一欄由上往下），讀的順序跟詞彙表一致。"""
         out = {}
-        for opt in options:
+        row = QWidget()
+        row.setObjectName("PaperRow")
+        g = QGridLayout(row)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setHorizontalSpacing(T.S4)
+        g.setVerticalSpacing(T.S2)
+        per_col = (len(options) + 1) // 2
+        for i, opt in enumerate(options):
             chk = QCheckBox(opt)
             chk.stateChanged.connect(self._on_edit)
-            cl.addWidget(chk)
+            g.addWidget(chk, i % per_col, i // per_col)
             out[opt] = chk
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(1, 1)
+        cl.addWidget(row)
         return out
 
     def _section_kpi(self, cl):
-        self._head(cl, "BENEFIT / KPI",
+        self._head(cl, "Benefit / KPI",
                    tr("指標＋現況基準＋目標，最多三點。"))
         self._kpi_boxes = []
         for i in range(KPI_POINT_COUNT):
@@ -166,53 +212,47 @@ class IntakeTab(QWidget):
         cl.addWidget(self.lb_kpi_empty)
 
     def _section_wish(self, cl):
-        self._head(cl, "SYSTEM WISH DATE",
+        self._head(cl, "System Wish Date",
                    tr("照受訪者的說法記錄，例：Q4 2026、法規上路前。"))
         # placeholder **不要重複上面的 label** —— 那是視覺噪音，而且浪費掉
         # 唯一能告訴使用者「這一格該寫成什麼樣子」的位置。
         self.in_hris = QLineEdit()
         self.in_hris.setPlaceholderText(tr("例：Q4 2026"))
         self.in_hris.textChanged.connect(self._on_edit)
-        cl.addWidget(label(tr("HRIS Integration"), "Label"))
-        cl.addWidget(self.in_hris)
         self.in_lifecycle = QLineEdit()
         self.in_lifecycle.setPlaceholderText(tr("例：2027 年 1 月，法規上路前"))
         self.in_lifecycle.textChanged.connect(self._on_edit)
-        cl.addWidget(label(tr("Life Cycle Implementation"), "Label"))
-        cl.addWidget(self.in_lifecycle)
+        self._pair(cl, (tr("HRIS Integration"), self.in_hris),
+                   (tr("Life Cycle Implementation"), self.in_lifecycle))
 
         # --- 兩個人工欄位 ------------------------------------------------
         # 它們**一定**是空的：`engine._build_intake()` 在本地強制清空，
         # 因為優先序是送件時的取捨、核決主管是組織資訊，兩者都不是
         # 受訪者說了算。所以這裡不是「AI 沒填到」，是「設計上就該你填」——
         # 那兩件事在畫面上必須分得出來。
-        cl.addWidget(spacer(T.S2))
+        cl.addWidget(spacer(T.S4))
         cl.addWidget(hline())
-        cl.addWidget(spacer(T.S2))
         # **直接 addWidget，不要包一層 QHBoxLayout。** 包了之後 Qt 的
-        # layout 預設邊距（9px）會把這個標題推得比其他 Overline 靠右，
+        # layout 預設邊距（9px）會把這個標題推得比其他標題靠右，
         # 而其他每一節的標題都切齊 —— §6.9 記過同一個坑（章節標題那個
         # QVBoxLayout 忘了清邊距，換章節時版面位移 9px）。
-        cl.addWidget(label(tr("需要你填"), "Overline"))
+        self._head(cl, tr("需要你填"))
         note = label(
             tr("這兩欄由你填寫，AI 不會代填。"), "Faint")
         note.setWordWrap(True)
-        note.setStyleSheet("color:%s; font-size:%dpx;" % (T.AMBER, T.FS_XS))
+        note.setStyleSheet("color:%s; font-size:%dpx;" % (T.AMBER, T.FS_SM))
         cl.addWidget(note)
 
-        cl.addWidget(label(tr("Priority"), "Label"))
         self.in_priority = QComboBox()
         self.in_priority.addItem(tr("（未填）"), "")
         for p in PRIORITY_CHOICES:
             self.in_priority.addItem(p, p)
         self.in_priority.currentIndexChanged.connect(self._on_edit)
-        cl.addWidget(self.in_priority)
-
-        cl.addWidget(label(tr("Approving Manager"), "Label"))
         self.in_manager = QLineEdit()
         self.in_manager.setPlaceholderText(tr("誰核准這張單子"))
         self.in_manager.textChanged.connect(self._on_edit)
-        cl.addWidget(self.in_manager)
+        self._pair(cl, (tr("Priority"), self.in_priority),
+                   (tr("Approving Manager"), self.in_manager))
 
     # -- 資料進出 -------------------------------------------------------
     def set_form(self, form):
