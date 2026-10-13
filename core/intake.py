@@ -56,6 +56,7 @@ BACKGROUND_BULLET_LIMIT = 200      # 一點大約是 2-3 句話，足夠交代�
 KPI_POINT_LIMIT = 80               # 一條 KPI 是「指標＋基準＋目標」一句話，
                                     # 80 字逼近「教育訓練完成率從 60% 提升至
                                     # 90%」這種長度，太長通常代表夾帶了敘述
+REQUEST_POINT_COUNT = 3
 KPI_POINT_COUNT = 3                # 「約列三點」——固定三格，不是一份清單
 
 
@@ -80,6 +81,10 @@ class IntakeMeta:
 class IntakeForm:
     meta: IntakeMeta = field(default_factory=IntakeMeta)
     background: List[str] = field(default_factory=list)      # 1~3 點，各自一句
+    # 公司範本把「為什麼要做」（Background）與「要 IT 做什麼」（Request）分成
+    # 兩格（2026-10-13 使用者要求）。舊檔沒有這個 key，讀回來是空清單，
+    # **不會**從 background 自動拆 —— 拆錯比留空更糟。
+    request: List[str] = field(default_factory=list)         # 1~3 點，各自一句
     scope: List[str] = field(default_factory=list)            # 勾選 + Others 自填
     pain_points: List[str] = field(default_factory=list)      # 勾選 + Others 自填
     # 固定三格，不是一份清單——「約列三點」，每格各自一條 KPI 敘述。
@@ -93,14 +98,14 @@ class IntakeForm:
     wish_lifecycle_implementation: str = ""
     wish_priority: str = ""            # "High" | "Medium" | "Low"
     approving_manager: str = ""
-    schema_version: int = 2
+    schema_version: int = 3
 
     @staticmethod
     def blank() -> "IntakeForm":
         return IntakeForm()
 
     def is_empty(self) -> bool:
-        return not (self.background or self.scope or self.pain_points
+        return not (self.background or self.request or self.scope or self.pain_points
                     or self.benefit_kpi
                     or self.wish_hris_integration.strip()
                     or self.wish_lifecycle_implementation.strip()
@@ -114,6 +119,7 @@ class IntakeForm:
             "schema_version": self.schema_version,
             "meta": asdict(self.meta),
             "background": list(self.background),
+            "request": list(self.request),
             "scope": list(self.scope),
             "pain_points": list(self.pain_points),
             "benefit_kpi": list(self.benefit_kpi),
@@ -140,6 +146,7 @@ class IntakeForm:
         return IntakeForm(
             meta=meta,
             background=[str(x) for x in d.get("background", []) if str(x).strip()],
+            request=[str(x) for x in d.get("request", []) if str(x).strip()],
             scope=[str(x) for x in d.get("scope", []) if str(x).strip()],
             pain_points=[str(x) for x in d.get("pain_points", []) if str(x).strip()],
             benefit_kpi=kpi,
@@ -260,6 +267,10 @@ def build_urd_seed(form: IntakeForm) -> URDDocument:
 
     if form.background:
         _fill_text("background", "\n".join("- " + b.strip() for b in form.background if b.strip()))
+    if form.request:
+        doc.add_note("background", "\n".join("%d. %s" % (i + 1, r.strip())
+                                             for i, r in enumerate(form.request) if r.strip()),
+                     title="Request")
     if form.benefit_kpi:
         _fill_text("purpose_objective",
                    "\n".join("- " + k.strip() for k in form.benefit_kpi if k.strip()))

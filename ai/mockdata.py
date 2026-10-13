@@ -477,6 +477,10 @@ INTAKE = {
         "Offer 核准目前走紙本簽核，跨三個單位平均要五個工作日。",
         "候選人在等待期間接受其他公司 Offer 的情況每季都會發生。",
     ],
+    "request": [
+        "將 Offer 核准改為線上簽核，取代紙本流程",
+        "核准進度可以即時查詢，不必再逐一詢問各單位",
+    ],
     "scope": ["Taiwan", "Taiwan Region", "All HR"],
     "pain_points": ["Manual Work", "Unintegrated System"],
     "benefit_kpi": [

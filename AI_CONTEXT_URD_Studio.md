@@ -2978,11 +2978,16 @@ confirmed 淡綠 / 其餘灰。
 
 同一個隱喻延伸到另外兩頁，理由相同：
 
-- **Intake Form**：欄位原本直接浮在灰底上，輸入框跟背景融在一起。現在放在一張白紙上
-  （紙寬 = `READ_MAX` + 左右內距，文字行寬不變），區塊標題改成 H3、說明改成 Muted，
-  勾選清單與兩組短欄位（HRIS／Life Cycle、Priority／Approving Manager）排成兩欄。
-  紙上的 QLabel／QCheckBox／兩欄容器**一定要重置成透明**，否則全域
-  `QWidget { background }` 會在白紙上畫出一條條灰底（實測踩到）。
+- **Intake Form**：同一天稍後改成**照公司範本的卡片版面**（使用者要求）——
+  上層 Background＋Request ／ Scope 兩張，下層 Pain-point ／ Benefit (KPI) ／
+  System wish date 三張，外欄 `READ_MAX_WIDE`。使用者拿去送件時畫面跟範本一樣，
+  不用重新對位。欄寬小於 `IntakeTab.NARROW_W`（900，跟著縮放）時改成單欄 ——
+  三分之一寬的卡片在 1280 或縮放 1.5 時，QCheckBox 的英文會被切掉。
+  判斷要用 `resizeEvent` 帶進來的新寬度，**不能讀子元件的 width()**：那時子 layout
+  還沒重排，讀到的是舊寬度，縮窄時永遠判定成「還很寬」（驗收實測）。
+  **Request 是獨立欄位**（`IntakeForm.request`，schema 3）：Background 是「為什麼」，
+  Request 是「要 IT 做什麼」。舊檔沒有這個鍵就是空的，**不會**從 Background 自動拆 ——
+  拆錯比留空更糟。收起來的手填表（`w_intake.py`）也補了這一格，否則開舊檔再存會靜默清掉。
 - **Export 預覽**：QTextBrowser 原本滿版，1920 下表格被拉到 1400 多 px。
   現在是灰底上一張 `READ_MAX_WIDE` 寬的紙。
 - **輸入框的框** 用 `INPUT_BORDER`，比容器的 `BORDER` 深一階 —— 能打字的地方要看得出來。

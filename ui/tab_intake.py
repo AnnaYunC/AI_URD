@@ -57,6 +57,19 @@ class IntakeTab(QWidget):
         self._build()
 
     # ------------------------------------------------------------------
+    # 版面照公司 Intake Form 範本（2026-10-13 使用者要求）：
+    #
+    #     ┌ Background ／ Request ┐ ┌ Scope ┐
+    #     ┌ Pain-point ┐ ┌ Benefit (KPI) ┐ ┌ System wish date ┐
+    #
+    # 使用者拿這張表去送件時，畫面跟他平常填的範本長得一樣，就不用重新對位。
+    # 卡片寬度：上層各半、下層各三分之一，外欄 `READ_MAX_WIDE`（跟 AI Analysis
+    # 同一個寬度）。Background 那一格因此約 30 個全形字一行，仍在中文舒適區。
+    #
+    # **窄的時候改單欄**（`NARROW_W`）：1280 的筆電或縮放 1.5 時，三欄每欄只剩
+    # 兩百多 px，勾選項的英文會被切掉（QCheckBox 不換行也不截斷）。
+    NARROW_W = 900
+
     def _build(self):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -68,72 +81,90 @@ class IntakeTab(QWidget):
         # 與 URD 分頁同一個處理：捲軸出現／消失會讓置中的欄位移，
         # 永遠保留軌道就不會跳（§6.9）。
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-        # `READ_MAX`（760）而不是 `READ_MAX_WIDE`：這一頁沒有表格、沒有
-        # 流程圖，全部是勾選框與單行輸入框（§6.4 的判準）。用 1100 的話
-        # Background 那個輸入框一行會排到 60 幾個全形字，超出中文的舒適區，
-        # 而右邊那一大片空白也不會因此變得有用。
-        # **放在一張白紙上**，跟 URD 分頁同一個隱喻（§6.5b）。直接浮在灰底上的話，
-        # 輸入框、勾選框跟背景幾乎融在一起，看不出「這是一張要送出去的單子」
-        # （2026-10-13 UI/UX 審查）。紙寬 = 行寬 + 左右內距，文字行寬仍是 760。
-        holder, col, cl = reading_column(T.READ_MAX + 2 * T.S5, margin=T.S4, spacing=T.S2)
-        col.setObjectName("Paper")
-        # objectName 限定 ＋ 子項重置（§8 第一條坑）。全域 `QWidget { background }`
-        # 會讓勾選框與兩欄容器在白紙上各畫一塊灰底。
-        col.setStyleSheet(
-            "QWidget#Paper { background:%s; border:1px solid %s; border-radius:%dpx; }"
-            "QWidget#Paper QLabel, QWidget#Paper QCheckBox, QWidget#Paper QWidget#PaperRow"
-            " { background: transparent; }"
-            % (T.SURFACE, T.BORDER, T.R_CARD))
-        cl.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
+        holder, col, cl = reading_column(T.READ_MAX_WIDE, margin=T.S4, spacing=T.S3)
         self._col = cl
+        self._column = col
 
         cl.addWidget(label(tr("送 IT 的初步需求單"), "H2"))
         self.lb_intro = label(
             tr("由同一份逐字稿整理。送出前請確認內容，並補上標示「需要你填」的兩欄。"),
-            "Faint")
+            "Muted")
         self.lb_intro.setWordWrap(True)
         cl.addWidget(self.lb_intro)
-        cl.addWidget(spacer(T.S2))
 
-        self._section_background(cl)
-        self._section_choices(cl)
-        self._section_kpi(cl)
-        self._section_wish(cl)
+        self.card_bg = self._card(self._section_background)
+        self.card_scope = self._card(self._section_scope)
+        self.card_pain = self._card(self._section_pain)
+        self.card_kpi = self._card(self._section_kpi)
+        self.card_wish = self._card(self._section_wish)
+
+        grid_host = QWidget()
+        grid_host.setStyleSheet("background: transparent;")
+        self._grid = QGridLayout(grid_host)
+        self._grid.setContentsMargins(0, 0, 0, 0)   # Qt 預設 9px（§6.9）
+        self._grid.setHorizontalSpacing(T.S4)
+        self._grid.setVerticalSpacing(T.S4)
+        self._narrow = None
+        self._place_cards(narrow=False)
+        cl.addWidget(grid_host)
 
         cl.addStretch(1)
         scroll.setWidget(holder)
         lay.addWidget(scroll)
 
-    # -- 各區塊 ---------------------------------------------------------
-    def _head(self, cl, title: str, hint: str = ""):
-        """區塊標題要是**視覺錨點**：深色、加粗、比內文大一階（H3）。
-        以前是 11px 的灰色 Overline，跟底下同樣灰色的說明分不出層級，
-        掃視時找不到每一區從哪裡開始。
+    def _card(self, fill):
+        frame, cl = card(spacing=T.S2)
+        # 卡片高度跟著同一列最高的那張走（grid 會拉齊），內容靠上。
+        fill(cl)
+        cl.addStretch(1)
+        return frame
 
-        間距照親密性：區塊之間空一大段（S5），標題、說明、欄位之間只留
-        layout 的 S2 —— 標題屬於底下的欄位，不屬於上面那一區。"""
-        cl.addWidget(spacer(T.S5))
+    def _place_cards(self, narrow: bool):
+        """寬：上 2 下 3（6 欄格線，上層各佔 3、下層各佔 2）。窄：一欄由上往下。"""
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        g = self._grid
+        cards = (self.card_bg, self.card_scope, self.card_pain, self.card_kpi, self.card_wish)
+        for c in cards:
+            g.removeWidget(c)
+        for i in range(6):
+            g.setColumnStretch(i, 0)
+        if narrow:
+            for r, c in enumerate(cards):
+                g.addWidget(c, r, 0, 1, 6)
+        else:
+            g.addWidget(self.card_bg, 0, 0, 1, 3)
+            g.addWidget(self.card_scope, 0, 3, 1, 3)
+            g.addWidget(self.card_pain, 1, 0, 1, 2)
+            g.addWidget(self.card_kpi, 1, 2, 1, 2)
+            g.addWidget(self.card_wish, 1, 4, 1, 2)
+        for i in range(6):
+            g.setColumnStretch(i, 1)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        # 用**這次事件的新寬度**推算欄寬，不能讀 `self._column.width()`：
+        # resizeEvent 進來的時候子 layout 還沒重排，讀到的是上一次的寬度，
+        # 於是縮窄時永遠判定成「還很寬」（驗收實測）。欄寬 = 新寬度扣掉
+        # 兩側邊距與捲軸，再以外欄上限封頂；門檻跟著縮放（`T.sp`）。
+        avail = e.size().width() - 2 * T.S4 - self.style().pixelMetric(
+            self.style().PM_ScrollBarExtent)
+        w = min(avail, T.READ_MAX_WIDE)
+        self._place_cards(narrow=w < T.sp(self.NARROW_W))
+
+    # -- 各區塊 ---------------------------------------------------------
+    def _head(self, cl, title: str, hint: str = "", gap: int = 0):
+        """卡片標題是**視覺錨點**：深色、加粗、比內文大一階（H3）。
+        說明用 Muted（不是 Faint）：它講的是這一格該填什麼，要讀得到。
+        `gap` 給同一張卡片裡的第二個區塊（Background 下面的 Request）。"""
+        if gap:
+            cl.addWidget(spacer(gap))
         cl.addWidget(label(title, "H3"))
         if hint:
             h = label(hint, "Muted")
             h.setWordWrap(True)
             cl.addWidget(h)
-
-    @staticmethod
-    def _pair(cl, left, right):
-        """兩個短欄位並排（各自是 [標題, 輸入框]）。只用在短欄位上 —— 長文字
-        並排會讓每一欄只剩 20 幾個字，比一欄更難讀。"""
-        row = QWidget()
-        row.setObjectName("PaperRow")
-        g = QGridLayout(row)
-        g.setContentsMargins(0, 0, 0, 0)       # Qt 預設 9px，會讓這一列比其他欄位內縮
-        g.setHorizontalSpacing(T.S4)
-        g.setVerticalSpacing(T.S2)
-        for c, (title, w) in enumerate((left, right)):
-            g.addWidget(label(title, "Label"), 0, c)
-            g.addWidget(w, 1, c)
-            g.setColumnStretch(c, 1)
-        cl.addWidget(row)
 
     def _empty_note(self) -> "QWidget":
         """「訪談中沒有談到」。**留白不夠，要明講。**
@@ -148,18 +179,29 @@ class IntakeTab(QWidget):
         return lb
 
     def _section_background(self, cl):
-        self._head(cl, "Background",
-                   tr("為什麼需要做這件事，1–3 點業務脈絡。"))
-        self.box_background = edit_box("", rows=4)
+        self._head(cl, "Background", tr("為什麼需要做這件事，1–3 點業務脈絡。"))
+        # 1–3 點、每點一行，三行剛好；URD 欄位那條「至少 5 行」是給長段落的。
+        self.box_background = edit_box("", rows=3, min_rows=3)
         self.box_background.textChanged.connect(self._on_edit)
+        # 卡片在格線裡會被拉到同一列最高的高度；QTextEdit 預設會吃掉多出來的
+        # 空間，三行的框就變成十行高。固定在自己算出來的高度。
+        self.box_background.setMaximumHeight(self.box_background.minimumHeight())
         cl.addWidget(self.box_background)
         self.lb_bg_empty = self._empty_note()
         cl.addWidget(self.lb_bg_empty)
 
-    def _section_choices(self, cl):
+        self._head(cl, "Request", tr("希望 IT 協助做什麼，每行一點。"), gap=T.S3)
+        self.box_request = edit_box("", rows=3, min_rows=3)
+        self.box_request.textChanged.connect(self._on_edit)
+        self.box_request.setMaximumHeight(self.box_request.minimumHeight())
+        cl.addWidget(self.box_request)
+        self.lb_req_empty = self._empty_note()
+        cl.addWidget(self.lb_req_empty)
+
+    def _section_scope(self, cl):
         self._head(cl, "Scope",
                    tr("影響到哪些人、哪些地區（組織範圍，不是 URD 的功能範圍）。"))
-        self._scope_checks = self._checks(cl, scope_options())
+        self._scope_checks = self._checks(cl, scope_options(), cols=2)
         self.lb_scope_empty = self._empty_note()
         cl.addWidget(self.lb_scope_empty)
         self.in_scope_other = QLineEdit()
@@ -167,8 +209,9 @@ class IntakeTab(QWidget):
         self.in_scope_other.textChanged.connect(self._on_edit)
         cl.addWidget(self.in_scope_other)
 
-        self._head(cl, "Pain Points", tr("現在的問題出在哪裡。"))
-        self._pain_checks = self._checks(cl, pain_point_options())
+    def _section_pain(self, cl):
+        self._head(cl, "Pain-point", tr("現在的問題出在哪裡。"))
+        self._pain_checks = self._checks(cl, pain_point_options(), cols=1)
         self.lb_pain_empty = self._empty_note()
         cl.addWidget(self.lb_pain_empty)
         self.in_pain_other = QLineEdit()
@@ -176,30 +219,30 @@ class IntakeTab(QWidget):
         self.in_pain_other.textChanged.connect(self._on_edit)
         cl.addWidget(self.in_pain_other)
 
-    def _checks(self, cl, options):
-        """選項排成兩欄：一欄一個短詞的話，右邊三分之二都是空的，整頁被拉得
-        又長又稀。先直後橫（同一欄由上往下），讀的順序跟詞彙表一致。"""
+    def _checks(self, cl, options, cols: int = 1):
+        """勾選清單。`cols=2` 時先直後橫（同一欄由上往下），讀的順序跟詞彙表一致。
+        下層卡片只有三分之一寬，那裡一律一欄 —— QCheckBox 不換行也不截斷。"""
         out = {}
         row = QWidget()
-        row.setObjectName("PaperRow")
+        row.setStyleSheet("background: transparent;")
         g = QGridLayout(row)
         g.setContentsMargins(0, 0, 0, 0)
         g.setHorizontalSpacing(T.S4)
         g.setVerticalSpacing(T.S2)
-        per_col = (len(options) + 1) // 2
+        per_col = (len(options) + cols - 1) // cols
         for i, opt in enumerate(options):
             chk = QCheckBox(opt)
             chk.stateChanged.connect(self._on_edit)
             g.addWidget(chk, i % per_col, i // per_col)
             out[opt] = chk
-        g.setColumnStretch(0, 1)
-        g.setColumnStretch(1, 1)
+        for c in range(cols):
+            g.setColumnStretch(c, 1)
         cl.addWidget(row)
         return out
 
     def _section_kpi(self, cl):
-        self._head(cl, "Benefit / KPI",
-                   tr("指標＋現況基準＋目標，最多三點。"))
+        self._head(cl, "Benefit (KPI)",
+                   tr("量化指標：指標＋現況基準＋目標，最多三點。"))
         self._kpi_boxes = []
         for i in range(KPI_POINT_COUNT):
             box = QLineEdit()
@@ -212,7 +255,7 @@ class IntakeTab(QWidget):
         cl.addWidget(self.lb_kpi_empty)
 
     def _section_wish(self, cl):
-        self._head(cl, "System Wish Date",
+        self._head(cl, "System wish date",
                    tr("照受訪者的說法記錄，例：Q4 2026、法規上路前。"))
         # placeholder **不要重複上面的 label** —— 那是視覺噪音，而且浪費掉
         # 唯一能告訴使用者「這一格該寫成什麼樣子」的位置。
@@ -222,23 +265,19 @@ class IntakeTab(QWidget):
         self.in_lifecycle = QLineEdit()
         self.in_lifecycle.setPlaceholderText(tr("例：2027 年 1 月，法規上路前"))
         self.in_lifecycle.textChanged.connect(self._on_edit)
-        self._pair(cl, (tr("HRIS Integration"), self.in_hris),
-                   (tr("Life Cycle Implementation"), self.in_lifecycle))
+        cl.addWidget(label(tr("1. HRIS Integration"), "Label"))
+        cl.addWidget(self.in_hris)
+        cl.addWidget(label(tr("2. Life Cycle Implementation"), "Label"))
+        cl.addWidget(self.in_lifecycle)
 
         # --- 兩個人工欄位 ------------------------------------------------
         # 它們**一定**是空的：`engine._build_intake()` 在本地強制清空，
         # 因為優先序是送件時的取捨、核決主管是組織資訊，兩者都不是
         # 受訪者說了算。所以這裡不是「AI 沒填到」，是「設計上就該你填」——
         # 那兩件事在畫面上必須分得出來。
-        cl.addWidget(spacer(T.S4))
+        cl.addWidget(spacer(T.S2))
         cl.addWidget(hline())
-        # **直接 addWidget，不要包一層 QHBoxLayout。** 包了之後 Qt 的
-        # layout 預設邊距（9px）會把這個標題推得比其他標題靠右，
-        # 而其他每一節的標題都切齊 —— §6.9 記過同一個坑（章節標題那個
-        # QVBoxLayout 忘了清邊距，換章節時版面位移 9px）。
-        self._head(cl, tr("需要你填"))
-        note = label(
-            tr("這兩欄由你填寫，AI 不會代填。"), "Faint")
+        note = label(tr("下面兩欄由你填寫，AI 不會代填。"), "Faint")
         note.setWordWrap(True)
         note.setStyleSheet("color:%s; font-size:%dpx;" % (T.AMBER, T.FS_SM))
         cl.addWidget(note)
@@ -251,8 +290,10 @@ class IntakeTab(QWidget):
         self.in_manager = QLineEdit()
         self.in_manager.setPlaceholderText(tr("誰核准這張單子"))
         self.in_manager.textChanged.connect(self._on_edit)
-        self._pair(cl, (tr("Priority"), self.in_priority),
-                   (tr("Approving Manager"), self.in_manager))
+        cl.addWidget(label(tr("Priority (High / Medium / Low)"), "Label"))
+        cl.addWidget(self.in_priority)
+        cl.addWidget(label(tr("Which manager approved this project"), "Label"))
+        cl.addWidget(self.in_manager)
 
     # -- 資料進出 -------------------------------------------------------
     def set_form(self, form):
@@ -262,6 +303,7 @@ class IntakeTab(QWidget):
             self.form = form if form is not None else IntakeForm.blank()
             f = self.form
             self.box_background.setPlainText("\n".join(f.background))
+            self.box_request.setPlainText("\n".join(f.request))
             known_scope = set(scope_options())
             known_pain = set(pain_point_options())
             for opt, chk in self._scope_checks.items():
@@ -288,6 +330,9 @@ class IntakeTab(QWidget):
         f.background = [ln.strip() for ln
                         in self.box_background.toPlainText().split("\n")
                         if ln.strip()]
+        f.request = [ln.strip() for ln
+                     in self.box_request.toPlainText().split("\n")
+                     if ln.strip()]
         scope = [o for o, c in self._scope_checks.items() if c.isChecked()]
         extra = self.in_scope_other.text().strip()
         if extra:
@@ -321,6 +366,7 @@ class IntakeTab(QWidget):
         """
         f = self.form
         self.lb_bg_empty.setVisible(not f.background)
+        self.lb_req_empty.setVisible(not f.request)
         self.lb_scope_empty.setVisible(not f.scope)
         self.lb_pain_empty.setVisible(not f.pain_points)
         self.lb_kpi_empty.setVisible(not f.benefit_kpi)

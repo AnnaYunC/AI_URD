@@ -269,6 +269,9 @@ PRD 交接註記（HTML 註解），文件本體一個字都不印。混進 URD 
 **不要把「從 URD 本地投影」那條加回來** —— 兩個來源會讓同一份 Intake Form
 有兩種內容，而使用者無從判斷該信哪一份。
 
+版面照公司範本排成卡片（上：Background＋Request／Scope；下：Pain-point／Benefit／
+System wish date），Request 是獨立欄位（2026-10-13）。
+
 第 2 條的三條規則：**沒勾就完全不存在**（分頁、步驟列、匯出選項都不出現，
 不是灰掉）；**`wish_priority` 與 `approving_manager` 由 AI 一律留空**，
 提示詞禁止之外還要本地強制清空（提示詞不是保證）；**`scope` / `pain_points`

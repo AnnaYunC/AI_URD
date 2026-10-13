@@ -116,7 +116,7 @@ class IntakeFormPage(QWidget):
 
         bl.addWidget(spacer(T.S1)); bl.addWidget(hline()); bl.addWidget(spacer(T.S1))
 
-        bl.addWidget(label("BACKGROUND & REQUEST", "Overline"))
+        bl.addWidget(label("BACKGROUND", "Overline"))
         bl.addWidget(label(
             tr("各自列點敘述，建議 1–3 點、每行一點，每點建議在 %d 字以內。")
             % BACKGROUND_BULLET_LIMIT, "Faint"))
@@ -127,6 +127,14 @@ class IntakeFormPage(QWidget):
         self.lb_background_hint = label("", "Faint")
         self.lb_background_hint.setWordWrap(True)
         bl.addWidget(self.lb_background_hint)
+
+        # Request 是獨立欄位（2026-10-13）。這個入口收起來了，但既有檔案仍然
+        # 開得起來 —— 少了這一格的話，開舊檔再存一次，Request 會被靜默清掉。
+        bl.addWidget(label("REQUEST", "Overline"))
+        bl.addWidget(label(tr("希望 IT 協助做什麼，每行一點。"), "Faint"))
+        self.in_request = edit_box(rows=3)
+        self.in_request.textChanged.connect(self._touch)
+        bl.addWidget(self.in_request)
 
         bl.addWidget(spacer(T.S1)); bl.addWidget(hline()); bl.addWidget(spacer(T.S1))
 
@@ -316,6 +324,8 @@ class IntakeFormPage(QWidget):
         f.meta.date = self.in_date.date().toString("yyyy-MM-dd")
         f.background = [b.strip() for b in self.in_background.toPlainText().split("\n")
                         if b.strip()]
+        f.request = [b.strip() for b in self.in_request.toPlainText().split("\n")
+                     if b.strip()]
 
         f.scope = [k for k, cb in self._scope_checks.items() if cb.isChecked()]
         if self.scope_others_check.isChecked() and self.scope_others_edit.text().strip():
@@ -341,6 +351,7 @@ class IntakeFormPage(QWidget):
         d = QDate.fromString(f.meta.date, "yyyy-MM-dd")
         self.in_date.setDate(d if d.isValid() else QDate.currentDate())
         self.in_background.setPlainText("\n".join(f.background))
+        self.in_request.setPlainText("\n".join(f.request))
 
         known_scope = set(self._scope_checks)
         for k, cb in self._scope_checks.items():

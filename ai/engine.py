@@ -1068,7 +1068,7 @@ class PipelineWorker(QObject):
             return None
 
         form = self._build_intake(doc, d)
-        n = sum(1 for v in (form.background, form.scope, form.pain_points,
+        n = sum(1 for v in (form.background, form.request, form.scope, form.pain_points,
                             form.benefit_kpi) if v)
         self.step_finished.emit(ST_INTAKE, True, ui_text("%d 欄位") % n)
         return form
@@ -1124,6 +1124,7 @@ class PipelineWorker(QObject):
             meta=IntakeMeta(title=doc.meta.title,
                             requestor_name=doc.meta.requestor_name),
             background=_texts(data.get("background"), 3),
+            request=_texts(data.get("request"), intake_mod.REQUEST_POINT_COUNT),
             scope=scope_ok + scope_other,
             pain_points=pain_ok + pain_other,
             benefit_kpi=_texts(data.get("benefit_kpi"),

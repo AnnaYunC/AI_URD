@@ -274,7 +274,7 @@ def test_four_exports():
     # 四種格式共用同一份組裝結果 —— 少處理一種區塊要**明確拋錯**，
     # 不可以安靜地少印一段。
     blocks = intake_render.content(form)
-    check(len(blocks) == 6, "content() 有六個區塊", str(len(blocks)))
+    check(len(blocks) == 7, "content() 有七個區塊（Background 與 Request 分開）", str(len(blocks)))
     kinds = {k for k, _t, _p in blocks}
     check(kinds == {"meta", "bullets", "inline", "numbered", "table"},
           "區塊種類齊全", str(sorted(kinds)))
@@ -345,6 +345,83 @@ def test_ui_visibility():
           "分頁真的拿到資料")
 
 
+def test_request():
+    """**Request 是獨立欄位（2026-10-13，照公司範本）。**
+
+    守五件事，全部不拋錯：
+    1. pipeline 產得出 Request，而且沒有被併進 Background。
+    2. 四種匯出都把它印成**自己的一段**（不是 Background & Request 混在一起）。
+    3. 舊檔沒有這個鍵 -> 讀回來是空的，Background **不會被自動拆開**。
+    4. 畫面上改了 Request，表單資料跟著改。
+    5. 卡片版面：寬的時候 Background 與 Scope 並排，窄的時候疊成一欄。
+    """
+    print("\n[Request 欄位與卡片版面]")
+    from PyQt5.QtWidgets import QApplication
+    from ai import mockdata
+    from core.intake import IntakeForm
+    from export import docx_writer, intake_render
+    p, _ = _run_pipeline(want_intake=True)
+    form = p.intake
+    check(form.request == mockdata.INTAKE["request"], "pipeline 產得出 Request", str(form.request))
+    check(not set(form.request) & set(form.background), "Request 沒有被併進 Background")
+
+    md = intake_render.to_markdown(form)
+    for name, txt in (("Markdown", md), ("HTML", intake_render.to_html(form)),
+                      ("Qt 預覽（＝PDF）", intake_render.to_qt_preview(form))):
+        check(form.request[0][:10] in txt, "%s 印得出 Request" % name)
+        check("Background & Request" not in txt, "%s 不再是混在一起的標題" % name)
+    # 比標題，不比字串：meta 表格裡的「Requestor」也含有 Request。
+    check(md.index("## Background") < md.index("## Request") < md.index("## Scope"),
+          "順序照範本：Background -> Request -> Scope")
+    import docx
+    dp = docx_writer.write_intake(form, os.path.join(tempfile.mkdtemp(), "r.docx"))
+    body = "\n".join(par.text for par in docx.Document(dp).paragraphs)
+    check(form.request[0][:10] in body, "DOCX 印得出 Request")
+
+    old = form.to_dict()
+    old.pop("request")
+    back = IntakeForm.from_dict(old)
+    check(back.request == [] and back.background == form.background,
+          "舊檔沒有 request：讀回來是空的，Background 原封不動")
+
+    _app()
+    from ui.tab_intake import IntakeTab
+    tab = IntakeTab()
+    tab.set_form(IntakeForm.from_dict(form.to_dict()))
+    check(tab.box_request.toPlainText().split("\n") == form.request, "畫面顯示 Request")
+    tab.box_request.setPlainText("改成線上簽核\n加一條")
+    check(tab.form.request == ["改成線上簽核", "加一條"], "畫面上改了，資料跟著改",
+          str(tab.form.request))
+    check(tab.lb_req_empty.isHidden(), "有內容時不顯示「訪談中沒有談到」")
+    tab.box_request.setPlainText("")
+    check(tab.lb_req_empty.isVisibleTo(tab), "清空後「訪談中沒有談到」回來")
+
+    tab.resize(1600, 900)
+    tab.show()
+    QApplication.processEvents()
+    tab.resize(1600, 900)
+    QApplication.processEvents()
+    wide = tab.card_scope.y() == tab.card_bg.y() and tab.card_scope.x() > tab.card_bg.x()
+    check(wide, "寬的時候 Background 與 Scope 並排",
+          "bg=%s scope=%s" % (tab.card_bg.pos(), tab.card_scope.pos()))
+    check(tab.card_pain.y() == tab.card_kpi.y() == tab.card_wish.y(),
+          "下層三張同一列")
+    tab.resize(700, 900)
+    QApplication.processEvents()
+    check(tab.card_scope.y() > tab.card_bg.y() and tab.card_scope.x() == tab.card_bg.x(),
+          "窄的時候疊成一欄", "bg=%s scope=%s" % (tab.card_bg.pos(), tab.card_scope.pos()))
+
+    # 負向控制：匯出少了 Request 那一段時，第 2 條要叫。
+    orig = intake_render.content
+    intake_render.content = lambda f: [b for b in orig(f) if b[1] != "Request"]
+    try:
+        bad = intake_render.to_markdown(form)
+    finally:
+        intake_render.content = orig
+    check(form.request[0][:10] not in bad, "負向控制：匯出漏掉 Request 時，那一條真的會抓到")
+    tab.close()
+
+
 def test_roundtrip():
     """存檔再開啟，Intake Form 要還在 —— 它跟 URD 存在同一個檔案裡。"""
     print("\n[存檔往返]")
@@ -356,6 +433,7 @@ def test_roundtrip():
     check(back.intake is not None, "讀得回來")
     check(back.intake.scope == p.intake.scope, "scope 一致", str(back.intake.scope))
     check(back.intake.benefit_kpi == p.intake.benefit_kpi, "KPI 一致")
+    check(back.intake.request == p.intake.request, "Request 一致")
 
     # 沒有 Intake Form 的專案檔**不可以**多出這個鍵 —— 舊檔與「沒勾」的
     # 新檔要長得一模一樣，讀取端才只有一條路。
@@ -382,6 +460,7 @@ def main() -> int:
     test_four_exports()
     test_empty_is_honest()
     test_ui_visibility()
+    test_request()
     test_roundtrip()
     print()
     if FAILED:
