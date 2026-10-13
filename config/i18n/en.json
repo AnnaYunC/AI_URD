@@ -417,5 +417,10 @@
   "檔案會存到資料夾：%s": "Files are saved to folder: %s",
   "變更…": "Change…",
   "變更所有專案資料夾的存放位置（一次設定，之後沿用）": "Change where all project folders are kept (set once, reused afterwards)",
-  "會建立資料夾：%s": "Folder to be created: %s"
+  "會建立資料夾：%s": "Folder to be created: %s",
+  "填使用回饋表單時，第一題貼上回饋代碼": "For the feedback form, paste this code into the first question",
+  "複製回饋代碼": "Copy feedback code",
+  "還沒有分析結果，沒有回饋代碼可以複製": "No analysis yet, so there is no feedback code to copy",
+  "已複製回饋代碼：%s": "Feedback code copied: %s",
+  "填「問題回報」表單時貼上，工程師就知道是哪一版、停在哪一步": "Paste it into the issue report form so engineers know which version ran and where it stopped"
 }

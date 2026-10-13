@@ -8,11 +8,12 @@ from typing import Optional
 from core.i18n import tr
 from PyQt5.QtCore import Qt, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices
-from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
+from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
                              QHBoxLayout, QLabel, QScrollArea,
                              QMessageBox, QPushButton, QTextBrowser, QVBoxLayout,
                              QWidget)
 
+from core import feedback
 from core.completeness import confirmation_needed_stats
 from core.project import Project, readable_stem, workspace_dir
 from core import translate as tr_mod
@@ -186,6 +187,21 @@ class ExportPage(QWidget):
         self.status = label("", "Faint")
         self.status.setWordWrap(True)
         lc.addWidget(self.status)
+        # **回饋代碼放在這裡，因為「交出去之後」就是填使用回饋的那一刻。**
+        # UAT 的使用回饋表單要的是「這一次」的版本、素材與執行紀錄，而使用者
+        # 匯出完、檔案寄出去之前，正好就站在這一頁（§UX：just-in-time）。
+        # 它跟上面的存放位置是同一種東西：一次性、低頻、但在這一刻剛好需要，
+        # 所以同樣做成一行淡字＋一顆 Ghost 鈕，不跟匯出鈕搶注意力。
+        fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(T.S2)
+        self.fb_label = label(tr("填使用回饋表單時，第一題貼上回饋代碼"), "Faint")
+        self.fb_label.setWordWrap(True)
+        fb.addWidget(self.fb_label, 1)
+        self.btn_fb = QPushButton(tr("複製回饋代碼"))
+        self.btn_fb.setObjectName("Ghost")
+        self.btn_fb.setCursor(Qt.PointingHandCursor)
+        self.btn_fb.clicked.connect(self._copy_feedback_code)
+        fb.addWidget(self.btn_fb)
+        lc.addLayout(fb)
         left_col.setFixedWidth(left_w + T.sp(14))
         lay.addWidget(left_col)
 
@@ -900,6 +916,23 @@ class ExportPage(QWidget):
             self.status.setText(tr("已輸出 %d 個檔案（有錯誤）") % len(written))
             return
         self.status.setText(tr("已輸出 %d 個檔案至 %s") % (len(written), d))
+
+    def feedback_code(self) -> str:
+        if not self.project:
+            return ""
+        return feedback.from_project(self.project)
+
+    def _copy_feedback_code(self):
+        """複製到剪貼簿，並把複製了什麼**照實印出來**。
+
+        使用者要貼進一份記名的表單，他有權在貼之前看到內容 —— 而這一行
+        刻意不含專案名稱、檔名或任何會議內容（`core/feedback.py`）。"""
+        code = self.feedback_code()
+        if not code:
+            self.status.setText(tr("還沒有分析結果，沒有回饋代碼可以複製"))
+            return
+        QApplication.clipboard().setText(code)
+        self.status.setText(tr("已複製回饋代碼：%s") % code)
 
     def _export_intake(self, d: str, base: str, fmts: list) -> list:
         """Intake Form 的檔案，**照它自己那一組格式**（2026-09-22 起）。

@@ -454,8 +454,18 @@ class MainWindow(QMainWindow):
             self._goto(PAGE_WORKBENCH)
 
     def _on_failed(self, msg: str):
+        # 回饋代碼要在 `_stop_thread()` **之前**組：它會把 worker 設成 None，
+        # 而失敗時「用了哪些素材、runs 在哪」只有 worker 知道。
+        code = ""
+        if self.worker is not None:
+            try:
+                from core import feedback
+                code = feedback.from_worker(self.worker, self.processing.current_step())
+            except Exception:                                  # noqa: BLE001
+                code = ""                # 組不出來就不顯示那顆鈕，絕不讓失敗處理本身再失敗
         self._stop_thread()
         self.processing.set_failed(msg)
+        self.processing.set_feedback_code(code)
 
     # -- project ---------------------------------------------------------
     def _load_project(self):

@@ -2020,6 +2020,7 @@ core/
   solution.py           落地路徑：四條路徑的詞彙表、環境限制清單、
                         `SolutionPreview` ＋ `strip_refs()`（§0.1 2026-09-21）
   version.py            版本戳記（每份診斷輸出的第一行）
+  feedback.py           回饋代碼：版本／情境／runs／耗時壓成一行，給 UAT 回饋表單貼上（docs/UAT回饋架構.md §1.4）
 ai/
   contract.py           哨兵 JSON 契約 + parse + repair
   provider.py           AIProvider 抽象、MockProvider、build() 工廠

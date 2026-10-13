@@ -1066,6 +1066,7 @@ def test_processing_reset_restores_everything(app):
             "cancel_text": page.btn_cancel.text(),
             "cancel_visible": page.btn_cancel.isVisible(),
             "open_visible": page.btn_open.isVisible(),
+            "feedback_visible": page.btn_fb.isVisible(),
             "title": page.h_title.text(),
             "title_style": page.h_title.styleSheet(),
             "subtitle": page.h_sub.text(),
@@ -1079,6 +1080,7 @@ def test_processing_reset_restores_everything(app):
           "基準：按鈕是 Cancel", base["cancel_text"])
 
     page.set_failed("已取消")
+    page.set_feedback_code("2026-01-01.1 | S1 | zh-TW | - | - | - | fail@Extract")
     app.processEvents()
     hurt = snapshot()
     check(hurt != base, "前提：set_failed 真的改變了畫面（不然這條沒有意義）")
@@ -1117,6 +1119,88 @@ def test_processing_reset_restores_everything(app):
     check(broken["cancel_text"] != base["cancel_text"],
           "負向控制：忘了還原按鈕文字時，這條檢查真的會抓到")
     page.reset()
+
+
+def test_feedback_code(win, project, app):
+    """**回饋代碼：工具自己知道的事，不要叫使用者手填。**
+
+    UAT 的使用回饋表單原本要使用者每次手填版本、素材情境、輸出語言，
+    手填的版本最容易錯，而對不回版本的回報工程師沒辦法處理。現在由
+    `core/feedback.py` 組成一行，Export 頁一鍵複製。
+
+    守四件事，全部不拋錯：
+    1. **段數永遠是七**。分流 Excel 用欄位位置拆，少一段整排錯位。
+    2. **情境代碼要對**。只有參考資料的執行若被標成 S1，那一組回饋會跟
+       「有訪談」的混在一起看 —— 正好是最需要分開看的那一組。
+    3. **不含會議內容**。它要被貼進記名表單，而表單明寫不收 URD 內文。
+    4. 按鈕真的把代碼放進剪貼簿。
+    """
+    print("\n[回饋代碼]")
+    from core import feedback
+    from core.version import BUILD
+
+    code = win.tab_export.feedback_code()
+    f = feedback.parse(code)
+    check(len(code.split("|")) == len(feedback.FIELDS), "代碼固定七段", code)
+    check(f["version"] == BUILD, "第一段是版本戳記", f["version"])
+    check(f["scenario"] == "S1", "單份逐字稿 -> S1", f["scenario"])
+    check(f["requirements"] == "%dREQ" % len(project.doc.requirements),
+          "需求數與文件一致", f["requirements"])
+    check(f["outcome"] == "ok", "成功的執行標 ok", f["outcome"])
+    check(f["run"] not in ("", "-"), "帶著 runs 資料夾名稱", f["run"])
+    title = project.doc.meta.title
+    check(title and title not in code, "代碼不含專案名稱（會議內容）", code)
+
+    cases = [
+        (["document"], False, "S3"),
+        (["interview", "interview", "document"], False, "S2+S4"),
+        (["interview", "qa"], True, "S1+S5+S6"),
+        (["qa"], False, "S5"),
+        (["interview", "req_doc"], False, "S1+S4"),
+    ]
+    for kinds, intake, want in cases:
+        got = "+".join(feedback.scenario_codes(kinds, intake))
+        check(got == want, "情境 %s%s -> %s" % (kinds, "+intake" if intake else "", want), got)
+
+    check(len(feedback.build(kinds=[], run_dir="").split("|")) == 7,
+          "什麼都拿不到時仍然是七段（寫 -）")
+    check(len(feedback.build(kinds=["interview"], outcome="fail@a|b").split("|")) == 7,
+          "段落裡有 | 也不會多拆一段")
+
+    # 失敗路徑：還沒有 Project，只有 worker。它的 output_lang 是 Language 物件，
+    # 曾經整個 repr 被塞進第三段。
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    att = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    att.kind = "document"
+    wk = PipelineWorker(Meta(title="x"), t, MockProvider(delay=0),
+                        attachments=[att], want_intake=True)
+    fc = feedback.from_worker(wk, "Extract")
+    ff = feedback.parse(fc)
+    check(len(fc.split("|")) == 7, "失敗時的代碼也是七段", fc)
+    check(ff["lang"] == project.doc.meta.output_lang, "失敗時的輸出語言是代碼，不是物件", ff["lang"])
+    check(ff["scenario"] == "S1+S4+S6", "失敗時的情境從 worker 的輸入判定", ff["scenario"])
+    check(ff["outcome"] == "fail@Extract" and ff["requirements"] == "-",
+          "失敗時標出停在哪一步、需求數寫 -", fc)
+
+    app.clipboard().setText("")
+    win.tab_export.btn_fb.click()
+    app.processEvents()
+    check(app.clipboard().text() == code, "按下複製鈕，剪貼簿裡就是那一行",
+          app.clipboard().text())
+    check(code in win.tab_export.status.text(), "複製了什麼照實印在畫面上")
+
+    # 負向控制：情境判斷退化成「永遠是 S1」時，只有參考資料那一組要叫。
+    orig = feedback.scenario_codes
+    feedback.scenario_codes = lambda kinds, intake=False: ["S1"]
+    try:
+        bad = feedback.build(kinds=["document"]).split(" | ")[1]
+    finally:
+        feedback.scenario_codes = orig
+    check(bad != "S3", "負向控制：情境判斷壞掉時，S3 那一條檢查真的會抓到")
 
 
 def test_cancel_message_is_translatable(app):
@@ -1211,6 +1295,7 @@ def main() -> int:
     test_export_documents(win)
     test_processing_reset_restores_everything(app)
     test_cancel_message_is_translatable(app)
+    test_feedback_code(win, project, app)
     test_filename(project)
     win.close()
 

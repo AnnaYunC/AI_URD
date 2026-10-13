@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from core.i18n import tr
 from PyQt5.QtCore import Qt, QTime, QTimer, pyqtSignal
-from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
+from PyQt5.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
                              QProgressBar, QPushButton, QScrollArea, QStackedWidget,
                              QVBoxLayout, QWidget)
 
@@ -239,6 +239,16 @@ class ProcessingPage(QWidget):
                                     "它不在程式目錄，而在你的個人資料夾底下。"))
         self.btn_runs.clicked.connect(self._open_runs)
         foot.addWidget(self.btn_runs)
+        # **只有失敗時才出現。** 跑到一半停掉的人要填的是「問題回報」表單，
+        # 而工程師最需要的「哪一版、哪一份 runs、停在哪一步」使用者自己答不
+        # 出來。成功時不顯示 —— 那時候會自動進工作台，代碼在 Export 頁。
+        self.btn_fb = QPushButton(tr("複製回饋代碼"))
+        self.btn_fb.setToolTip(tr("填「問題回報」表單時貼上，"
+                                  "工程師就知道是哪一版、停在哪一步"))
+        self.btn_fb.setVisible(False)
+        self.btn_fb.clicked.connect(self._copy_feedback_code)
+        foot.addWidget(self.btn_fb)
+        self._fb_code = ""
         self.btn_open = QPushButton("Open URD")
         self.btn_open.setObjectName("Primary")
         self.btn_open.setVisible(False)
@@ -354,6 +364,8 @@ class ProcessingPage(QWidget):
         for v in self.counters.values():
             v.setText("0")
         self.btn_open.setVisible(False)
+        self.btn_fb.setVisible(False)
+        self._fb_code = ""
         # **`set_failed()` 與 `set_ready()` 動過的每一個東西，這裡都要還原。**
         #
         # 2026-09-18 使用者回報：跑到一半按 Cancel、回到 Upload、重新開始
@@ -427,6 +439,23 @@ class ProcessingPage(QWidget):
         self.h_sub.setText(tr("URD 草稿已產生，請進入審核工作台確認每個欄位"))
         self.btn_cancel.setVisible(False)
         self.btn_open.setVisible(True)
+
+    def current_step(self) -> str:
+        """正在跑（或剛失敗）的那一步，回饋代碼的 `fail@` 後面接它。"""
+        for st in getattr(self, "_steps", []):
+            if st["state"] in ("active", "failed"):
+                return st["title"]
+        return ""
+
+    def set_feedback_code(self, code: str):
+        self._fb_code = code or ""
+        self.btn_fb.setVisible(bool(self._fb_code))
+
+    def _copy_feedback_code(self):
+        if not self._fb_code:
+            return
+        QApplication.clipboard().setText(self._fb_code)
+        self.status.setText(tr("已複製回饋代碼：%s") % self._fb_code)
 
     def set_failed(self, msg: str):
         self._elapsed.stop()

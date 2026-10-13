@@ -1,0 +1,152 @@
+"""回饋代碼：把「這一次執行」壓成一行，讓使用者貼進回饋表單。
+
+**存在的理由**：UAT 回饋表單（`docs/UAT回饋架構.md`）原本要使用者每次手填
+版本戳記、素材情境、輸出語言三題，而這三件事工具自己全部都知道。
+手填的版本最容易錯（要去 log 第一行找），而一則對不回版本的回報，
+工程師無法判斷它講的是不是已經修掉的舊行為 —— 跟 `core/version.py`
+存在的理由同一件事。
+
+順帶把使用者**答不出來、但工程師一定要**的東西也放進去：
+runs 資料夾名稱（AI 品質問題只能靠 `runs/<時間>/` 重現）、
+這一次跑了多久、產出幾條需求、失敗在哪一步。
+
+格式固定是用 ` | ` 分隔的七段，順序不可以改 —— 分流 Excel 用欄位位置拆它
+（`docs/UAT表單設計說明.xlsx` 的「回饋代碼」工作表）：
+
+    版本 | 情境 | 輸出語言 | runs 資料夾 | 耗時 | 需求數 | 結果
+    2026-09-23.6 | S1+S4+S6 | zh-TW | 20261007_143200 | 18min | 12REQ | ok
+
+拿不到的段落一律寫 `-`，**段數永遠是七**。少一段的話 Excel 拆出來整排錯位，
+而且不會報錯。
+
+**這一行不含任何會議內容**：沒有專案名稱、沒有檔名、沒有人名。
+它會被貼進一份記名的表單，而表單說明明寫了不收逐字稿與 URD 內文。
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from typing import Iterable, List, Optional
+
+from .version import BUILD
+
+SEP = " | "
+FIELDS = ("version", "scenario", "lang", "run", "minutes", "requirements", "outcome")
+_RUN_FMT = "%Y%m%d_%H%M%S"
+
+# 情境代碼與表單上的選項一一對應（docs/UAT回饋架構.md §1.3）。
+_HUMAN = ("interview", "qa")
+_DOC = ("document", "req_doc")
+
+
+def scenario_codes(kinds: Iterable[str], intake: bool = False) -> List[str]:
+    """這一次的素材組合 -> 情境代碼。
+
+    S1/S2/S3 是「主體」，三選一；S4/S5/S6 是疊加的，可以同時成立。
+    分法照的是**產出會不會降級**：沒有任何人講過的話（S3）整份是草稿，
+    那是最需要跟其他情境分開看的一組回饋。
+    """
+    kinds = [k or "interview" for k in kinds]
+    n_iv = sum(1 for k in kinds if k == "interview")
+    has_qa = any(k == "qa" for k in kinds)
+    has_doc = any(k in _DOC for k in kinds)
+    out: List[str] = []
+    if n_iv == 0 and not has_qa:
+        out.append("S3")
+    elif n_iv >= 2:
+        out.append("S2")
+    elif n_iv == 1:
+        out.append("S1")
+    if has_doc and (n_iv or has_qa):
+        out.append("S4")
+    if has_qa:
+        out.append("S5")
+    if intake:
+        out.append("S6")
+    return out
+
+
+def run_minutes(run_dir: str) -> Optional[int]:
+    """從 runs 資料夾推算這一次跑了幾分鐘。
+
+    起點是資料夾名稱（`new_run_dir()` 用開跑時間命名），終點是裡面最後
+    被寫入的檔案。**不新增專案檔欄位**：舊的 `.urdproj` 一樣算得出來，
+    而 runs 被 `prune_runs()` 清掉時就老實回 None。
+    """
+    if not run_dir:
+        return None
+    try:
+        start = datetime.strptime(os.path.basename(os.path.normpath(run_dir)), _RUN_FMT)
+        last = max(os.path.getmtime(os.path.join(run_dir, n))
+                   for n in os.listdir(run_dir))
+    except (OSError, ValueError):            # 名稱不是時間戳、資料夾不在、或是空的
+        return None
+    secs = (datetime.fromtimestamp(last) - start).total_seconds()
+    return max(0, int(round(secs / 60.0))) if secs >= 0 else None
+
+
+def build(*, kinds: Iterable[str], intake: bool = False, output_lang: str = "",
+          run_dir: str = "", requirements: Optional[int] = None,
+          outcome: str = "ok", minutes: Optional[int] = None) -> str:
+    """組出一行回饋代碼。所有參數都是純資料，方便在沒有 Qt 的地方驗。"""
+    mins = minutes if minutes is not None else run_minutes(run_dir)
+    run = os.path.basename(os.path.normpath(run_dir)) if run_dir else ""
+    parts = [
+        BUILD or "-",
+        "+".join(scenario_codes(kinds, intake)) or "-",
+        output_lang or "-",
+        run or "-",
+        ("%dmin" % mins) if mins is not None else "-",
+        ("%dREQ" % requirements) if requirements is not None else "-",
+        _clean(outcome) or "-",
+    ]
+    return SEP.join(_clean(p) or "-" for p in parts)
+
+
+def from_project(project) -> str:
+    """跑完（或打開舊專案）時用。需求數取文件裡實際的條數。"""
+    doc = project.doc
+    if doc.sources:
+        kinds = [s.kind for s in doc.sources]
+    else:                                    # 舊專案檔：那時候只有逐字稿一種輸入
+        kinds = ["interview"]
+    return build(kinds=kinds,
+                 intake=getattr(project, "intake", None) is not None,
+                 output_lang=getattr(doc.meta, "output_lang", ""),
+                 run_dir=getattr(project, "run_dir", "") or "",
+                 requirements=len(doc.requirements),
+                 outcome="ok")
+
+
+def from_worker(worker, failed_step: str = "") -> str:
+    """跑到一半失敗時用。這時候還沒有 Project，只有 worker 手上的輸入。
+
+    需求數寫 `-`：沒跑完的需求數沒有意義，寫 0 會讓人以為「AI 什麼都沒抓到」。
+    """
+    kinds = ([getattr(t, "kind", "") or "interview" for t in worker.transcripts]
+             + [getattr(a, "kind", "") or "document" for a in worker.attachments]
+             + ["qa" for _ in worker.qa_docs])
+    # `worker.output_lang` 是 `core.lang.Language` 物件不是字串 —— 直接塞進去的話
+    # 第三段會變成一整串 repr（驗收時抓到的）。取它的 `code`，跟成功時讀
+    # `meta.output_lang` 拿到的是同一種值。
+    ol = getattr(worker, "output_lang", "")
+    ol = getattr(ol, "code", ol) or getattr(getattr(worker, "meta", None), "output_lang", "")
+    return build(kinds=kinds,
+                 intake=bool(getattr(worker, "want_intake", False)),
+                 output_lang=str(ol or ""),
+                 run_dir=getattr(worker, "run_dir", "") or "",
+                 requirements=None,
+                 outcome="fail@" + (failed_step or "?"))
+
+
+def parse(code: str) -> dict:
+    """反向：一行代碼 -> 七個欄位。給分流與驗收工具用。"""
+    parts = [p.strip() for p in (code or "").split("|")]
+    parts += ["-"] * (len(FIELDS) - len(parts))
+    return dict(zip(FIELDS, parts[:len(FIELDS)]))
+
+
+def _clean(s: str) -> str:
+    """分隔符號不可以出現在段落裡，否則整排錯位。"""
+    return str(s).replace("|", "/").replace("\n", " ").strip()
