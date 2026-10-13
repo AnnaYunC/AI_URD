@@ -254,6 +254,13 @@ class ProcessingPage(QWidget):
         self.btn_fb.setVisible(False)
         self.btn_fb.clicked.connect(self._copy_feedback_code)
         foot.addWidget(self.btn_fb)
+        # 設定了問題回報表單的網址時，旁邊多一顆直接帶到表單 B 的按鈕。
+        # 「複製回饋代碼」留著：表單已經開著的人只要代碼。
+        self.btn_issue = QPushButton(tr("回報問題"))
+        self.btn_issue.setToolTip(tr("複製回饋代碼並開啟問題回報表單"))
+        self.btn_issue.setVisible(False)
+        self.btn_issue.clicked.connect(self._open_issue_form)
+        foot.addWidget(self.btn_issue)
         self._fb_code = ""
         self.btn_open = QPushButton("Open URD")
         self.btn_open.setObjectName("Primary")
@@ -371,6 +378,7 @@ class ProcessingPage(QWidget):
             v.setText("0")
         self.btn_open.setVisible(False)
         self.btn_fb.setVisible(False)
+        self.btn_issue.setVisible(False)
         self._fb_code = ""
         # **`set_failed()` 與 `set_ready()` 動過的每一個東西，這裡都要還原。**
         #
@@ -455,19 +463,22 @@ class ProcessingPage(QWidget):
 
     def set_feedback_code(self, code: str):
         self._fb_code = code or ""
-        # 設定了問題回報表單的網址時，按鈕直接帶過去（複製＋開表單）。
-        self.btn_fb.setText(tr("回報問題") if feedback.form_url(feedback.FORM_ISSUE)
-                            else tr("複製回饋代碼"))
         self.btn_fb.setVisible(bool(self._fb_code))
+        self.btn_issue.setVisible(bool(self._fb_code)
+                                  and bool(feedback.form_url(feedback.FORM_ISSUE)))
 
     def _copy_feedback_code(self):
         if not self._fb_code:
             return
         QApplication.clipboard().setText(self._fb_code)
+        self.status.setText(tr("已複製回饋代碼：%s") % self._fb_code)
+
+    def _open_issue_form(self):
         url = feedback.form_url(feedback.FORM_ISSUE)
-        if not url:
-            self.status.setText(tr("已複製回饋代碼：%s") % self._fb_code)
-        elif _open_external(url):
+        if not (url and self._fb_code):
+            return
+        QApplication.clipboard().setText(self._fb_code)
+        if _open_external(url):
             self.status.setText(tr("已複製回饋代碼並開啟表單，第二題直接貼上：%s") % self._fb_code)
         else:
             self.status.setText(tr("已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s") % url)

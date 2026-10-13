@@ -430,5 +430,6 @@
   "已複製回饋代碼並開啟表單，第一題直接貼上：%s": "Feedback code copied and form opened; paste it into the first question: %s",
   "已複製回饋代碼並開啟表單，第二題直接貼上：%s": "Feedback code copied and form opened; paste it into the second question: %s",
   "已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s": "Feedback code copied, but the browser could not be opened. Open this link yourself: %s",
-  "開不了瀏覽器，請自行開啟：%s": "The browser could not be opened. Open this link yourself: %s"
+  "開不了瀏覽器，請自行開啟：%s": "The browser could not be opened. Open this link yourself: %s",
+  "複製回饋代碼並開啟問題回報表單": "Copy the feedback code and open the issue report form"
 }

@@ -1236,8 +1236,17 @@ def test_feedback_forms(win, app):
     try:
         page._sync_feedback_buttons()
         code = page.feedback_code()
+        # 單獨的「複製回饋代碼」一定要在，而且只複製、不開表單
+        # （2026-10-13 使用者回報：改成開表單之後，表單已經開著的人反而拿不到代碼）。
+        check(not page.btn_fb.isHidden() and not page.btn_usage.isHidden(),
+              "有表單網址時，「複製回饋代碼」與「填使用回饋」兩顆都在")
         app.clipboard().setText("")
+        n = len(opened)
         page.btn_fb.click(); app.processEvents()
+        check(len(opened) == n and app.clipboard().text() == code,
+              "「複製回饋代碼」只複製，不開表單")
+        app.clipboard().setText("")
+        page.btn_usage.click(); app.processEvents()
         check(opened[-1:] == [url_a], "「填使用回饋」開的是表單 A", str(opened))
         check(app.clipboard().text() == code, "開表單時代碼已經在剪貼簿裡")
         check(not page.btn_issue.isHidden(), "有表單 B 網址時，Export 頁有「回報問題」")
@@ -1246,22 +1255,27 @@ def test_feedback_forms(win, app):
 
         pp = win.processing
         pp.set_feedback_code("2026-01-01.1 | S1 | zh-TW | - | - | - | fail@Extract")
+        check(not pp.btn_fb.isHidden() and not pp.btn_issue.isHidden(),
+              "失敗時「複製回饋代碼」與「回報問題」兩顆都在")
         app.clipboard().setText("")
+        n = len(opened)
         pp.btn_fb.click(); app.processEvents()
-        check(opened[-1:] == [url_b], "失敗時的按鈕開的是表單 B", str(opened))
+        check(len(opened) == n, "失敗時的「複製回饋代碼」只複製，不開表單")
+        app.clipboard().setText("")
+        pp.btn_issue.click(); app.processEvents()
+        check(opened[-1:] == [url_b], "失敗時的「回報問題」開的是表單 B", str(opened))
         check(app.clipboard().text().endswith("fail@Extract"), "失敗時代碼也先複製了")
         pp.reset()
+        check(pp.btn_issue.isHidden(), "reset 之後「回報問題」也收起來")
 
         # 沒有網址：退回只複製，回報問題的按鈕不出現。
         orig_url = feedback.form_url
         feedback.form_url = lambda kind: ""
         try:
             page._sync_feedback_buttons()
-            n = len(opened)
-            page.btn_fb.click(); app.processEvents()
-            check(len(opened) == n, "設定檔沒有網址時不開任何東西")
-            check(page.btn_issue.isHidden(), "設定檔沒有網址時「回報問題」不出現")
-            check(app.clipboard().text() == code, "沒有網址時仍然照樣複製代碼")
+            check(page.btn_usage.isHidden() and page.btn_issue.isHidden(),
+                  "設定檔沒有網址時，開表單的兩顆按鈕都不出現")
+            check(not page.btn_fb.isHidden(), "沒有網址時「複製回饋代碼」照樣在")
         finally:
             feedback.form_url = orig_url
             page._sync_feedback_buttons()
@@ -1286,7 +1300,7 @@ def test_feedback_forms(win, app):
         feedback.form_url = lambda kind: orig_url(feedback.FORM_ISSUE if kind == feedback.FORM_USAGE
                                                   else feedback.FORM_USAGE)
         try:
-            page.btn_fb.click(); app.processEvents()
+            page.btn_usage.click(); app.processEvents()
             check(opened[-1] != url_a, "負向控制：表單接反時，「開的是表單 A」那一條真的會抓到")
         finally:
             feedback.form_url = orig_url

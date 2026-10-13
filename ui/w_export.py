@@ -192,18 +192,27 @@ class ExportPage(QWidget):
         # 匯出完、檔案寄出去之前，正好就站在這一頁（§UX：just-in-time）。
         # 它跟上面的存放位置是同一種東西：一次性、低頻、但在這一刻剛好需要，
         # 所以同樣做成一行淡字＋一顆 Ghost 鈕，不跟匯出鈕搶注意力。
-        # 設定了表單網址（`config/feedback_forms.json`）時，按鈕直接帶到表單：
-        # 複製代碼＋開表單一次做完，使用者不必自己去找連結。說明文字獨立一行，
-        # 兩顆按鈕在下一行 —— 左欄是固定寬，英文放不進同一列。
-        self.fb_label = label("", "Faint")
-        self.fb_label.setWordWrap(True)
-        lc.addWidget(self.fb_label)
         fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(T.S2)
-        self.btn_fb = QPushButton("")
+        self.fb_label = label(tr("填使用回饋表單時，第一題貼上回饋代碼"), "Faint")
+        self.fb_label.setWordWrap(True)
+        fb.addWidget(self.fb_label, 1)
+        self.btn_fb = QPushButton(tr("複製回饋代碼"))
         self.btn_fb.setObjectName("Ghost")
         self.btn_fb.setCursor(Qt.PointingHandCursor)
         self.btn_fb.clicked.connect(self._copy_feedback_code)
         fb.addWidget(self.btn_fb)
+        lc.addLayout(fb)
+        # 設定了表單網址（`config/feedback_forms.json`）時，下一列多兩顆直接
+        # 帶到表單的按鈕（複製代碼＋開表單）。**單獨的「複製回饋代碼」要留著**：
+        # 表單已經開著、或要貼第二次的人，不需要再開一個分頁（2026-10-13 使用者回報）。
+        # 左欄是固定寬，英文放不進同一列，所以分兩列。
+        fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(T.S2)
+        self.btn_usage = QPushButton(tr("填使用回饋"))
+        self.btn_usage.setObjectName("Ghost")
+        self.btn_usage.setCursor(Qt.PointingHandCursor)
+        self.btn_usage.setToolTip(tr("按下會複製回饋代碼並開啟表單，第一題直接貼上"))
+        self.btn_usage.clicked.connect(self._open_usage_form)
+        fb.addWidget(self.btn_usage)
         self.btn_issue = QPushButton(tr("回報問題"))
         self.btn_issue.setObjectName("Ghost")
         self.btn_issue.setCursor(Qt.PointingHandCursor)
@@ -943,10 +952,19 @@ class ExportPage(QWidget):
             self.status.setText(tr("還沒有分析結果，沒有回饋代碼可以複製"))
             return
         QApplication.clipboard().setText(code)
+        self.status.setText(tr("已複製回饋代碼：%s") % code)
+
+    def _open_usage_form(self):
+        """複製代碼＋開表單 A。沒有分析結果時不開 —— 表單 A 第二題必填代碼。"""
         url = feedback.form_url(feedback.FORM_USAGE)
+        code = self.feedback_code()
         if not url:
-            self.status.setText(tr("已複製回饋代碼：%s") % code)
-        elif _open_external(url):
+            return
+        if not code:
+            self.status.setText(tr("還沒有分析結果，沒有回饋代碼可以複製"))
+            return
+        QApplication.clipboard().setText(code)
+        if _open_external(url):
             self.status.setText(tr("已複製回饋代碼並開啟表單，第一題直接貼上：%s") % code)
         else:
             self.status.setText(tr("已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s") % url)
@@ -966,11 +984,9 @@ class ExportPage(QWidget):
             self.status.setText(tr("已複製回饋代碼並開啟表單，第二題直接貼上：%s") % code)
 
     def _sync_feedback_buttons(self):
-        """依設定檔決定按鈕長相。沒有網址 = 回到只複製代碼，不是灰掉的按鈕。"""
-        has_usage = bool(feedback.form_url(feedback.FORM_USAGE))
-        self.btn_fb.setText(tr("填使用回饋") if has_usage else tr("複製回饋代碼"))
-        self.fb_label.setText(tr("按下會複製回饋代碼並開啟表單，第一題直接貼上")
-                              if has_usage else tr("填使用回饋表單時，第一題貼上回饋代碼"))
+        """依設定檔決定開表單的按鈕在不在。沒有網址 = 不出現（不是灰掉），
+        「複製回饋代碼」永遠都在。"""
+        self.btn_usage.setVisible(bool(feedback.form_url(feedback.FORM_USAGE)))
         self.btn_issue.setVisible(bool(feedback.form_url(feedback.FORM_ISSUE)))
 
     def _export_intake(self, d: str, base: str, fmts: list) -> list:

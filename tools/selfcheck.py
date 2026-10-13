@@ -257,6 +257,8 @@ CHECKS = [
     ("core/feedback.py", "def form_url", "UAT 表單網址從設定檔讀"),
     ("config/feedback_forms.json", "\"issue\"", "表單 B 網址的設定鍵"),
     ("ui/w_export.py", "def _open_issue_form", "Export 頁的回報問題入口"),
+    ("ui/w_export.py", "def _open_usage_form", "Export 頁的填使用回饋入口（與單獨的複製鈕並存）"),
+    ("ui/w_processing.py", "def _open_issue_form", "失敗頁的回報問題入口（與單獨的複製鈕並存）"),
     ("ui/w_processing.py", "feedback.FORM_ISSUE", "失敗時的按鈕帶到問題回報表單"),
     ("main.py", "from core.version import stamp", "診斷輸出帶版本戳記"),
     ("ai/engine.py", "self.log.emit(\"info\", stamp())", "執行紀錄第一行是版本"),
