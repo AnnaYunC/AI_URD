@@ -253,6 +253,9 @@ def main() -> int:
     # 「優先級下拉選單是黑色的、選不到」就是這個。見 theme.palette()。
     app.setPalette(theme.palette())
     app.setApplicationName("URD Studio")
+    # 用鍵盤 Tab 到按鈕時畫焦點框（點滑鼠不畫）。見 common.install_focus_ring()。
+    from ui.widgets.common import install_focus_ring
+    install_focus_ring(app)
 
     # 使用者偏好的額外縮放。與 DPI 無關：DPI 管「不同螢幕上看起來一樣大」，
     # 這個管「我就是想要更大」。必須在建立任何 widget 之前套用。

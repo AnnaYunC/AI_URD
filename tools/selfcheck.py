@@ -1194,6 +1194,17 @@ CHECKS = [
     ("ui/app.py", "QShortcut(QKeySequence.Save", "Ctrl+S 存檔"),
     ("ui/app.py", "old._handing_over = True", "換縮放／語言重建視窗時不誤問"),
     ("tools/uitest_editing.py", "def test_unsaved_guard", "有工具在守關閉前的確認"),
+    # --- 2026-10-14：SaaS 對照審查 P1 ---
+    ("ui/tab_urd.py", "def set_context", "右上角的統計跟著分頁走"),
+    ("ui/tab_urd.py", "self.intake_badge = CountBadge", "Intake 分頁有自己的「N 欄要填」"),
+    ("ui/tab_intake.py", "export_requested = pyqtSignal()", "Intake 分頁底部有主要動作"),
+    ("ui/app.py", "def _export_intake_from_tab", "前往匯出會帶到 Intake 的預覽"),
+    ("ui/theme.py", "QPushButton#Pill[plainToggle=\"true\"]:checked", "開關開著不畫成選中"),
+    ("ui/theme.py", "QPushButton[kbFocus=\"true\"]", "鍵盤焦點畫得出來"),
+    ("ui/widgets/common.py", "def install_focus_ring", "只有 Tab 進來才畫焦點框"),
+    ("main.py", "install_focus_ring(app)", "正式程式有裝焦點框"),
+    ("tools/uitest_editing.py", "def test_chrome_context", "有工具在守分頁列與焦點"),
+    ("tools/uitest_intake.py", "def test_footer", "有工具在守 Intake 的主要動作"),
 ]
 
 

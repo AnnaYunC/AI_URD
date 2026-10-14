@@ -67,6 +67,26 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一段，**不進 URD、不進匯出的文件本體**
 （它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-14（夜）：SaaS 對照審查的 P1
+
+build `2026-10-14.3`。
+
+| 問題 | 處理 |
+|---|---|
+| 右上角「5/6 Sections Filled · 19 Extracted」在每個分頁都掛著，Intake 分頁上會被讀成那張單子的統計 | `SummaryBar.set_context()`：URD 分頁顯示 URD 統計；Intake 分頁換成自己的「N 欄要填」；其他分頁不掛 |
+| Intake 分頁看完不知道下一步 | 底部一行「還有 N 欄要填：…」＋ Primary「前往匯出」（帶到 Export、預覽就是這張單子）。**缺欄位也可以匯出**，不逼人填假的值 |
+| 「隱藏章節／隱藏佐證」開著時是藍底，看起來像「被選取」 | `plainToggle` 屬性：開著也是一般 Pill，狀態只靠文字 |
+| 用鍵盤 Tab 看不出停在哪一顆按鈕 | `common.install_focus_ring()`：Tab 進來才畫框，滑鼠點的不畫 |
+
+**焦點框踩過一次坑，記下來**：第一版用 application 層級的 event filter
+（攔每一個 FocusIn 看 reason），uitest_editing **三次跑兩次 access violation**
+—— Python filter 會被叫去處理每一個事件，包括正在被銷毀的 widget。
+二分確認之後改成聽 `QApplication.focusChanged`，「是不是鍵盤」用「焦點換人
+那一刻滑鼠有沒有按著」判斷，並且只標 Python 建的按鈕（`sip.ispycreated`）。
+改完連跑四次都乾淨。**不要再加 application 層級的 Python event filter。**
+也沒有改按鈕的 focusPolicy：「點了不拿焦點」會讓正在編輯的輸入框不失焦，
+優先級下拉靠失焦提交，那會變成「打了字、按存檔、存到舊值」。
+
 ### 2026-10-14（晚）：SaaS 對照審查的 P0 —— 關掉視窗不可以丟掉變更
 
 build `2026-10-14.2`。拿成熟 SaaS（Linear／Notion／Atlassian）的作法對照之後，
@@ -84,8 +104,7 @@ build `2026-10-14.2`。拿成熟 SaaS（Linear／Notion／Atlassian）的作法�
   打開來驗三個選項、存檔失敗與負向控制。
 
 **刻意還沒做的：定時自動存檔。** 它會改變「關掉不存＝放棄這次修改」這個使用者
-目前的預期，要先問過。SaaS 對照審查的 P1（統計條只在 URD 分頁顯示、Intake 分頁
-的主要動作、側欄開關的樣式、按鈕的鍵盤焦點）也還沒做。
+目前的預期，要先問過。（P1 已在下一批做完，見上一節。）
 
 ### 2026-10-14：UI/UX 審查 —— 設計系統、來源標示、可以行動的分析頁
 

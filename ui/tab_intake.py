@@ -34,7 +34,7 @@ from core.intake import (IntakeForm, KPI_POINT_COUNT, pain_point_options,
                          scope_options)
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-                             QLineEdit, QScrollArea, QVBoxLayout, QWidget)
+                             QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from . import theme as T
 from .widgets.common import Pill, card, edit_box, hline, label, reading_column, spacer
@@ -116,6 +116,8 @@ class IntakeTab(QWidget):
     """工作台的 Intake Form 分頁。"""
 
     changed = pyqtSignal()
+    # 底部主要動作「前往匯出」。工作台接到之後切到 Export 並預覽這張單子。
+    export_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -179,6 +181,25 @@ class IntakeTab(QWidget):
         self._narrow = None
         self._place_cards(narrow=False)
         cl.addWidget(grid_host)
+
+        # ---- 底部：這一頁的主要動作 ----
+        # **表單頁要有一個收尾。** 以前看完這張單子，畫面上沒有任何東西告訴
+        # 使用者下一步是什麼 —— 匯出在另一個分頁（2026-10-14 SaaS 對照審查）。
+        # 左邊講還缺什麼（跟分頁上的琥珀點同一份 `intake_gaps()`），右邊一顆
+        # Primary。**缺欄位也可以匯出**：Priority 與核決主管常常要回頭問，
+        # 擋住匯出只會逼人填假的值。
+        foot = QHBoxLayout()
+        foot.setSpacing(T.S3)
+        self.lb_gaps = label("", "Muted")
+        self.lb_gaps.setWordWrap(True)
+        foot.addWidget(self.lb_gaps, 1)
+        self.btn_export = QPushButton(tr("前往匯出"))
+        self.btn_export.setObjectName("Primary")
+        self.btn_export.setToolTip(tr("到 Export 分頁，預覽並輸出這張單子"))
+        self.btn_export.clicked.connect(self.export_requested.emit)
+        foot.addWidget(self.btn_export, 0, Qt.AlignVCenter)
+        cl.addSpacing(T.S2)
+        cl.addLayout(foot)
 
         cl.addStretch(1)
         scroll.setWidget(holder)
@@ -465,6 +486,14 @@ class IntakeTab(QWidget):
                 self.form.mark_edited(k)
         self._refresh_empty_notes()
         self.changed.emit()
+
+    def set_gaps(self, gaps):
+        """底部那一行。由工作台在每次變更後呼叫（`_refresh_tab_status`）。"""
+        if gaps:
+            self.lb_gaps.setText(tr("還有 %d 欄要填：%s。也可以先匯出，之後再補。")
+                                 % (len(gaps), "、".join(gaps)))
+        else:
+            self.lb_gaps.setText(tr("每一欄都填了，可以送出。"))
 
     def _refresh_tags(self):
         for key, tag in self._tags.items():

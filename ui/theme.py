@@ -527,6 +527,29 @@ QPushButton#Danger:hover:enabled { background: %(red_soft)s; border-color: %(red
 QPushButton#Danger:pressed:enabled { background: %(red_soft)s; border-color: %(red)s; }
 QPushButton#Danger:disabled { color: %(text_dis)s; background: transparent; border-color: transparent; }
 
+/* **開關的「開著」不畫成選中的藍底**（2026-10-14 SaaS 對照審查）。
+   側欄開關的文字寫的是「按下去會發生什麼」（隱藏章節），開著的時候卻是
+   藍底 —— 看起來像「被選取」，跟文字講的是兩件事。這類開關用
+   `plainToggle` 屬性，checked 時長得跟一般 Pill 一樣，狀態只靠文字。 */
+QPushButton#Pill[plainToggle="true"]:checked {
+    color: %(text2)s; border-color: %(border)s; background: %(surface)s; font-weight: 400;
+}
+
+/* ---------- 鍵盤焦點 ----------
+   **只在用鍵盤移過去時才畫**（`kbFocus` 屬性由 `common.install_focus_ring()`
+   在 Tab 進來時設上）。QSS 的 `:focus` 分不出是滑鼠點的還是 Tab 過去的，
+   直接寫 `:focus` 的話每一顆按鈕點完都會留著一圈藍框；而完全不畫的話，
+   用鍵盤操作的人不知道現在停在哪一顆（WCAG 2.4.7）。
+   每一級都要自己寫一條：ID 選擇器的特異性比通用的那條高。 */
+QPushButton[kbFocus="true"],
+QPushButton#Secondary[kbFocus="true"], QPushButton#Pill[kbFocus="true"],
+QPushButton#PillPrimary[kbFocus="true"], QPushButton#Ghost[kbFocus="true"] {
+    border: 1px solid %(primary)s; background: %(primary_soft)s; color: %(primary)s;
+}
+QPushButton#Primary[kbFocus="true"] { background: %(primary_p)s; border: 1px solid %(text)s; }
+QPushButton#Link[kbFocus="true"] { background: %(primary_soft)s; border: 1px solid %(ring)s; }
+QPushButton#Danger[kbFocus="true"] { background: %(red_soft)s; border: 1px solid %(red)s; }
+
 /* ---------- 輸入 ---------- */
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateEdit, QSpinBox {
     background: %(surface)s; border: 1px solid %(input_border)s; border-radius: %(r_input)dpx;

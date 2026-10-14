@@ -317,6 +317,7 @@ class MainWindow(QMainWindow):
         # 而一個永遠是空的分頁會讓他們每次都要判斷一次「這是什麼、我要不要點」。
         self.tab_intake = IntakeTab()
         self.tab_intake.changed.connect(self._on_doc_changed)
+        self.tab_intake.export_requested.connect(self._export_intake_from_tab)
         # **不要寫 setCurrentIndex(數字)。** 順序一動就會靜默跳到別的分頁，
         # 不報錯、看不出來 —— 與 engine 的 ST_* off-by-one 同一類坑。
         # 真正的落點在 _load_project() 依有沒有訪談決定，這裡只是開檔前的預設。
@@ -388,10 +389,20 @@ class MainWindow(QMainWindow):
         if form is not None:
             from core.intake import intake_gaps
             gaps = intake_gaps(form)
+            self.tab_urd.summary.set_intake_gaps(gaps)
+            self.tab_intake.set_gaps(gaps)
             put(self.tab_intake, "dot" if gaps else "",
                 (tr("還有 %d 欄要填：%s") % (len(gaps), "、".join(gaps))) if gaps else "")
         put(self.tab_export, "done" if self._exported else "",
             tr("這次已經匯出過") if self._exported else "")
+
+    def _export_intake_from_tab(self):
+        """Intake 分頁的主要動作：到 Export，而且預覽就是這張單子。"""
+        self.tabs.setCurrentWidget(self.tab_export)
+        ex = self.tab_export
+        if "intake" in ex.checks and not ex.checks["intake"].isChecked():
+            ex.checks["intake"].setChecked(True)
+        ex._focus("intake")
 
     def _on_exported(self, n: int):
         self._exported = n > 0
@@ -671,14 +682,14 @@ class MainWindow(QMainWindow):
         # 才切過來，這裡是唯一保證「看到的數字是最新的」的地方。
         if self.tabs.currentWidget() is self.tab_export:
             self.tab_export.refresh_confirmation()
-        # 兩顆側欄開關只在 URD 分頁有意義；別的分頁沒有 Outline / Evidence，
-        # 留著會讓人以為按了沒反應。
+        # 右上角的統計與兩顆側欄開關只在 URD 分頁有意義；Intake 分頁換成它
+        # 自己的「N 欄要填」，其他分頁什麼都不掛（見 SummaryBar.set_context）。
         strip = getattr(self.tab_urd, "summary", None)
         if strip is None:
             return
-        on_urd = self.tabs.currentWidget() is self.tab_urd
-        strip.btn_outline.setVisible(on_urd)
-        strip.btn_ev.setVisible(on_urd)
+        cur = self.tabs.currentWidget()
+        strip.set_context("urd" if cur is self.tab_urd
+                          else "intake" if cur is self.tab_intake else "other")
         self._fit_tab_corner()
 
     def _fit_tab_corner(self):

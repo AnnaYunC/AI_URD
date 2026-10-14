@@ -802,6 +802,79 @@ def status_qicon(kind: str, color: str = "", size: int = 16):
     return QIcon(pm)
 
 
+class _FocusRing(QObject):
+    """用**鍵盤**把焦點移到按鈕上時，設 `kbFocus=true` 讓 QSS 畫焦點框。
+
+    兩個設計決定，都是踩過才定的：
+
+    1. **不改按鈕的 focusPolicy。** 改成「點了不拿焦點」看起來比較乾淨，
+       但正在編輯的輸入框按按鈕時就不會失焦 —— 優先級下拉靠失焦提交（§8），
+       那會變成「打了字、按存檔、存到舊值」。這裡只加視覺，不動行為。
+    2. **不用 application 層級的 event filter。** 第一版那樣做，uitest_editing
+       三次跑兩次 access violation：Python 的 filter 會被叫去處理每一個
+       事件，包括正在被銷毀的 widget 的事件。改聽 `focusChanged` 訊號，
+       只有焦點真的換人時才進 Python。
+
+    「是不是鍵盤」用**焦點換人的那一刻滑鼠有沒有按著**判斷：點擊會在
+    按下時換焦點，Tab／Shift+Tab 不會。只標 Python 建的按鈕
+    （`sip.ispycreated`）：Qt 自己建的（QMessageBox 的按鈕）被刪掉時
+    Python 不會知道，延後的那一輪再去碰它就是 access violation。
+    """
+
+    def __init__(self, app):
+        super().__init__(app)
+        self._ringed = None
+        app.focusChanged.connect(self._changed)
+
+    @staticmethod
+    def _mouse_down() -> bool:
+        from PyQt5.QtWidgets import QApplication
+        return QApplication.mouseButtons() != Qt.NoButton
+
+    def _changed(self, _old, new):
+        prev, self._ringed = self._ringed, None
+        if prev is not None:
+            _set_ring(prev, False)
+        if isinstance(new, QPushButton) and _py_created(new) and not self._mouse_down():
+            self._ringed = new
+            _set_ring(new, True)
+
+
+def _py_created(w) -> bool:
+    try:
+        from PyQt5 import sip
+    except ImportError:                                       # pragma: no cover
+        return False
+    return sip.ispycreated(w)
+
+
+def _set_ring(widget, on: bool):
+    """設屬性、延到下一輪再重新套樣式（鐵則 14：不在別人的事件途中改外觀）。"""
+    try:
+        widget.setProperty("kbFocus", bool(on))
+    except RuntimeError:                  # 已經被砍掉了，沒有東西要畫
+        return
+    from PyQt5.QtCore import QTimer
+    QTimer.singleShot(0, lambda w=widget: _repolish(w))
+
+
+def _repolish(widget):
+    # 延後的這一輪裡，按鈕可能已經被砍掉了（整頁重建）。Python 建的物件被刪掉
+    # 時 PyQt 知道，再碰它會丟 RuntimeError —— 那就代表沒有東西要畫了。
+    try:
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+    except RuntimeError:
+        pass
+
+
+def install_focus_ring(app):
+    """在 QApplication 上裝一次（main.py）。重複呼叫不會裝第二個。"""
+    if getattr(app, "_urd_focus_ring", None) is None:
+        app._urd_focus_ring = _FocusRing(app)
+    return app._urd_focus_ring
+
+
 def link_button(text: str, tip: str = "") -> QPushButton:
     """第三層按鈕（純文字，主色）。「跳至該欄位」「複製問題」這類就地的小動作。
 

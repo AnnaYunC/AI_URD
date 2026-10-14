@@ -229,6 +229,76 @@ def test_unsaved_guard(project, app):
         app_mod.CONFIRM_UNSAVED, project.path, project.dirty = keep
 
 
+def test_chrome_context(win, app):
+    """**右上角的統計跟著分頁走；開關不畫成選中；Tab 才畫焦點框**
+    （2026-10-14 SaaS 對照審查 P1）。三件事都不拋錯，只是畫面在誤導。"""
+    print("\n[分頁列的狀態跟著分頁走]")
+    from PyQt5.QtWidgets import QApplication
+    strip = win.tab_urd.summary
+    win.tabs.setCurrentWidget(win.tab_urd)
+    app.processEvents()
+    check(not strip.sections.isHidden() and not strip.btn_find.isHidden(),
+          "URD 分頁：完整度與尋找都在")
+    win.tabs.setCurrentWidget(win.tab_analysis)
+    app.processEvents()
+    hidden = all(w.isHidden() for w in (strip.sections, strip.extracted, strip.inferred,
+                                         strip.missing, strip.btn_find, strip.btn_ev))
+    check(hidden, "**AI Analysis 分頁不掛 URD 的統計**（不然會被讀成那一頁的狀態）")
+    strip.set_context("intake")
+    strip.set_intake_gaps(["Priority", "Approving manager"])
+    check(not strip.intake_badge.isHidden() and strip.sections.isHidden()
+          and strip.intake_badge.num.text() == "2",
+          "Intake 分頁：換成「2 欄要填」，不是 URD 的數字")
+    win.tabs.setCurrentWidget(win.tab_urd)
+    app.processEvents()
+    check(strip.intake_badge.isHidden() and not strip.sections.isHidden(),
+          "切回 URD：統計回來、Intake 徽章收起")
+    # 負向控制：把 set_context 換成什麼都不做，AI Analysis 上又會掛著 URD 的數字。
+    orig = type(strip).set_context
+    type(strip).set_context = lambda self, ctx: None
+    try:
+        win.tabs.setCurrentWidget(win.tab_analysis)
+        app.processEvents()
+        check(not strip.sections.isHidden(), "負向控制：沒有切換時，統計真的會留在別的分頁")
+    finally:
+        type(strip).set_context = orig
+        win.tabs.setCurrentWidget(win.tab_urd)
+        app.processEvents()
+
+    check(all(b.property("plainToggle") for b in (strip.btn_outline, strip.btn_ev)),
+          "側欄開關開著時不畫成選中的藍底（plainToggle）")
+
+    from ui.widgets.common import install_focus_ring
+    ring = install_focus_ring(QApplication.instance())
+    b, other = win.top.btn_open, win.top.btn_scale
+    orig_mouse = ring._mouse_down
+    try:
+        ring._mouse_down = lambda: True
+        ring._changed(None, b)
+        check(not b.property("kbFocus"), "滑鼠點的焦點不畫框")
+        ring._mouse_down = lambda: False
+        ring._changed(None, b)
+        check(bool(b.property("kbFocus")), "**Tab 過去的焦點畫框**（看得出停在哪一顆）")
+        ring._changed(b, other)
+        check(not b.property("kbFocus") and bool(other.property("kbFocus")),
+              "移到下一顆：上一顆的框消失、這一顆出現")
+        ring._changed(other, None)
+        check(not other.property("kbFocus"), "焦點離開按鈕之後框消失")
+    finally:
+        ring._mouse_down = orig_mouse
+    check(QApplication.instance().receivers(QApplication.instance().focusChanged) > 0,
+          "focus ring 真的接在 focusChanged 上")
+    # 負向控制：換成什麼都不做的 ring，Tab 過去也不會有任何標記。
+    orig = type(ring)._changed
+    type(ring)._changed = lambda self, o, n: None
+    try:
+        ring._changed(None, b)
+        check(not b.property("kbFocus"), "負向控制：沒有 focus ring 時真的沒有標記")
+    finally:
+        type(ring)._changed = orig
+    app.processEvents()
+
+
 def test_button_rows_line_up(win, app):
     """**同一列裡的次要按鈕必須一樣高。**
 
@@ -1499,6 +1569,7 @@ def main() -> int:
     test_no_dead_buttons(win, app)
     test_button_tiers(win, app)
     test_unsaved_guard(project, app)
+    test_chrome_context(win, app)
     test_button_rows_line_up(win, app)
     test_disabled_pager(win, app)
     test_field_card(win, app)

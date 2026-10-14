@@ -108,16 +108,26 @@ class SummaryBar(QWidget):
         lay.addWidget(self.btn_outline)
         self.btn_ev = self._toggle(self._on_ev_toggled)
         lay.addWidget(self.btn_ev)
+        # Intake Form 分頁自己的狀態：還有幾欄要填。**跟 URD 的統計分開**——
+        # 以前 Intake 分頁右上角掛著「5/6 Sections Filled · 19 Extracted」，
+        # 那講的是 URD，使用者會以為是這張單子的統計（2026-10-14 SaaS 對照審查）。
+        self.intake_badge = CountBadge(tr("欄要填"), T.AMBER, T.AMBER_SOFT)
+        lay.addWidget(self.intake_badge)
 
         # 可被丟掉的那一組。full_width() 會**無視它們的可見狀態**，
         # 否則會出現「藏了所以裝得下、裝得下所以顯示出來」的抖動。
         self._compactable = (self.div, self.extracted,
                              self.inferred, self.missing)
         self._compact = False
+        # 現在在哪一個分頁：urd | intake | other。統計只在講得通的分頁出現。
+        self._ctx = "urd"
+        self._apply_visibility()
 
     def _toggle(self, slot) -> QPushButton:
         b = QPushButton("")
         b.setObjectName("Pill")
+        # 開著的時候不畫成藍底：文字已經講了「按下去會怎樣」（theme 的說明）。
+        b.setProperty("plainToggle", True)
         b.setCheckable(True)
         b.setCursor(Qt.PointingHandCursor)
         b.toggled.connect(slot)
@@ -181,9 +191,33 @@ class SummaryBar(QWidget):
         if on == self._compact:
             return
         self._compact = on
-        self.div.setVisible(not on)
-        for w in (self.extracted, self.inferred, self.missing):
-            w.setVisible(not on)
+        self._apply_visibility()
+
+    def set_context(self, ctx: str):
+        """目前的分頁（urd / intake / other）。**統計跟著分頁走。**
+
+        URD 的完整度與來源計數只在 URD 分頁顯示；Intake 分頁換成它自己的
+        「N 欄要填」；其他分頁（AI Analysis、Transcript、Export）什麼都不掛 ——
+        那些數字在那裡沒有對應的東西，留著只會被讀成那一頁的狀態。
+        """
+        self._ctx = ctx if ctx in ("urd", "intake") else "other"
+        self._apply_visibility()
+
+    def set_intake_gaps(self, gaps):
+        n = len(gaps or [])
+        self.intake_badge.set_text(str(n))
+        self.intake_badge.set_muted(n == 0)
+        self.intake_badge.setToolTip("、".join(gaps) if gaps else tr("每一欄都填了"))
+
+    def _apply_visibility(self):
+        urd = self._ctx == "urd"
+        self.sections.setVisible(urd)
+        self.btn_find.setVisible(urd)
+        self.btn_outline.setVisible(urd)
+        self.btn_ev.setVisible(urd)
+        for w in self._compactable:
+            w.setVisible(urd and not self._compact)
+        self.intake_badge.setVisible(self._ctx == "intake")
 
     def update_stats(self, ds: completeness.DocStat):
         n_total = sum(1 for s in ds.sections if s.total > 0)

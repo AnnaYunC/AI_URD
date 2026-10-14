@@ -532,6 +532,37 @@ def test_provenance():
           "負向控制：拿掉本地驗證時，掰的引文真的會被當成 Extracted（上面那條會叫）")
 
 
+def test_footer():
+    """**表單頁要有收尾**（2026-10-14 SaaS 對照審查 P1）：底部講還缺什麼，
+    一顆 Primary 帶到 Export、預覽就是這張單子。缺欄位也可以匯出。"""
+    print("\n[Intake 分頁的主要動作]")
+    _app()
+    from PyQt5.QtWidgets import QApplication
+    from ui.app import PAGE_WORKBENCH, build_window
+    p, _ = _run_pipeline(want_intake=True)
+    win = build_window("mock", project=p, page=PAGE_WORKBENCH)
+    QApplication.processEvents()
+    tab = win.tab_intake
+    check(tab.btn_export.objectName() == "Primary", "底部是一顆 Primary")
+    txt = tab.lb_gaps.text()
+    check("Priority" in txt and "Approving manager" in txt,
+          "底部講得出還缺哪幾欄（跟分頁琥珀點同一份 intake_gaps）", txt[:60])
+    check(tab.btn_export.isEnabled(), "**缺欄位也可以匯出**（不逼人填假的值）")
+    win.tabs.setCurrentWidget(win.tab_urd)
+    win.tab_export._focus("urd")
+    tab.btn_export.click()
+    QApplication.processEvents()
+    check(win.tabs.currentWidget() is win.tab_export and win.tab_export._pv == "intake",
+          "按下去 -> 到 Export，而且預覽的是 Intake Form",
+          "pv=%s" % win.tab_export._pv)
+    tab.in_manager.setText("陳協理")
+    tab.in_priority.setCurrentIndex(1)
+    QApplication.processEvents()
+    check("Approving manager" not in tab.lb_gaps.text(),
+          "填了之後底部那一行跟著更新", tab.lb_gaps.text()[:60])
+    win.close()
+
+
 def main() -> int:
     # **一定要在任何測試之前建好。** `PipelineWorker` 本身是 QObject，
     # 在 QApplication 之前建立 QObject、之後才補上 QApplication，
@@ -549,6 +580,7 @@ def main() -> int:
     test_request()
     test_roundtrip()
     test_provenance()
+    test_footer()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

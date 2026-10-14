@@ -123,6 +123,9 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／
 **符號不用字型字元、不用 SVG**：勾、箭頭、狀態點都是 QPainter 畫的
 （`theme.check_image()`、`common.StatusIcon`）—— 字型字元跨機器長得不一樣，
 qsvg 外掛打包後有沒有被收進去沒有人驗過。
+**不要加 application 層級的 Python event filter**（`app.installEventFilter`）：
+它會被叫去處理每一個事件，包括正在被銷毀的 widget 的，2026-10-14 實測三次
+access violation 兩次。要全域監聽就接訊號（例如 `QApplication.focusChanged`）。
 
 還有一條專屬於介面文字：**要翻譯的字串直接寫在 `tr("...")` 裡。**
 寫成 `tr(變數)` 的話 `tools/i18n_scan.py` 靜態掃不到，那一句會漏翻而且
