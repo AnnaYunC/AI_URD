@@ -15,7 +15,7 @@ from core.glossary import Glossary
 from core.project import resource_path, user_config_dir
 from core.schema import Meta, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC
 from . import theme as T
-from .widgets.common import card, hline, label, spacer
+from .widgets.common import InfoDot, card, hline, label, spacer, with_info
 
 ACCEPT = (".txt", ".vtt", ".docx", ".doc")
 
@@ -136,7 +136,11 @@ class UploadPage(QWidget):
         head = QWidget(); hl = QVBoxLayout(head)
         hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(T.S1)
         title_row = QHBoxLayout(); title_row.setSpacing(T.S2)
-        title_row.addWidget(label("URD Studio", "H1"), 1)
+        title_row.addWidget(label("URD Studio", "H1"))
+        # 一句話介紹收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
+        title_row.addWidget(InfoDot(tr("上傳需求訪談逐字稿，由 AI 產出可審核、可追溯的 URD 草稿")),
+                            0, Qt.AlignVCenter)
+        title_row.addStretch(1)
         if SHOW_INTAKE_ENTRY:
             # 任務導向的入口切換，不是身分閘門：問的是「這次要開什麼」，
             # 不是「你是不是 War Room Team」（見 core/intake.py 開頭）。
@@ -147,7 +151,6 @@ class UploadPage(QWidget):
             btn_switch.clicked.connect(self.switch_to_intake.emit)
             title_row.addWidget(btn_switch, 0, Qt.AlignTop)
         hl.addLayout(title_row)
-        hl.addWidget(label(tr("上傳需求訪談逐字稿，由 AI 產出可審核、可追溯的 URD 草稿"), "Muted"))
         head.setMaximumWidth(T.sp(720))
         cl.addWidget(head)
 
@@ -202,11 +205,9 @@ class UploadPage(QWidget):
             self.in_lang.addItem(l.label, l.code)
         self.in_lang.activated.connect(
             lambda _i: setattr(self, "_lang_touched", True))
-        grid.addWidget(label("Output Language", "Label"), 4, 0)
+        grid.addLayout(with_info(label("Output Language", "Label"),
+                                 tr("URD 內文的語言；逐字稿的引文一律保留原文")), 4, 0)
         grid.addWidget(self.in_lang, 5, 0)
-        hint = label(tr("URD 內文的語言；逐字稿的引文一律保留原文"), "Faint")
-        hint.setWordWrap(True)
-        grid.addWidget(hint, 5, 1)
 
         bl.addLayout(grid)
 
@@ -225,12 +226,8 @@ class UploadPage(QWidget):
                "從同一份逐字稿整理，不會另外再問一次。"))
         self.chk_intake.stateChanged.connect(
             lambda s: settings.set_value("want_intake", bool(s)))
-        bl.addWidget(self.chk_intake)
-        intake_hint = label(
-            tr("多花約 1 分鐘。優先序與核決主管留白，由你在產出後自己填。"),
-            "Faint")
-        intake_hint.setWordWrap(True)
-        bl.addWidget(intake_hint)
+        bl.addLayout(with_info(self.chk_intake, tr(
+            "多花約 1 分鐘。優先序與核決主管留白，由你在產出後自己填。")))
 
         bl.addWidget(spacer(T.S1))
         bl.addWidget(hline())
@@ -318,6 +315,10 @@ class UploadPage(QWidget):
         # 併進同一個 QLabel 就完全不增加高度。垂直是稀缺的那一軸（§6.7）。
         ref_head.addWidget(label("REFERENCE (OPTIONAL) · WORD / EXCEL / PPT / PDF / TXT",
                                  "Overline"))
+        # 「參考資料只當佐證」收成 ⓘ（2026-10-14 使用者：說明文字太多）。以前刻意
+        # 留在畫面上，是因為 hover 才看得到等於沒有；`InfoDot` 點一下也會出現。
+        self.ref_hint = InfoDot(tr("參考資料只當佐證，不會單獨產生需求。"))
+        ref_head.addWidget(self.ref_hint, 0, Qt.AlignVCenter)
         ref_head.addStretch(1)
         self.btn_add_ref = QPushButton(tr("加入參考資料"))
         self.btn_add_ref.setObjectName("Pill")
@@ -339,10 +340,6 @@ class UploadPage(QWidget):
         # 說明），完整副檔名清單與掃描件 PDF 的邊角情況都在按鈕的 tooltip；
         # 真的踩到掃描件時 `core/attachment.py` 本來就會明確報錯並告訴
         # 使用者該怎麼辦（§4.4），那才是它該出現的時機。
-        self.ref_hint = label(
-            tr("參考資料只當佐證，不會單獨產生需求。"), "Faint")
-        self.ref_hint.setWordWrap(True)
-        bl.addWidget(self.ref_hint)
 
         self.ref_box = QVBoxLayout()
         self.ref_box.setSpacing(T.S2)

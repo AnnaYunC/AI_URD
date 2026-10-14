@@ -1390,9 +1390,13 @@ def test_export_panel(win, app):
           "展開之後摘要收起（箭頭換成向下）")
     md = ex.fmt["urd"]["md"]
     md.setChecked(False)
-    check(not ex.lb_handoff.isHidden(), "沒勾 MD 時，交接註記底下講為什麼是灰的")
+    # 2026-10-14 回報：灰掉的勾選框讀起來像「預設勾著、不能取消」。
+    # 沒勾 MD 時整個選項不出現，勾了才出現、而且可以勾也可以取消。
+    check(ex.opts["handoff"].isHidden(), "沒勾 MD 時，交接註記選項不出現（不是變灰）")
     md.setChecked(True)
-    check(ex.lb_handoff.isHidden(), "勾了 MD 就不需要那句")
+    check(not ex.opts["handoff"].isHidden() and ex.opts["handoff"].isEnabled()
+          and not ex.opts["handoff"].isChecked(),
+          "勾了 MD 才出現，預設不勾、可以操作")
     md.setChecked(False)
     ex.set_advanced(False)
 
@@ -1416,10 +1420,10 @@ def test_export_documents(win):
     check([k for k, b in ex.fmt["urd"].items() if b.isChecked()] == ["docx"],
           "URD 預設只出 DOCX")
     check(not ex.checks["qa"].isChecked(), "有訪談時追問表預設不勾")
-    check(not ex.opts["handoff"].isEnabled(),
-          "**沒勾 Markdown 時 PRD 交接註記是灰的**（以前勾了也不會有任何效果）")
+    check(ex.opts["handoff"].isHidden(),
+          "**沒勾 Markdown 時 PRD 交接註記不出現**（以前勾了也不會有任何效果）")
     ex.fmt["urd"]["md"].setChecked(True)
-    check(ex.opts["handoff"].isEnabled(), "勾了 Markdown 就選得到")
+    check(not ex.opts["handoff"].isHidden(), "勾了 Markdown 就選得到")
     check(ex.file_count() == 2 and "2" in ex.btn.text(),
           "按鈕寫出會產生幾個檔案", ex.btn.text())
     ex.fmt["urd"]["md"].setChecked(False)
@@ -1828,6 +1832,51 @@ def _intake_card_color(app):
     return c
 
 
+def test_info_dots(win, app):
+    """**說明文字收成 ⓘ**（2026-10-14 使用者：「除了讀 URD 還要讀工具的手冊，有點累」）。
+
+    守三件事：
+    1. ⓘ 滑鼠移上去有說明（tooltip），**點一下也會出現** —— 2026-09-04 回報過
+       兩次 hover 的說明在使用者那台不跳出來。
+    2. URD 每一欄的說明不再是一行灰字，而是標題旁的 ⓘ（內容一字不少）。
+    3. 沒有說明的地方不放一顆空的 ⓘ。
+    """
+    print("\n[說明收成 ⓘ]")
+    from PyQt5.QtCore import QPoint
+    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtWidgets import QLabel, QToolTip
+    from core.schema import FIELD_SPEC_BY_KEY
+    from ui.tab_urd import FieldCard
+    from ui.widgets.common import InfoDot
+    d = InfoDot("這是一段說明")
+    d.setAttribute(Qt.WA_DontShowOnScreen, True)
+    d.show()
+    check(d.toolTip() == "這是一段說明", "滑鼠移上去有說明")
+    ev = QMouseEvent(QEvent.MouseButtonRelease, QPoint(4, 4), Qt.LeftButton,
+                     Qt.LeftButton, Qt.NoModifier)
+    QApplication.sendEvent(d, ev)
+    app.processEvents()
+    pop = getattr(d, "_popup", None)
+    check(pop is not None and pop.isVisible() and pop._lb.text() == "這是一段說明",
+          "**點一下就開一個小視窗**（不是 QToolTip —— 使用者那台的 tooltip 不可靠）")
+    if pop is not None:
+        pop.close()
+    check(InfoDot("").isHidden(), "沒有說明時不放一顆空的 ⓘ")
+    d.close()
+
+    doc = win.project.doc
+    key = next(k for k, s in FIELD_SPEC_BY_KEY.items() if s.hint and k in doc.fields)
+    card = FieldCard(FIELD_SPEC_BY_KEY[key], doc.fields[key], doc=doc)
+    from core.i18n import tr
+    hint = tr(FIELD_SPEC_BY_KEY[key].hint)
+    labels = [l.text() for l in card.findChildren(QLabel)]
+    dots = [x.text() for x in card.findChildren(InfoDot)]
+    check(hint not in labels and hint in dots,
+          "URD 欄位說明在標題旁的 ⓘ，不是一行灰字", key)
+    card.close()
+
+
 def test_card_surface(app):
     """**閱讀欄裡的卡片是白底**（2026-10-14 使用者回報 Intake「每個區塊的白底不見了」）。
 
@@ -1907,6 +1956,7 @@ def main() -> int:
     test_button_tiers(win, app)
     test_primary_visible(app)
     test_card_surface(app)
+    test_info_dots(win, app)
     test_unsaved_guard(project, app)
     test_chrome_context(win, app)
     test_feedback_surfaces(project, app)

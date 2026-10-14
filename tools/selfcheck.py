@@ -913,7 +913,7 @@ CHECKS = [
     # 而它們守的其實是「這個資訊有沒有出現在畫面上」這件事。
     ("ui/w_export.py", '選「原文」', "翻譯之後畫面上寫得出怎麼切回原文"),
     ("ui/w_export.py", "def _lang_name", "語言下拉印名稱不印語言代碼"),
-    ("ui/w_export.py", "self.lb_scope = label(",
+    ("ui/w_export.py", "self.lb_scope = lang_row.info",
      "按下翻譯之前就講清楚範圍"),
     ("ui/w_export.py", "更新%s翻譯（%d 段待補）",
      "已翻過時按鈕講得出「為什麼還要再按」"),
@@ -1032,7 +1032,8 @@ CHECKS = [
      "有工具在守「英文比中文長，東西會被裁掉」"),
     ("ui/w_export.py", "chk.setToolTip(desc)",
      "匯出選項的說明另起一個會換行的標籤（QCheckBox 不會換行）"),
-    ("ui/tab_urd.py", "s.setWordWrap(True)", "章節副標會換行"),
+    ("ui/tab_urd.py", "head.addLayout(with_info(h, tr(spec.subtitle) if spec.subtitle else \"\"))",
+     "章節副標收成標題旁的 ⓘ（不再是一行會撐寬的灰字）"),
 
     # --- 2026-09-17 第三批 ---
     ("ai/prompts/p4_review.md", "`suggestions[].title`、`suggestions[].detail`",
@@ -1171,6 +1172,13 @@ CHECKS = [
     ("ui/tab_analysis.py", "def _summary(text: str, lines: int = 2, wide: bool = False)", "卡片裡的整段文字用卡片寬"),
     ("ui/w_export.py", "lay.addWidget(right, 3)", "Export 設定欄：預覽 ≈ 2:3"),
     ("tools/uitest_editing.py", "def test_card_surface", "有工具取樣卡片的白底"),
+    # --- 2026-10-14：說明文字收成 ⓘ；Export 交接註記 ---
+    ("ui/widgets/common.py", "class InfoDot(QWidget)", "說明收成 ⓘ"),
+    ("ui/widgets/common.py", "pop = QFrame(self, Qt.Popup)", "ⓘ 點一下開自己的小視窗，不靠 QToolTip"),
+    ("ui/tab_urd.py", "row.addWidget(InfoDot(tr(self.spec.hint)), 0, Qt.AlignVCenter)", "URD 欄位說明在標題旁"),
+    ("ui/tab_intake.py", "row.addWidget(InfoDot(hint), 0, Qt.AlignVCenter)", "Intake 卡片說明在標題旁"),
+    ("ui/w_export.py", "h.setVisible(md.isChecked())", "沒勾 MD 時交接註記選項不出現（不是變灰）"),
+    ("tools/uitest_editing.py", "def test_info_dots", "有工具在守 ⓘ"),
     ("tools/uitest_solution.py", "def test_constraints_closed_list",
      "「不准編造公司限制」有回歸測試"),
 

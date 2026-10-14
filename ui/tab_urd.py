@@ -41,7 +41,7 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          resolve_source)
 from . import theme as T
 from .widgets.flow_canvas import FlowView
-from .widgets.common import (toast, ClampedLabel, ClickableFrame, CountBadge, EmptyState, Pill,
+from .widgets.common import (toast, InfoDot, with_info, ClampedLabel, ClickableFrame, CountBadge, EmptyState, Pill,
                              ProgressDot,
                              card, edit_box, hline, label, body_text,
                              forward_text_clicks,
@@ -436,6 +436,10 @@ class FieldCard(QFrame):
         # 換行不是截斷（同 `RequirementDetailCard` 的處理）。
         t.setWordWrap(True)
         row.addWidget(t)
+        if self.spec.hint:
+            # 欄位說明收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
+            # 它是**寫給操作者的指引**，不是文件內容，所以跟著介面語系走。
+            row.addWidget(InfoDot(tr(self.spec.hint)), 0, Qt.AlignVCenter)
         if self.spec.optional:
             row.addWidget(Pill.plain("Optional"))
         row.addStretch(1)
@@ -475,12 +479,6 @@ class FieldCard(QFrame):
         self.lb_conf.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
         row.addWidget(self.lb_conf)
         self._lay.addLayout(row)
-        if self.spec.hint:
-            # 欄位說明是**我們寫給操作者的指引**，不是文件內容，所以跟著
-            # 介面語系走（`core/schema.py` 存的是中文原文）。不翻的話，
-            # 英文介面下 Appendix 那三欄的說明永遠是中文 —— 而那正是整份
-            # URD 最抽象、最需要說明的三欄（2026-09-17 回報）。
-            self._lay.addWidget(label(tr(self.spec.hint), "Faint"))
 
     def _conf_text(self) -> str:
         if self.fld.source == SRC_MISSING:
@@ -2291,17 +2289,8 @@ class URDTab(QWidget):
         head.setContentsMargins(0, 0, 0, 0)
         h = QLabel(spec.title)
         h.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_XL, T.TEXT))
-        head.addWidget(h)
-        if spec.subtitle:
-            s = QLabel(tr(spec.subtitle))
-            # **一定要 wordWrap。** 不換行的 QLabel 最小寬度就是整串文字，
-            # 而英文的副標比中文長得多（Appendix 那句實測 584px 擠在 481px
-            # 的欄裡）—— 不是被裁掉就是把欄撐寬逼出水平捲軸，兩種都會破壞
-            # §6.9 的「換章節時版面不位移」。副標是內容不是 chrome，
-            # 所以換行是對的，截斷不是。
-            s.setWordWrap(True)
-            s.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
-            head.addWidget(s)
+        # 章節副標收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
+        head.addLayout(with_info(h, tr(spec.subtitle) if spec.subtitle else ""))
         # 分頁器擺在標題那一列的右端 —— 它是導覽不是內容，不值得自己佔一列
         # （原本那一列連間距要 48px，而垂直是捲動閱讀的那一軸）。
         row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(T.S3)

@@ -34,11 +34,12 @@ from core.intake import (IntakeForm, KPI_POINT_COUNT, pain_point_options,
                          scope_options)
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-                             QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+                             QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+                             QWidget)
 
 from . import theme as T
-from .widgets.common import (Pill, card, edit_box, hline, label, link_button, reading_column,
-                             spacer, toast)
+from .widgets.common import (InfoDot, Pill, card, edit_box, hline, label, link_button,
+                             reading_column, spacer, toast, with_info)
 
 
 def _title(zh: str, en: str) -> str:
@@ -160,13 +161,12 @@ class IntakeTab(QWidget):
         self._col = cl
         self._column = col
 
-        cl.addWidget(label(tr("送 IT 的初步需求單"), "H2"))
-        self.lb_intro = label(
-            tr("由同一份逐字稿整理。每一欄旁邊標著出處：Extracted 是受訪者講過的、"
-               "Inferred 是 AI 整理的，請過目。送出前補上「需要你填」的兩欄。"),
-            "Muted")
-        self.lb_intro.setWordWrap(True)
-        cl.addWidget(self.lb_intro)
+        # 導讀收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
+        head_row = with_info(label(tr("送 IT 的初步需求單"), "H2"), tr(
+            "由同一份逐字稿整理。每一欄旁邊標著出處：Extracted 是受訪者講過的、"
+            "Inferred 是 AI 整理的，請過目。送出前補上「需要你填」的兩欄。"))
+        self.lb_intro = head_row.info
+        cl.addLayout(head_row)
 
         self.card_bg = self._card(self._section_background)
         self.card_scope = self._card(self._section_scope)
@@ -265,15 +265,16 @@ class IntakeTab(QWidget):
         row.setSpacing(T.S2)
         t = label(title, "H3")
         t.setWordWrap(True)
-        row.addWidget(t, 1)
+        t.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        row.addWidget(t)
+        if hint:
+            # 卡片說明收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
+            row.addWidget(InfoDot(hint), 0, Qt.AlignVCenter)
+        row.addStretch(1)
         if key:
             row.addWidget(self._revert_btn(key), 0, Qt.AlignTop)
             row.addWidget(self._tag(key), 0, Qt.AlignTop)
         cl.addLayout(row)
-        if hint:
-            h = label(hint, "Muted")
-            h.setWordWrap(True)
-            cl.addWidget(h)
 
     def _revert_btn(self, key: str):
         """「還原」：只在這一欄被改過、而且還記得 AI 版本時出現。

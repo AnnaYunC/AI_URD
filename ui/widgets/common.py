@@ -831,6 +831,103 @@ def paint_status(p, w: float, h: float, kind: str, color: str = ""):
         p.drawText(rect, Qt.AlignCenter, glyph)
 
 
+class InfoDot(QWidget):
+    """說明文字收成一個小 ⓘ（2026-10-14 使用者：「使用者除了讀 URD 還要讀工具
+    的手冊，有點累」）。**滑鼠移上去看得到，點一下也看得到** —— 2026-09-04
+    使用者回報過兩次「hover 才出現的說明沒有跳出來」（遠端桌面／VDI 上 tooltip
+    不可靠），所以點擊是保證會出現的那條路。
+
+    只收「怎麼用這個工具」的說明。**警語、結論、狀態不收進來**（「AI 推測」、
+    「訪談中沒有談到」、已問幾題）—— 那些是內容本身，藏起來就等於沒講。
+    圖示是畫的，不是字型字元（CLAUDE.md 第六條）。
+    """
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self._text = ""
+        self._hover = False
+        s = T.sp(16)
+        self.setFixedSize(s, s)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setText(text)
+
+    def text(self) -> str:
+        return self._text
+
+    def setText(self, text: str):
+        self._text = str(text or "")
+        self.setToolTip(self._text)
+        self.setVisible(bool(self._text))
+
+    def enterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().leaveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        """點一下：開一個**自己畫的小視窗**，不是 QToolTip。
+
+        使用者那台的 tooltip 本身就不可靠（2026-09-04 回報兩次）—— 用
+        `QToolTip.showText()` 的話，hover 不出現的環境裡點擊一樣不會出現。
+        `Qt.Popup` 是一般的視窗，點外面就自己關。"""
+        if self._text:
+            self.show_popup()
+        super().mouseReleaseEvent(e)
+
+    def show_popup(self):
+        if getattr(self, "_popup", None) is None:
+            pop = QFrame(self, Qt.Popup)
+            pop.setObjectName("InfoPop")
+            pop.setStyleSheet(
+                "QFrame#InfoPop { background:%s; border:1px solid %s; border-radius:%dpx; }"
+                "QFrame#InfoPop QLabel { background: transparent; border: none; color:%s;"
+                " font-size:%dpx; }" % (T.SURFACE, T.BORDER, T.R_INPUT, T.TEXT, T.FS_SM))
+            pl = QVBoxLayout(pop)
+            pl.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
+            lb = QLabel()
+            lb.setWordWrap(True)
+            lb.setMaximumWidth(T.sp(360))
+            pl.addWidget(lb)
+            pop._lb = lb
+            self._popup = pop
+        self._popup._lb.setText(self._text)
+        self._popup.adjustSize()
+        self._popup.move(self.mapToGlobal(self.rect().bottomLeft()))
+        self._popup.show()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = QColor(T.PRIMARY if self._hover else T.TEXT_3)
+        w = float(self.width())
+        p.setPen(QPen(c, max(1.2, w * 0.08)))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(1.0, 1.0, w - 2.0, w - 2.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(QPointF(w / 2.0, w * 0.31), w * 0.07, w * 0.07)
+        p.drawRoundedRect(QRectF(w * 0.44, w * 0.43, w * 0.12, w * 0.32), w * 0.05, w * 0.05)
+        p.end()
+
+
+def with_info(widget: QWidget, text: str) -> QHBoxLayout:
+    """標題＋緊貼在後面的 ⓘ。回傳一列 layout（後面自動補 stretch）。"""
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(T.S1 + 2)
+    row.addWidget(widget)
+    dot = InfoDot(text)
+    row.addWidget(dot, 0, Qt.AlignVCenter)
+    row.addStretch(1)
+    row.info = dot
+    return row
+
+
 def chevron_qicon(direction: str, color: str = "", size: int = 14):
     """收合鈕的箭頭（▸ 收起、▾ 展開）。**畫的，不是字型字元**（CLAUDE.md 第六條）。"""
     from PyQt5.QtGui import QIcon, QPixmap

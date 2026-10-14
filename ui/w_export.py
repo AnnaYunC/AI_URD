@@ -22,7 +22,7 @@ from export import docx_writer, pdf_writer, render
 from . import theme as T
 from .widgets.common import (ClickableFrame, ElidedLabel, NumberBadge, StatusIcon, card,
                              chevron_qicon, hline, label, link_button, reading_column,
-                             spacer, toast)
+                             spacer, toast, with_info)
 
 
 class StatusLine(QWidget):
@@ -166,16 +166,21 @@ def options():
     自動換行也不會截斷，放不下就是直接被切掉（英文實測需要 725px，
     左欄只有 272px）。
     """
+    # 三個選項各自對應前面的哪裡（2026-10-14 使用者問「是否對應前方的分析」）：
+    # 佐證引文 = URD 分頁的「佐證」面板；Appendix = URD 第 7 章；
+    # PRD 交接註記 = 給下游 AI 的檔尾註記（含 AI Analysis 的可能解法）。
     return [
-        ("evidence", tr("包含逐字稿佐證引文"),
-         tr("每個欄位底下附上對得回原文的引文"), False),
-        ("appendix", tr("包含 Appendix"),
-         tr("待確認事項 / 假設 / 名詞定義"), False),
-        # 只有 Markdown 才有這一段。沒勾 Markdown 時這個選項會變灰
-        # （`_sync_options()`）—— 以前勾了它卻沒勾 Markdown，什麼都不會發生，
-        # 畫面也不會講。
-        ("handoff", tr("包含 PRD 交接註記"),
-         tr("只在 Markdown 格式裡；寫在檔尾，需用文字編輯器開啟"), False),
+        ("evidence", tr("附上佐證引文"),
+         tr("每個欄位底下附上它的逐字稿原話（URD 分頁「佐證」面板裡的那些）。"
+            "給要查證的人看；交給主管的版本通常不勾。"), False),
+        ("appendix", tr("附上 Appendix"),
+         tr("URD 第 7 章：待確認事項、假設、名詞定義。"), False),
+        # 只有 Markdown 才有這一段：沒勾 MD 時**整個選項不出現**（`_sync_options()`），
+        # 不是變灰 —— 灰掉的勾選框讀起來像「被鎖住、不能取消」（2026-10-14 回報）。
+        ("handoff", tr("附上 PRD 交接註記"),
+         tr("寫在 Markdown 檔尾、畫面上看不到的一段註記，給下游 AI 產 PRD 用："
+            "哪些欄位是 AI 推導的、人工補充、AI Analysis 的可能解法。只有 MD 格式才有。"),
+         False),
     ]
 
 
@@ -542,22 +547,17 @@ class ExportPage(QWidget):
             chk.stateChanged.connect(self._refresh_adv_summary)
             self.opts[key] = chk
             al.addWidget(chk)
-        # 交接註記變灰時**要講為什麼**（只在 MD 裡）—— 只有那個時候才出現。
-        self.lb_handoff = label(tr("要先勾 MD 格式"), "Faint")
-        self.lb_handoff.setStyleSheet("color:%s; font-size:%dpx; margin-left:%dpx;"
-                                      % (T.TEXT_3, T.FS_XS, T.sp(26)))
-        al.addWidget(self.lb_handoff)
 
         # --- 語言 ---------------------------------------------------------
         # **翻譯是這份 URD 的視圖，不是另一份文件**（docs/設計_翻譯視圖.md）。
         # 範圍寫在畫面上、一行就夠（2026-09-17 使用者問過翻的是什麼）——
         # 它在收起來的進階選項裡，只有要動語言的人才會看到。
         al.addWidget(spacer(T.S1))
-        al.addWidget(self._row_label(tr("語言")))
-        self.lb_scope = label(
-            tr("翻譯 URD 內容與版面標籤；逐字稿與佐證引文保留原文。"), "Faint")
-        self.lb_scope.setWordWrap(True)
-        al.addWidget(self.lb_scope)
+        # 翻譯範圍收成「語言」旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
+        lang_row = with_info(self._row_label(tr("語言")),
+                             tr("翻譯 URD 內容與版面標籤；逐字稿與佐證引文保留原文。"))
+        self.lb_scope = lang_row.info
+        al.addLayout(lang_row)
         self.lang_combo = QComboBox()
         self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
         al.addWidget(self.lang_combo)
@@ -586,7 +586,7 @@ class ExportPage(QWidget):
             parts.append(tr("%s翻譯") % self._lang_name(self.lang) if self.lang
                          else tr("原文"))
         extra = [name for k, name, _d, _df in options()
-                 if k in self.opts and self.opts[k].isChecked() and self.opts[k].isEnabled()]
+                 if k in self.opts and self.opts[k].isChecked() and not self.opts[k].isHidden()]
         parts.append(tr("含 %d 項附加內容") % len(extra) if extra else tr("不含附加內容"))
         text = "　·　".join(parts)
         self.lb_adv.setText(text)
@@ -627,8 +627,7 @@ class ExportPage(QWidget):
         h = self.opts.get("handoff")
         md = self.fmt.get("urd", {}).get("md")
         if h is not None and md is not None:
-            h.setEnabled(md.isChecked())
-            self.lb_handoff.setVisible(not md.isChecked())
+            h.setVisible(md.isChecked())
         self._refresh_adv_summary()
 
     def _selected(self, doc_key: str) -> list:
@@ -733,12 +732,10 @@ class ExportPage(QWidget):
         # 對不起來：那個是逐 Section 累加的，同一批需求在 Requirement List
         # 與 Detail 各算一次；這裡同一條需求只算一次，而且還多算了
         # 「只有文件佐證」的項目。
-        tip = [tr("只算這 %d 項：AI 推導（Inferred）的，"
-                  "以及只有參考文件佐證、沒有訪談背書的。") % st.at_risk,
-               tr("確認其他欄位不會讓它變動。"),
-               "",
-               tr("右上角的 Inferred 是另一種算法（逐 Section 累加，"
-                  "同一條需求在 List 與 Detail 各算一次），兩個數字本來就不會相等。")]
+        tip = [tr("只算這 %d 項 AI 推導（Inferred）或只有文件佐證的內容；"
+                  "到 URD 分頁逐欄按「標為已確認」。") % st.at_risk,
+               tr("右上角的 Inferred 逐 Section 累加，同一條需求在 List 與 Detail 各算一次，"
+                  "兩個數字不會相等。")]
         if st.pending:
             tip += ["", tr("還沒確認的 %d 項：") % len(st.pending)]
             tip += ["· " + n for n in st.pending[:12]]
@@ -813,16 +810,9 @@ class ExportPage(QWidget):
         """
         if not self._pending:
             return
-        lines = [tr("這 %d 項還沒有人確認過：") % len(self._pending), ""]
+        lines = [tr("還沒確認的 %d 項：") % len(self._pending), ""]
         lines += ["· " + n for n in self._pending]
-        lines += ["",
-                  tr("這個數字只算兩種內容：AI 推導（Inferred）的，"
-                     "以及只有參考文件佐證、沒有訪談背書的。"
-                     "確認其他欄位不會讓它變動。"),
-                  "",
-                  tr("右上角統計條的 Inferred 是另一種算法（逐 Section 累加，"
-                     "同一條需求在 Requirement List 與 Detail 各算一次），"
-                     "兩個數字本來就不會相等。")]
+        lines += ["", tr("到 URD 分頁逐欄按「標為已確認」。")]
         QMessageBox.information(self, tr("待複核清單"), "\n".join(lines))
 
     # -- 語言 --------------------------------------------------------------

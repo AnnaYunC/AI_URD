@@ -52,7 +52,7 @@ from core.i18n import tr
 from PyQt5.QtCore import QPoint, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter
 from PyQt5.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QPushButton, QScrollArea, QStyle,
+                             QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStyle,
                              QVBoxLayout, QWidget)
 
 from core.schema import (FIELD_SPEC_BY_KEY, LOCAL_SUBSCORES, QUALITY_SUBSCORES,
@@ -60,7 +60,8 @@ from core.schema import (FIELD_SPEC_BY_KEY, LOCAL_SUBSCORES, QUALITY_SUBSCORES,
                          URDDocument)
 from export.render import outline_gaps
 from . import theme as T
-from .widgets.common import (ClampedLabel, ClickableFrame, EmptyState, Expandable, MiniBar,
+from .widgets.common import (InfoDot, with_info,
+                             ClampedLabel, ClickableFrame, EmptyState, Expandable, MiniBar,
                              NumberBadge, Pill, ScoreRing, StatusIcon, card, hline, body_text,
                              label, link_button, number_qicon, reading_column, spacer,
                              status_qicon, toast)
@@ -466,10 +467,10 @@ class AnalysisTab(QWidget):
         self._holder = holder
 
         # ---- 頁首 ----
-        lay.addWidget(label(tr("AI 審查與修正建議"), "H2"))
-        self.lb_intro = label("", "Muted")
-        self.lb_intro.setWordWrap(True)
-        lay.addWidget(self.lb_intro)
+        # 頁首導讀收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
+        head_row = with_info(label(tr("AI 審查與修正建議"), "H2"), "")
+        self.lb_intro = head_row.info
+        lay.addLayout(head_row)
 
         # ======== 1. AI 審查總覽 ========
         _w, sl0, _sub = self._section(
@@ -560,10 +561,9 @@ class AnalysisTab(QWidget):
 
         self.btn_see_sol = link_button(tr("查看可能解法"))
         self.btn_see_sol.clicked.connect(lambda: self.scroll_to("solution"))
-        sub3 = label(tr("AI 推測的實作方向，跟 IT／HRDS 討論之前先看一眼。"), "Faint")
-        sub3.setWordWrap(True)
-        self.step3, self.lb_step3, self.badge3 = self._step(nc, 3, sub3, self.btn_see_sol)
+        self.step3, self.lb_step3, self.badge3 = self._step(nc, 3, QWidget(), self.btn_see_sol)
         self.lb_step3.setText(tr("確認可能解法"))
+        self.lb_step3.setToolTip(tr("AI 推測的實作方向，跟 IT／HRDS 討論之前先看一眼。"))
         sl0.addWidget(self.next_card)
 
         # ======== 2. URD 優先修正項目 ========
@@ -652,14 +652,16 @@ class AnalysisTab(QWidget):
         v.setSpacing(T.S2)
         head = QHBoxLayout()
         head.setSpacing(T.S2)
-        head.addWidget(_head(title), 1)
+        # 節的說明是標題旁的 ⓘ，不是一行灰字（2026-10-14 使用者：說明文字太多）。
+        sub = InfoDot(subtitle)
+        tl = _head(title)
+        tl.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+        head.addWidget(tl)
+        head.addWidget(sub, 0, Qt.AlignVCenter)
+        head.addStretch(1)
         if right is not None:
             head.addWidget(right, 0, Qt.AlignVCenter)
         v.addLayout(head)
-        sub = label(subtitle, "Muted")
-        sub.setWordWrap(True)
-        sub.setVisible(bool(subtitle))
-        v.addWidget(sub)
         v.addWidget(spacer(T.S1))
         body = QVBoxLayout()
         body.setSpacing(T.S3)
