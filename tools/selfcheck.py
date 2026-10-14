@@ -1205,6 +1205,12 @@ CHECKS = [
     ("main.py", "install_focus_ring(app)", "正式程式有裝焦點框"),
     ("tools/uitest_editing.py", "def test_chrome_context", "有工具在守分頁列與焦點"),
     ("tools/uitest_intake.py", "def test_footer", "有工具在守 Intake 的主要動作"),
+    # --- 2026-10-14：SaaS 對照審查 P2 ---
+    ("ui/widgets/common.py", "class Toast(QFrame)", "右下角共用的短暫提示"),
+    ("ui/app.py", "toast(self, tr(\"已儲存：%s\")", "存檔有看得到的回饋"),
+    ("ui/tab_urd.py", "self.empty = EmptyState(", "佐證面板的空狀態"),
+    ("ui/tab_urd.py", "self.btn_edit.setObjectName(\"Link\")", "卡片的「編輯」是純文字按鈕"),
+    ("tools/uitest_editing.py", "def test_feedback_surfaces", "有工具在守提示與空狀態"),
 ]
 
 

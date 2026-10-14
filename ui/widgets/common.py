@@ -875,6 +875,78 @@ def install_focus_ring(app):
     return app._urd_focus_ring
 
 
+class Toast(QFrame):
+    """右下角的短暫提示。**存檔、複製、翻譯完成、匯出都走這一個**
+    （2026-10-14 SaaS 對照審查 P2）。
+
+    以前每個地方各自處理：存檔只寫進 Processing 頁的 log（使用者在工作台
+    根本看不到）、複製是把按鈕文字改成「已複製」、匯出是左欄底下一行字。
+    同一種「剛剛那個動作成功了」用了三種講法，而第一種等於沒講。
+
+    不搶焦點、不擋滑鼠（`WA_TransparentForMouseEvents`）、幾秒後自己消失；
+    同一個視窗只有一個，連續觸發時換字並重新計時，不會疊成一串。
+    """
+
+    DURATION_MS = 2600
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("Toast")
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setStyleSheet(
+            "QFrame#Toast { background:%s; border:none; border-radius:%dpx; }"
+            "QFrame#Toast QLabel { background: transparent; border: none; color:#FFFFFF;"
+            " font-size:%dpx; }" % (T.TEXT, T.R_INPUT, T.FS_SM))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(T.S3, T.S2, T.S4, T.S2)
+        lay.setSpacing(T.S2)
+        self.icon = StatusIcon("done", size=T.sp(16))
+        lay.addWidget(self.icon)
+        self.lb = QLabel("")
+        self.lb.setMaximumWidth(T.sp(420))
+        self.lb.setWordWrap(True)
+        lay.addWidget(self.lb)
+        from PyQt5.QtCore import QTimer
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+        self.hide()
+
+    def show_message(self, text: str, kind: str = "done"):
+        self.icon.set_kind("done" if kind == "done" else "warn",
+                           T.GREEN if kind == "done" else T.RED)
+        self.lb.setText(text)
+        self.adjustSize()
+        p = self.parentWidget()
+        if p is not None:
+            m = T.S5
+            self.move(max(m, p.width() - self.width() - m),
+                      max(m, p.height() - self.height() - m))
+        self.show()
+        self.raise_()
+        self._timer.start(self.DURATION_MS)
+
+    def text(self) -> str:
+        return self.lb.text()
+
+
+def toast(widget, text: str, kind: str = "done"):
+    """在 `widget` 所在的視窗右下角跳一則提示。找不到視窗就安靜地不做事 ——
+    提示失敗不該讓原本成功的動作看起來失敗。"""
+    try:
+        win = widget.window() if widget is not None else None
+    except RuntimeError:
+        return None
+    if win is None:
+        return None
+    t = getattr(win, "_urd_toast", None)
+    if t is None:
+        t = Toast(win)
+        win._urd_toast = t
+    t.show_message(text, kind)
+    return t
+
+
 def link_button(text: str, tip: str = "") -> QPushButton:
     """第三層按鈕（純文字，主色）。「跳至該欄位」「複製問題」這類就地的小動作。
 

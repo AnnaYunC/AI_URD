@@ -41,7 +41,8 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          resolve_source)
 from . import theme as T
 from .widgets.flow_canvas import FlowView
-from .widgets.common import (ClampedLabel, ClickableFrame, CountBadge, Pill, ProgressDot,
+from .widgets.common import (ClampedLabel, ClickableFrame, CountBadge, EmptyState, Pill,
+                             ProgressDot,
                              card, edit_box, hline, label, body_text,
                              forward_text_clicks,
                              reading_column, rich_body, spacer)
@@ -760,7 +761,12 @@ class FieldCard(QFrame):
         # 誤觸機率；真正的視覺區隔在 `_refresh_foot()` 裡另外處理。
         self.foot = QHBoxLayout(); self.foot.setSpacing(T.S4)
         self.btn_edit = QPushButton()
-        self.btn_edit.setObjectName("Pill")
+        # 「編輯」是第三層（純文字）。七個章節幾十張卡片，每張兩個外框按鈕
+        # 是整頁最吵的東西（2026-10-14 SaaS 對照審查）。**不做「滑過去才出現」**：
+        # 藏起來的按鈕 Tab 不到，觸控板使用者也找不到。降低視覺重量就好；
+        # 外框留給「標為已確認」—— 它帶著 Inferred 的琥珀提醒，是要被看見的那顆。
+        self.btn_edit.setObjectName("Link")
+        self.btn_edit.setCursor(Qt.PointingHandCursor)
         self.btn_edit.clicked.connect(self._toggle_edit)
         self.btn_confirm = QPushButton()
         self.btn_confirm.setObjectName("Pill")
@@ -1532,7 +1538,8 @@ class RequirementDetailCard(QFrame):
         # 只隔 8px，語意卻天差地遠（見 FieldCard._build_foot 的說明）。
         foot = QHBoxLayout(); foot.setSpacing(T.S4)
         self.btn_edit = QPushButton()
-        self.btn_edit.setObjectName("Pill")
+        self.btn_edit.setObjectName("Link")      # 理由同 FieldCard._build_foot
+        self.btn_edit.setCursor(Qt.PointingHandCursor)
         self.btn_edit.clicked.connect(self._toggle_edit)
         self.btn_confirm = QPushButton()
         self.btn_confirm.setObjectName("Pill")
@@ -1695,8 +1702,15 @@ class EvidencePanel(QWidget):
         lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
         lay.setSpacing(T.S3)
         lay.addWidget(label(tr("佐證"), "Overline"))
-        self.hint = label(tr("點選左側任一欄位，這裡會顯示對應的逐字稿原文。"), "Faint")
+        # **還沒選欄位時用空狀態，不是一行灰字**（2026-10-14 SaaS 對照審查）。
+        # 一行灰字讀起來像「還在載入」；空狀態講清楚這裡為什麼是空的、要做
+        # 什麼它才會有東西。選了欄位之後就再也不需要它，`show_evidence()` 收起。
+        self.empty = EmptyState(tr("點一個欄位看佐證"),
+                                tr("這裡會列出它對應的逐字稿原文，點引文可以跳到 Transcript。"))
+        lay.addWidget(self.empty)
+        self.hint = label("", "Faint")
         self.hint.setWordWrap(True)
+        self.hint.setVisible(False)
         lay.addWidget(self.hint)
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
@@ -1826,6 +1840,7 @@ class EvidencePanel(QWidget):
         return line.display() if line else ""
 
     def show_evidence(self, items: List[Evidence]):
+        self.empty.setVisible(False)
         while self.vl.count() > 1:
             it = self.vl.takeAt(0)
             if it.widget():

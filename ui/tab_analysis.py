@@ -642,17 +642,11 @@ class AnalysisTab(QWidget):
     def _copy(text: str, btn: QPushButton):
         """複製到剪貼簿，按鈕文字短暫改成「已複製」—— 沒有回饋的話，
         使用者會再按一次確認自己有按到。"""
-        from PyQt5.QtCore import QTimer
+        # 回饋走全視窗共用的提示（`common.toast`），不再改按鈕上的字 ——
+        # 同一種「剛剛成功了」以前有三種講法（2026-10-14 SaaS 對照審查）。
+        from .widgets.common import toast
         QApplication.clipboard().setText(text)
-        old = btn.text()
-        btn.setText(tr("已複製"))
-
-        def back():
-            try:
-                btn.setText(old)
-            except RuntimeError:          # 這期間整頁重建過，按鈕已經不在了
-                pass
-        QTimer.singleShot(1500, back)
+        toast(btn, tr("已複製到剪貼簿"))
 
     def _strategy_row(self, s) -> QWidget:
         f = QFrame()

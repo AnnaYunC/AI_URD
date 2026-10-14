@@ -299,6 +299,59 @@ def test_chrome_context(win, app):
     app.processEvents()
 
 
+def test_feedback_surfaces(project, app):
+    """**同一種「剛剛成功了」只有一種講法**（2026-10-14 SaaS 對照審查 P2）。
+
+    以前存檔只寫進 Processing 頁的 log —— 人在工作台，看不到。現在存檔、
+    複製、翻譯、匯出都走右下角同一個提示。另外驗佐證面板的空狀態與
+    卡片「編輯」降成純文字按鈕。
+    """
+    print("\n[提示、空狀態、卡片按鈕的重量]")
+    import tempfile
+    from PyQt5.QtWidgets import QWidget
+    import ui.app as app_mod
+    from core.schema import SECTIONS
+    keep = project.path, project.dirty
+    w = _window(project)
+    try:
+        panel = w.tab_urd.evidence
+        check(not panel.empty.isHidden() and panel.hint.isHidden(),
+              "還沒選欄位時是空狀態，不是一行灰字")
+        w.tab_urd.show_section(SECTIONS[0].key)
+        app.processEvents()
+        cards = [c for c in w.tab_urd.findChildren(QWidget) if hasattr(c, "btn_edit")]
+        check(cards and all(c.btn_edit.objectName() == "Link" for c in cards),
+              "卡片的「編輯」是純文字按鈕（外框留給「標為已確認」）")
+        f = next(iter(project.doc.fields.values()))
+        panel.show_evidence(f.evidence)
+        check(panel.empty.isHidden(), "選了欄位之後空狀態收起來")
+
+        project.path = os.path.join(tempfile.mkdtemp(), "t.urdproj")
+        project.dirty = True
+        check(w._save(), "存得進去")
+        t = getattr(w, "_urd_toast", None)
+        check(t is not None and t.isVisible() and "t.urdproj" in t.text(),
+              "**存檔之後右下角有提示**（以前只寫進看不到的 log）",
+              t.text() if t else "沒有提示")
+        check(t.testAttribute(Qt.WA_TransparentForMouseEvents), "提示不擋滑鼠")
+        from ui.widgets.common import toast
+        check(toast(w, "x") is t, "同一個視窗只有一個提示（連續觸發不會疊成一串）")
+        t._timer.timeout.emit()
+        check(t.isHidden(), "時間到自己消失")
+        # 負向控制：把 app.py 用的 toast 換成什麼都不做，存檔就沒有任何回饋。
+        orig = app_mod.toast
+        app_mod.toast = lambda *a, **k: None
+        try:
+            project.dirty = True
+            w._save()
+            check(t.isHidden(), "負向控制：沒有 toast 時存檔真的沒有提示")
+        finally:
+            app_mod.toast = orig
+    finally:
+        project.path, project.dirty = keep
+        w.close()
+
+
 def test_button_rows_line_up(win, app):
     """**同一列裡的次要按鈕必須一樣高。**
 
@@ -1570,6 +1623,7 @@ def main() -> int:
     test_button_tiers(win, app)
     test_unsaved_guard(project, app)
     test_chrome_context(win, app)
+    test_feedback_surfaces(project, app)
     test_button_rows_line_up(win, app)
     test_disabled_pager(win, app)
     test_field_card(win, app)

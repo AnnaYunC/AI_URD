@@ -22,6 +22,7 @@ from core.project import Project, workspace_dir
 from core.schema import Meta
 from core.transcript import TranscriptDoc
 from . import theme as T
+from .widgets.common import toast
 from .tab_analysis import AnalysisTab
 from .tab_intake import IntakeTab
 from .tab_transcript import TranscriptTab
@@ -530,10 +531,12 @@ class MainWindow(QMainWindow):
             msg += tr("　有 %d 項本地檢查沒過（%s），請在預覽裡確認。") % (
                 n_bad, "、".join(parts))
         self.tab_export.status.setText(msg)
+        toast(self, msg, "warn" if (st["missing"] or n_bad) else "done")
 
     def _on_translate_failed(self, err: str):
         self._end_translate()
         self.tab_export.status.setText(tr("翻譯失敗：%s") % err)
+        toast(self, tr("翻譯失敗：%s") % err, "warn")
 
     def _end_translate(self):
         self.tab_export.btn_translate.setEnabled(True)
@@ -936,6 +939,7 @@ class MainWindow(QMainWindow):
                 self.top.btn_save.setText("Save")
                 self.top.set_identity(self.intake.form.meta.title or tr("Intake Form"))
                 self.processing.append_log("info", tr("已儲存：%s") % path)
+                toast(self, tr("已儲存：%s") % os.path.basename(path))
                 return True
             if not self.project:
                 return False
@@ -947,6 +951,8 @@ class MainWindow(QMainWindow):
             return False
         self.top.btn_save.setText("Save")
         self.processing.append_log("info", tr("已儲存：%s") % path)
+        # 以前只寫進 Processing 頁的 log —— 使用者人在工作台，根本看不到。
+        toast(self, tr("已儲存：%s") % os.path.basename(path))
         return True
 
     def _new(self):

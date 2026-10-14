@@ -21,7 +21,7 @@ from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
 from .widgets.common import (ClickableFrame, ElidedLabel, StatusIcon, card, hline, label,
-                             link_button, reading_column, spacer)
+                             link_button, reading_column, spacer, toast)
 
 
 class StatusLine(QWidget):
@@ -1001,6 +1001,7 @@ class ExportPage(QWidget):
                                    d if written else "")
             return
         self.status.set_result(tr("已輸出 %d 個檔案至 %s") % (len(written), d), "done", d)
+        toast(self, tr("已輸出 %d 個檔案") % len(written))
         self.exported.emit(len(written))
 
     def feedback_code(self) -> str:
@@ -1019,6 +1020,7 @@ class ExportPage(QWidget):
             return
         QApplication.clipboard().setText(code)
         self.status.setText(tr("已複製回饋代碼：%s") % code)
+        toast(self, tr("已複製回饋代碼"))
 
     def _open_usage_form(self):
         """複製代碼＋開表單 A。沒有分析結果時不開 —— 表單 A 第二題必填代碼。"""
@@ -1032,6 +1034,7 @@ class ExportPage(QWidget):
         QApplication.clipboard().setText(code)
         if _open_external(url):
             self.status.setText(tr("已複製回饋代碼並開啟表單，第一題直接貼上：%s") % code)
+            toast(self, tr("已複製回饋代碼"))
         else:
             self.status.setText(tr("已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s") % url)
 
@@ -1048,6 +1051,7 @@ class ExportPage(QWidget):
             self.status.setText(tr("開不了瀏覽器，請自行開啟：%s") % url)
         elif code:
             self.status.setText(tr("已複製回饋代碼並開啟表單，第二題直接貼上：%s") % code)
+            toast(self, tr("已複製回饋代碼"))
 
     def _sync_feedback_buttons(self):
         """依設定檔決定開表單的按鈕在不在。沒有網址 = 不出現（不是灰掉），
