@@ -2,6 +2,14 @@
 
 所有顏色、間距、字級的單一來源。Widget 內不得再寫死色碼。
 
+視覺語言（2026-10-14「科技感」一輪，參考 Apple 的材質分層，不加新色相）：
+- **冷調中性色**：灰階都帶一點藍（BG #F4F6F9），從「辦公文件」變成「軟體產品」。
+- **四層材質**：底色 BG（最暗）→ 頂列／導覽／側欄 CHROME（霧面）→ 內容 SURFACE（白）
+  → 浮層（最白＋邊）。層次靠明度差，不靠框線。
+- **主色微漸層**：只用在少數重點（Primary 按鈕、目前步驟、分數環、進度條），
+  同一個藍由淺到深，不引入第二個顏色。
+- 圓角加大一階並固定三種：卡片 12、控制項 8、pill 全圓。
+
 PyQt5 限制備忘：
 - QSS 不支援 box-shadow -> 層次一律用 1px border + 背景明度差表現。
 - focus ring 用 border 換色 + 外圈 1px 模擬，不用 outline。
@@ -11,29 +19,35 @@ PyQt5 限制備忘：
 # --------------------------------------------------------------------------
 # Color
 # --------------------------------------------------------------------------
-BG = "#F8F9FA"
+BG = "#F4F6F9"
 SURFACE = "#FFFFFF"
-SURFACE_ALT = "#FAFBFC"
-BORDER = "#E0E3E7"
-DIVIDER = "#EEF0F2"
+SURFACE_ALT = "#F8FAFC"
+# 霧面層：頂列、頁內導覽、側欄。介於底色與白色內容之間，讀起來是「浮在
+# 桌面上的一層玻璃」而不是另一張紙。
+CHROME = "#FAFBFD"
+BORDER = "#E2E6EC"
+DIVIDER = "#ECEFF3"
 # 可以輸入的東西要比「容器」的框深一階：輸入框跟卡片同一個 #E0E3E7 的話，
 # 在白紙上幾乎看不見，使用者分不出哪裡能打字（2026-10-13 UI/UX 審查）。
 # 控制項的邊界要 ≥ 3:1（WCAG 1.4.11）—— 白紙上的白色輸入框，框就是唯一的線索。
-INPUT_BORDER = "#8F959B"
-INPUT_BORDER_HOVER = "#5F6368"
+INPUT_BORDER = "#8A93A0"            # 白底 3.1:1（WCAG 1.4.11 要 ≥ 3）
+INPUT_BORDER_HOVER = "#566070"
 
-TEXT = "#1F2328"
-TEXT_2 = "#5F6368"
+TEXT = "#1B2230"
+TEXT_2 = "#566070"
 # 最淡的一階**仍然要能讀**：它裝的是提示、存放位置、說明這類真的資訊。
 # 舊值 #9AA0A6 在白底只有 2.64:1（WCAG AA 要 4.5），2026-10-13 依
 # UI-UX-Pro-Max 的無障礙準則實測後加深。停用狀態另用 TEXT_DISABLED ——
 # 停用的東西本來就該看起來不能用，對比度規範也不要求它。
-TEXT_3 = "#6E7378"
-TEXT_DISABLED = "#9AA0A6"
+# 冷調之後重新量過：白底 5.31、底色 4.90、GREY_SOFT 上 4.72，三處都 ≥ 4.5。
+TEXT_3 = "#646C78"
+TEXT_DISABLED = "#9AA3AE"
 
 # 語意色一律在白底、灰底、自己的淺色底上都 ≥ 4.5:1（pill 的字就是印在淺色底上）。
 # 色相不變，只是同色系深一階；匯出（export/*）用的是同一組值。
 PRIMARY = "#1967D2"
+# 主色漸層的亮端（上／左）。白字在它上面 4.64:1，仍然 ≥ 4.5。
+PRIMARY_TOP = "#2672DC"
 PRIMARY_HOVER = "#185ABC"
 PRIMARY_PRESS = "#174EA6"
 PRIMARY_SOFT = "#E8F0FE"
@@ -46,8 +60,8 @@ AMBER_ACCENT = "#F9AB00"
 AMBER_SOFT = "#FEF7E0"
 RED = "#C5221F"
 RED_SOFT = "#FCE8E6"
-GREY = "#646A6F"
-GREY_SOFT = "#F1F3F4"
+GREY = "#646C78"
+GREY_SOFT = "#EFF2F6"
 
 # 語意對應
 SOURCE_COLORS = {
@@ -117,7 +131,7 @@ UI_SCALE = 1.0
 # 基準值（UI_SCALE = 1.0 時）。apply_scale() 一律從這裡重算，
 # 不從當前值再乘，否則反覆調整會累積誤差。
 _BASE_SPACING = (4, 8, 12, 16, 24, 32)
-_BASE_RADIUS = (8, 6, 999)
+_BASE_RADIUS = (12, 8, 999)
 # 正文 14px：URD 是長時間閱讀的文件，13px 對多數人偏小。
 # XS 保留 11px —— 那是標籤與徽章，不是內文。
 # 最小一階 12px：11px 的 pill 與小標低於可讀下限（UI-UX-Pro-Max：正文不得 < 12px）。
@@ -443,14 +457,16 @@ def primary_button_qss() -> str:
     """
     return """
 QPushButton#Primary {
-    background: %(primary)s; color: #FFFFFF; border: 1px solid %(primary)s; font-weight: 600;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %(primary_top)s, stop:1 %(primary)s);
+    color: #FFFFFF; border: 1px solid %(primary)s; font-weight: 600;
     padding: 9px 22px;
 }
-QPushButton#Primary:hover   { background: %(primary_h)s; border-color: %(primary_h)s; }
+QPushButton#Primary:hover   { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %(primary)s, stop:1 %(primary_h)s); border-color: %(primary_h)s; }
 QPushButton#Primary:pressed { background: %(primary_p)s; border-color: %(primary_p)s; }
 QPushButton#Primary:disabled{ background: #C8CCD0; border-color: #C8CCD0; color: #FFFFFF; }
 QPushButton#Primary[kbFocus="true"] { background: %(primary_p)s; border: 1px solid %(text)s; }
-""" % dict(primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS, text=TEXT)
+""" % dict(primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS, text=TEXT,
+           primary_top=PRIMARY_TOP)
 
 
 def qss() -> str:
@@ -469,8 +485,8 @@ QFrame#CardFlat { background: %(surface)s; border: 1px solid %(border)s; border-
 QFrame#Divider { background: %(divider)s; border: none; max-height: 1px; min-height: 1px; }
 QFrame#VDivider { background: %(divider)s; border: none; max-width: 1px; min-width: 1px; }
 QWidget#Panel { background: %(surface)s; }
-QWidget#Rail  { background: %(surface)s; border-right: 1px solid %(border)s; }
-QWidget#RailRight { background: %(surface)s; border-left: 1px solid %(border)s; }
+QWidget#Rail  { background: %(chrome)s; border-right: 1px solid %(border)s; }
+QWidget#RailRight { background: %(chrome)s; border-left: 1px solid %(border)s; }
 
 /* ---------- 文字 ---------- */
 QLabel#H1 { background: transparent; font-size: %(fs_xxl)dpx; font-weight: 600; color: %(text)s; }
@@ -556,7 +572,10 @@ QPushButton#Step {
 QPushButton#Step:hover:enabled { background: %(grey_soft)s; color: %(text)s; }
 /* **選中態不加粗**：寬度是用一般字重量的，加粗之後英文會被切掉
    （「Priority fixe」，2026-10-14 實測；分頁列 §8 同一個坑）。實心底色就夠明顯。 */
-QPushButton#Step:checked { background: %(primary)s; color: #FFFFFF; }
+QPushButton#Step:checked {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %(primary_top)s, stop:1 %(primary)s);
+    color: #FFFFFF;
+}
 QPushButton#Step[kbFocus="true"] { border: 1px solid %(primary)s; }
 
 QPushButton#PillPrimary {
@@ -727,6 +746,7 @@ QSplitter::handle:horizontal { width: 1px; }
         text_dis=TEXT_DISABLED,
         input_border=INPUT_BORDER, input_border_h=INPUT_BORDER_HOVER,
         primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS,
+        primary_top=PRIMARY_TOP, chrome=CHROME,
         primary_soft=PRIMARY_SOFT, ring=PRIMARY_RING, grey_soft=GREY_SOFT,
         red=RED, red_soft=RED_SOFT, check_img=_check_qss(), arrow=_arrow_qss(),
         primary_rules=primary_button_qss(),

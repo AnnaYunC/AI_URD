@@ -1156,6 +1156,13 @@ CHECKS = [
     ("core/solution.py", "def ai_item", "導入 AI 可能性的形狀收斂（舊字串相容）"),
     ("ai/prompts/p7_solution.md", "\"level\": \"high|medium|low\"", "提示詞要求高中低"),
     ("tools/uitest_analysis.py", "def test_workbench_stage2", "有工具在守第二階段"),
+    # --- 2026-10-14：視覺語言（冷調、霧面層、主色微漸層、圓角）---
+    ("ui/theme.py", "CHROME = \"#FAFBFD\"", "霧面層色票"),
+    ("ui/theme.py", "PRIMARY_TOP = \"#2672DC\"", "主色漸層的亮端（白字仍 ≥ 4.5:1）"),
+    ("ui/theme.py", "_BASE_RADIUS = (12, 8, 999)", "圓角三種固定：卡片 12、控制項 8、pill 全圓"),
+    ("ui/theme.py", "stop:0 %(primary_top)s, stop:1 %(primary)s", "Primary 按鈕是同色系漸層"),
+    ("ui/app.py", "% (T.CHROME, T.BORDER))", "頂列是霧面層"),
+    ("ui/widgets/common.py", "big.setWeight(QFont.Light)", "分數大數字用細字重"),
     ("tools/uitest_solution.py", "def test_constraints_closed_list",
      "「不准編造公司限制」有回歸測試"),
 

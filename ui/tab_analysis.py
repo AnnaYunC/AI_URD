@@ -285,7 +285,11 @@ class _Bar(QWidget):
         if self._total:
             w = int(r.width() * min(1.0, self._done / float(self._total)))
             if w:
-                p.setBrush(QColor(T.PRIMARY))
+                from PyQt5.QtGui import QLinearGradient
+                g = QLinearGradient(0, 0, max(w, r.height()), 0)
+                g.setColorAt(0.0, QColor(T.PRIMARY_TOP).lighter(115))
+                g.setColorAt(1.0, QColor(T.PRIMARY))
+                p.setBrush(g)
                 p.drawRoundedRect(0, 0, max(w, r.height()), r.height(), rad, rad)
         p.end()
 
@@ -715,7 +719,7 @@ class AnalysisTab(QWidget):
         bar.setObjectName("AnaNav")
         bar.setAttribute(Qt.WA_StyledBackground, True)
         bar.setStyleSheet("QWidget#AnaNav { background:%s; border-bottom:1px solid %s; }"
-                          % (T.BG, T.DIVIDER))
+                          % (T.CHROME, T.DIVIDER))
         h = QHBoxLayout(bar)
         sbw = self.style().pixelMetric(QStyle.PM_ScrollBarExtent)
         h.setContentsMargins(T.S5, T.S2, T.S5 + sbw, T.S2)

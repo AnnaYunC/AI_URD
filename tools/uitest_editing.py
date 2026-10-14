@@ -1820,12 +1820,18 @@ def test_primary_visible(app):
     """
     print("\n[Primary 按鈕看得到]")
     from ui import theme as T
-    ok_colors = {T.PRIMARY.upper(), T.PRIMARY_HOVER.upper()}
+    # 2026-10-14 起 Primary 是同色系的上下漸層，取樣點落在中間 —— 不再比對
+    # 某一個精確的色碼，而是「這是主色藍，不是底色」：藍色通道明顯高於紅色、
+    # 而且夠深（白底上的白字要讀得到）。按鈕變透明時取到的是近白的底色，會叫。
+    def is_primary(hexc):
+        r, g, b = (int(hexc[i:i + 2], 16) for i in (1, 3, 5))
+        return b - r > 120 and (r + g + b) / 3 < 150
+
     got = _primary_colors(app)
     pages = {pg for pg, _t, _c in got}
     check(len(got) >= 2 and "Intake Form" in pages and "AI Analysis" in pages,
           "量得到 Intake 與 AI Analysis 頁的 Primary（閱讀欄裡的那幾顆）", str(got))
-    bad = [(pg, c) for pg, _t, c in got if c not in ok_colors]
+    bad = [(pg, c) for pg, _t, c in got if not is_primary(c)]
     check(not bad, "每一顆 Primary 的底色都是 Primary 藍", str(bad))
 
     # 負向控制：閱讀欄不再補宣告 Primary 的規則 -> 按鈕變透明，上面那條會叫。
@@ -1836,7 +1842,7 @@ def test_primary_visible(app):
         got2 = _primary_colors(app)
     finally:
         T.primary_button_qss = orig
-    check(any(c not in ok_colors for _p, _t, c in got2),
+    check(any(not is_primary(c) for _p, _t, c in got2),
           "負向控制：拿掉補宣告時真的量得到底色不對（%s）" % common.__name__,
           str(got2))
 

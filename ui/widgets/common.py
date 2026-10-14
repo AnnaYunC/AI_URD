@@ -514,13 +514,20 @@ class ScoreRing(QWidget):
         rect = QRectF(m, m, self.width() - 2 * m, self.height() - 2 * m)
         p.setPen(QPen(QColor(T.DIVIDER), self.thickness, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(rect, 0, 360 * 16)
-        p.setPen(QPen(QColor(self._color()), self.thickness, Qt.SolidLine, Qt.RoundCap))
+        # 同色系微漸層（亮端在起點），不引入第二個顏色（theme 開頭的視覺語言）。
+        from PyQt5.QtGui import QBrush, QLinearGradient
+        base = QColor(self._color())
+        g = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        g.setColorAt(0.0, base.lighter(125))
+        g.setColorAt(1.0, base)
+        p.setPen(QPen(QBrush(g), self.thickness, Qt.SolidLine, Qt.RoundCap))
         p.drawArc(rect, 90 * 16, -int(360 * 16 * self._value / 100))
 
         # **把滿分寫出來。** 「87」單獨放在一個圓環裡，使用者第一個問題是
         # 「87 分是滿分幾分？」—— 那個問題不該存在（2026-09-02 回報）。
         # 分子用大字、「/100」用小字接在後面，一眼就看得出比例。
-        big = QFont(); big.setPixelSize(int(self.height() * 0.29)); big.setBold(True)
+        # 大數字放大、字重變輕：Apple 的儀表數字是細的，粗的大數字讀起來像標語。
+        big = QFont(); big.setPixelSize(int(self.height() * 0.31)); big.setWeight(QFont.Light)
         small = QFont(); small.setPixelSize(int(self.height() * 0.15)); small.setBold(True)
         dy = -6 if self._caption else 0
         num, denom = str(self._value), "/100"
@@ -690,8 +697,15 @@ class _Bar(QWidget):
         p.setBrush(QColor(T.DIVIDER))
         p.drawRoundedRect(QRectF(0, 0, self.width(), self.height()), 3, 3)
         col = T.GREEN if self._v >= 80 else (T.AMBER_ACCENT if self._v >= 60 else T.RED)
-        p.setBrush(QColor(col))
-        p.drawRoundedRect(QRectF(0, 0, self.width() * self._v / 100.0, self.height()), 3, 3)
+        # 同色系微漸層：左亮右深（theme 開頭的視覺語言）。
+        from PyQt5.QtGui import QLinearGradient
+        w = self.width() * self._v / 100.0
+        g = QLinearGradient(0, 0, max(1.0, w), 0)
+        g.setColorAt(0.0, QColor(col).lighter(125))
+        g.setColorAt(1.0, QColor(col))
+        p.setBrush(g)
+        r = self.height() / 2.0
+        p.drawRoundedRect(QRectF(0, 0, w, self.height()), r, r)
         p.end()
 
 

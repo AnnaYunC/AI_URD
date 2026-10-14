@@ -51,9 +51,10 @@ class TopBar(QFrame):
         # 這條下邊框是整個 chrome 唯一的分隔線，而且是滿版的。
         # 分頁列刻意不畫自己的線（見 theme 的 QTabBar 規則）。
         self.setStyleSheet(
+            # 霧面層（`T.CHROME`），不是內容的白 —— 頂列是浮在桌面上的一層。
             "QFrame#TopBar { background:%s; border-bottom:1px solid %s; }"
             "QFrame#TopBar QLabel { background: transparent; border: none; }"
-            % (T.SURFACE, T.BORDER))
+            % (T.CHROME, T.BORDER))
         lay = QHBoxLayout(self)
         lay.setContentsMargins(T.S5, 0, T.S5, 0)
         lay.setSpacing(T.S3)
