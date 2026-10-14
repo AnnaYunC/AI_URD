@@ -1810,6 +1810,43 @@ def _primary_colors(app):
     return out
 
 
+def _intake_card_color(app):
+    from PyQt5.QtCore import QPoint, QRect
+    from core.intake import IntakeForm
+    from ui.tab_intake import IntakeTab
+    t = IntakeTab()
+    t.setAttribute(Qt.WA_DontShowOnScreen, True)
+    t.resize(1400, 900)
+    t.show()
+    t.set_form(IntakeForm.blank())
+    for _ in range(4):
+        app.processEvents()
+    f = t.card_bg
+    img = t.grab(QRect(f.mapTo(t, QPoint(0, 0)), f.size())).toImage()
+    c = img.pixelColor(f.width() // 2, f.height() - 6).name().upper()
+    t.close()
+    return c
+
+
+def test_card_surface(app):
+    """**閱讀欄裡的卡片是白底**（2026-10-14 使用者回報 Intake「每個區塊的白底不見了」）。
+
+    根因跟 Primary 按鈕看不到字同一類：容器上的「透明」（widget 層級樣式表）
+    蓋過全域 QSS 的 `QFrame#Card`。不拋錯，卡片只剩框線、底色跟頁面一樣。
+    """
+    print("\n[卡片的白底]")
+    from ui import theme as T
+    got = _intake_card_color(app)
+    check(got == T.SURFACE.upper(), "Intake 的卡片是白底", got)
+    orig = T.card_qss
+    T.card_qss = lambda: ""
+    try:
+        bad = _intake_card_color(app)
+    finally:
+        T.card_qss = orig
+    check(bad != T.SURFACE.upper(), "負向控制：閱讀欄不補宣告卡片規則時，真的量得到底色不對", bad)
+
+
 def test_primary_visible(app):
     """**Primary 按鈕真的畫成藍底白字**（2026-10-14 使用者回報：Intake 右下角
     的按鈕看不到文字）。
@@ -1869,6 +1906,7 @@ def main() -> int:
     test_no_dead_buttons(win, app)
     test_button_tiers(win, app)
     test_primary_visible(app)
+    test_card_surface(app)
     test_unsaved_guard(project, app)
     test_chrome_context(win, app)
     test_feedback_surfaces(project, app)

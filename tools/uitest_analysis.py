@@ -706,7 +706,7 @@ def test_page_structure():
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])
     from core.schema import Suggestion
-    from ui.tab_analysis import AnalysisTab, status_line
+    from ui.tab_analysis import AnalysisTab
 
     doc = _mock_project()["p"].doc
     tab = AnalysisTab()
@@ -748,11 +748,10 @@ def test_page_structure():
           "捲到第 2 節 -> 亮的跟著換", tab.current_section())
 
     sugs = doc.analysis.suggestions
-    check("High" in tab.lb_status.text(), "有 High 問題時，第一句就講要先補幾項 High",
-          tab.lb_status.text())
-    check(status_line(90, []) == "可作為 URD 草稿。"
-          and "補強 1 項" in status_line(90, [Suggestion(severity="medium")]),
-          "沒有 High、分數夠時講「可作為 URD 草稿」")
+    # 狀態橫幅 2026-10-14 依使用者要求拿掉；「要先補幾項 High」改由第 1 步的標題講。
+    check("High" in tab.lb_step1.text(), "有 High 問題時，第 1 步就講要先補幾項 High",
+          tab.lb_step1.text())
+    check(not hasattr(tab, "banner"), "狀態橫幅已拿掉（使用者要求）")
     tab.btn_fix_first.click()
     app.processEvents()
     first = sorted(sugs, key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(s.severity, 3))[0]
@@ -813,14 +812,12 @@ def test_workbench():
     for _ in range(4):
         app.processEvents()
 
-    # 1. 橫幅
-    check(tab.banner_kind == "high" and "提交 URD" in tab.lb_status.text(),
-          "有 High 問題 -> 紅色橫幅，一句話講要先補幾項", tab.lb_status.text())
-    check("High" in tab.lb_status_sub.text() and "/ 100" in tab.lb_status_sub.text(),
-          "橫幅第二行是總分與各嚴重度的數量", tab.lb_status_sub.text())
+    # 1. 步驟導覽：左側直排，中英標題，序號是畫的
+    pm = tab._nav["overview"]._icon_lb.pixmap()
     check(all(b.objectName() == "Step" for b in tab._nav.values())
-          and not tab._nav["overview"].icon().isNull(),
-          "頁首是流程導覽（Step 按鈕＋畫出來的序號）")
+          and pm is not None and not pm.isNull(),
+          "步驟導覽是左側直排（Step 按鈕＋畫出來的序號）")
+    check(tab._nav["fixes"]._t2.text() == "Priority Fixes", "每一步有英文標題")
 
     # 2. 建議下一步
     check("High" in tab.lb_step1.text() and tab.btn_fix_first.objectName() == "Primary",
@@ -972,9 +969,11 @@ def test_workbench_stage2():
     check(tab.nav_state("fixes") == "todo" and all(c.isHidden() for c in chips),
           "退回之後又變回待處理")
 
-    # 2. 橫幅
-    check(tab.banner_kind == "high" and T.RED not in tab.banner.styleSheet(),
-          "有 High 時橫幅是橘色 warning，不是紅色")
+    # 2. 第 1 步只剩「已處理 x / y」，沒有嚴重度統計（使用者：三層講同一件事）
+    sev_txt = [tab.sev_row.itemAt(i).widget().text() for i in range(tab.sev_row.count())
+               if tab.sev_row.itemAt(i).widget() is not None]
+    check(not any(t.startswith(("High ", "Medium ", "Low ")) for t in sev_txt),
+          "第 1 步沒有 High 2 · Medium 2 的統計", str(sev_txt))
 
     # 3. 分數
     texts = [l.text() for l in tab.score_card.findChildren(QLabel) if l.isVisibleTo(tab)]

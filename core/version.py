@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-10-14.12"
+BUILD = "2026-10-14.13"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "視覺語言：冷調中性色、霧面頂列與側欄、主色微漸層、細線、細字重大數字、圓角 12/8"
+BUILD_NOTE = "Intake 卡片白底回來、Transcript 加寬、AI Analysis 步驟改左側直排並精簡總覽與可能解法、Export 設定欄加寬（2:3）"
 
 
 def git_head() -> str:

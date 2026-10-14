@@ -469,6 +469,16 @@ QPushButton#Primary[kbFocus="true"] { background: %(primary_p)s; border: 1px sol
            primary_top=PRIMARY_TOP)
 
 
+def card_qss() -> str:
+    """卡片的白底。**閱讀欄的樣式表要再宣告一次**，理由同 `primary_button_qss()`：
+    閱讀欄那句「透明」會蓋掉全域 QSS 的 `QFrame#Card`，卡片於是只剩框線、
+    底色跟頁面一樣（2026-10-14 使用者回報 Intake「每個區塊的白底不見了」）。"""
+    return """
+QFrame#Card { background: %(s)s; border: 1px solid %(b)s; border-radius: %(r)dpx; }
+QFrame#CardFlat { background: %(s)s; border: 1px solid %(b)s; border-radius: %(r)dpx; }
+""" % dict(s=SURFACE, b=BORDER, r=R_CARD)
+
+
 def qss() -> str:
     return """
 * { font-family: %(font)s; }
@@ -565,17 +575,15 @@ QPushButton#Segment[kbFocus="true"] { background: %(primary_soft)s; color: %(pri
 /* 流程導覽（AI Analysis 頁首的 ① ② ③ ④）。目前那一步是實心主色，
    一眼看得出「我在哪一步」；其他是透明底灰字。數字是 QPainter 畫的圖示
    （`common.number_qicon`），不是字型字元。 */
+/* 左側直排的步驟（2026-10-14 改成跟 URD「章節」同一個形狀）：選中是淡藍底，
+   不是實心 —— 直排的四列裡，實心藍會比內容本身還搶眼。文字顏色由
+   `AnalysisTab._paint_nav` 設在裡面的 QLabel 上。 */
 QPushButton#Step {
-    background: transparent; color: %(text2)s; border: 1px solid transparent;
-    border-radius: %(r_pill)dpx; padding: 6px 14px 6px 10px; font-size: %(fs_md)dpx;
+    background: transparent; border: 1px solid transparent;
+    border-radius: %(r_input)dpx; padding: 0px; text-align: left;
 }
-QPushButton#Step:hover:enabled { background: %(grey_soft)s; color: %(text)s; }
-/* **選中態不加粗**：寬度是用一般字重量的，加粗之後英文會被切掉
-   （「Priority fixe」，2026-10-14 實測；分頁列 §8 同一個坑）。實心底色就夠明顯。 */
-QPushButton#Step:checked {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %(primary_top)s, stop:1 %(primary)s);
-    color: #FFFFFF;
-}
+QPushButton#Step:hover:enabled { background: %(grey_soft)s; }
+QPushButton#Step:checked { background: %(primary_soft)s; }
 QPushButton#Step[kbFocus="true"] { border: 1px solid %(primary)s; }
 
 QPushButton#PillPrimary {

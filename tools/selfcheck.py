@@ -1145,7 +1145,6 @@ CHECKS = [
     ("ui/tab_analysis.py", "def _handled", "建議指到的欄位處理過才算已處理（本地判斷）"),
     ("ui/tab_analysis.py", "def refresh_progress", "URD 一改，進度跟著重算"),
     ("ui/app.py", "self.tab_analysis.refresh_progress()", "工作台在 URD 變更時通知分析頁"),
-    ("ui/tab_analysis.py", "\"high\": (T.AMBER_ACCENT, T.AMBER_SOFT, \"warn\")", "High 也是橘色 warning，不是紅色"),
     ("ui/tab_analysis.py", "def _toggle_basis", "評分依據一次展開"),
     ("ui/tab_analysis.py", "def _toggle_followup", "修正建議可以加入追問清單"),
     ("ui/tab_analysis.py", "class _AspectChart", "追問清單有面向總覽圖"),
@@ -1163,6 +1162,15 @@ CHECKS = [
     ("ui/theme.py", "stop:0 %(primary_top)s, stop:1 %(primary)s", "Primary 按鈕是同色系漸層"),
     ("ui/app.py", "% (T.CHROME, T.BORDER))", "頂列是霧面層"),
     ("ui/widgets/common.py", "big.setWeight(QFont.Light)", "分數大數字用細字重"),
+    # --- 2026-10-14：使用者回報的一輪調整 ---
+    ("ui/theme.py", "def card_qss", "閱讀欄裡的卡片白底不會被「透明」蓋掉"),
+    ("ui/widgets/common.py", "+ T.card_qss())", "閱讀欄再宣告卡片規則"),
+    ("ui/tab_intake.py", "QWidget#IntakeGrid { background: transparent; }", "Intake 格線的透明帶選擇器"),
+    ("ui/tab_analysis.py", "rail.setObjectName(\"Rail\")", "AI Analysis 步驟改成左側直排"),
+    ("ui/tab_analysis.py", "\"Priority Fixes\"", "步驟有英文標題"),
+    ("ui/tab_analysis.py", "def _summary(text: str, lines: int = 2, wide: bool = False)", "卡片裡的整段文字用卡片寬"),
+    ("ui/w_export.py", "lay.addWidget(right, 3)", "Export 設定欄：預覽 ≈ 2:3"),
+    ("tools/uitest_editing.py", "def test_card_surface", "有工具取樣卡片的白底"),
     ("tools/uitest_solution.py", "def test_constraints_closed_list",
      "「不准編造公司限制」有回歸測試"),
 
@@ -1190,7 +1198,7 @@ CHECKS = [
 
     # --- 2026-10-14：UI/UX 審查（設計系統、頂部、來源標示） ---
     ("ui/theme.py", "_BASE_DOC_MAX = 920", "文件檢視器（Transcript／Export 預覽）有固定紙寬"),
-    ("ui/tab_transcript.py", "reading_column(T.DOC_MAX", "Transcript 置中、有紙寬上限"),
+    ("ui/tab_transcript.py", "reading_column(T.READ_MAX_WIDE", "Transcript 置中、有紙寬上限（1100）"),
     ("ui/theme.py", "BUTTON_TIERS = {", "按鈕階層有唯一清單"),
     ("ui/theme.py", "QPushButton#Link {", "第三層（純文字）按鈕有樣式"),
     ("ui/theme.py", "def check_image", "勾選框畫得出勾，不是實心方塊"),
@@ -1252,7 +1260,6 @@ CHECKS = [
     ("core/intake.py", "def is_edited(self, key: str)", "Edited 由內容決定，改回原文就不是"),
     ("ui/tab_intake.py", "def _revert_btn", "Edited 旁邊有「還原」"),
     ("tools/uitest_intake.py", "def test_revert", "有工具在守還原"),
-    ("ui/tab_analysis.py", "def status_line", "總覽第一句是本地推出來的結論"),
     ("ui/tab_analysis.py", "def scroll_to", "分析頁有頁內導覽"),
     ("ui/tab_analysis.py", "def current_section", "導覽亮的是目前那一節"),
     ("ui/tab_analysis.py", "tr(\"建議寫入 URD\")", "修正卡片三段標題固定"),
@@ -1277,7 +1284,6 @@ CHECKS = [
     ("ui/widgets/common.py", "class Expandable(QWidget)", "長文字先給摘要、可展開"),
     ("ui/widgets/common.py", "self._on_clamp(self.short.clamped)", "建構子裡的截斷狀態也補讀"),
     ("ui/widgets/common.py", "if self.shrink and not self.clamped:", "放得下的短文字不留空白"),
-    ("ui/tab_analysis.py", "def _fill_banner", "總覽第一個是狀態橫幅"),
     ("ui/tab_analysis.py", "def _fill_steps", "總覽有建議下一步"),
     ("ui/tab_analysis.py", "class _QuestionRow", "追問清單是 checklist"),
     ("ui/tab_analysis.py", "def _toggle_asked", "標記已問就地改、不重建（鐵則 14）"),

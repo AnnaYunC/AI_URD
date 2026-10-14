@@ -217,7 +217,9 @@ class ExportPage(QWidget):
         # 是第 ② 段的「進階選項」（預設收起，收起來時有一行摘要講出現在的狀態）；
         # 第 ③ 段釘在底部：將匯出什麼、什麼格式、複核狀態、存到哪、匯出鈕。
         # 長說明一律進 tooltip 或「查看」。
-        left = QWidget(); left.setFixedWidth(left_w)
+        # **設定欄：預覽 ≈ 2:3**（2026-10-14 使用者：常常不看預覽、直接輸出，
+        # 設定欄要大一點）。`left_w` 退成下限 —— 窄視窗時不會被擠扁。
+        left = QWidget(); left.setMinimumWidth(left_w)
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(T.S2)
@@ -243,7 +245,7 @@ class ExportPage(QWidget):
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.NoFrame)
         left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        left_scroll.setFixedWidth(left_w + T.sp(14))  # 留捲軸寬度，免得橫向溢出
+        left_scroll.setMinimumWidth(left_w + T.sp(14))  # 留捲軸寬度，免得橫向溢出
         left_scroll.setWidget(left)
 
         # ---- ③ 匯出摘要：釘在底部、不跟著捲動 ----
@@ -333,8 +335,8 @@ class ExportPage(QWidget):
         fb.addStretch(1)
         lc.addLayout(fb)
         self._sync_feedback_buttons()
-        left_col.setFixedWidth(left_w + T.sp(14))
-        lay.addWidget(left_col)
+        left_col.setMinimumWidth(left_w + T.sp(14))
+        lay.addWidget(left_col, 2)
 
         # ---- 右：預覽 ----
         right, rl = card(padding=0, spacing=0)
@@ -387,7 +389,7 @@ class ExportPage(QWidget):
             % (T.SURFACE, T.BORDER, T.R_INPUT, T.sp(44)))
         pl.addWidget(self.preview, 1)
         rl.addWidget(holder, 1)
-        lay.addWidget(right, 1)
+        lay.addWidget(right, 3)
 
     # -- 文件區塊 ---------------------------------------------------------
     def _block(self, key: str, title: str, desc: str):

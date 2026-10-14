@@ -329,8 +329,12 @@ def test_ui(proj):
     check("無法點回逐字稿" in texts, "明講它沒有佐證")
     from core import solution as sol
     sc = sol.scheme()
-    check(sc.next_step(proj.solution.route) in texts,
-          "「下一步」出現在畫面上（誰做什麼寫在這裡，不是 pill）")
+    # 2026-10-14 使用者：「下一步：找 HRDS…」是每條路線固定的一句話，跟這份
+    # 需求無關，不需要給使用者看（它仍在 PRD 交接註記裡）。「路線 N」也不印。
+    check(sc.next_step(proj.solution.route) not in texts,
+          "**畫面上不印制式的「下一步」**（使用者要求）")
+    check(not any(t.startswith("路線 ") for t in texts.split()),
+          "不印「路線 N」這種內部編號")
     # 2026-10-14 起第 1 條路線就叫「正式系統改善（IT 系統解）」，所以守的是
     # 那顆被拿掉的「系統解／非系統解」pill 不要回來。
     check("非系統解" not in texts,

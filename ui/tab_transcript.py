@@ -70,7 +70,9 @@ class TranscriptTab(QWidget):
         # 搜尋列也放進同一欄：跟它要找的文字切齊，而不是飄在螢幕右緣。
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        holder, col, lay = reading_column(T.DOC_MAX, margin=T.S4, spacing=T.S3)
+        # 1100 而不是文件紙寬的 920（2026-10-14 使用者回報「文字內容寬度太小」）：
+        # 逐字稿是拿來對照、找句子的，不是逐字讀完的文件；行號欄還要再吃掉 68px。
+        holder, col, lay = reading_column(T.READ_MAX_WIDE, margin=T.S4, spacing=T.S3)
         col.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         root.addWidget(holder)
 

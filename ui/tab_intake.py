@@ -175,7 +175,10 @@ class IntakeTab(QWidget):
         self.card_wish = self._card(self._section_wish)
 
         grid_host = QWidget()
-        grid_host.setStyleSheet("background: transparent;")
+        # **帶選擇器**：不帶的話「透明」會往下套到每一張卡片，蓋掉卡片的白底
+        # （2026-10-14 使用者回報「每個區塊的白底不見了」）。
+        grid_host.setObjectName("IntakeGrid")
+        grid_host.setStyleSheet("QWidget#IntakeGrid { background: transparent; }")
         self._grid = QGridLayout(grid_host)
         self._grid.setContentsMargins(0, 0, 0, 0)   # Qt 預設 9px（§6.9）
         self._grid.setHorizontalSpacing(T.S4)

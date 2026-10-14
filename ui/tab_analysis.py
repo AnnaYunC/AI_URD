@@ -76,8 +76,10 @@ SUBSCORE_TITLE = {k: t for k, t, _d in QUALITY_SUBSCORES}
 def nav_items():
     """頁內導覽：(節的 key, 導覽上的短名)。順序就是使用者做事的順序。
     **函式不是常數**：`tr()` 在模組層級會在 import 當下凍結成中文（CLAUDE.md）。"""
-    return (("overview", tr("審查總覽")), ("fixes", tr("優先修正")),
-            ("questions", tr("追問清單")), ("solution", tr("可能解法")))
+    return (("overview", tr("審查總覽"), "Review Overview"),
+            ("fixes", tr("優先修正"), "Priority Fixes"),
+            ("questions", tr("追問清單"), "Follow-up Questions"),
+            ("solution", tr("可能解法"), "Possible Solutions"))
 
 
 def _subscore_zh(key: str) -> str:
@@ -96,30 +98,6 @@ def _subscore_name(key: str, both: bool = True) -> str:
     if not i18n.current().startswith("zh") or not zh:
         return en
     return "%s %s" % (zh, en) if both else zh
-
-
-def status_line(total: int, sugs) -> str:
-    """狀態橫幅那一句：**這份草稿現在能不能交出去。**
-
-    本地從分數與建議的嚴重度推出來，不問 AI —— 同一份結果每次都說同一句話。
-    數字講「幾項」而不是「幾分」：使用者要的是「我還要做多少事」。
-    """
-    n_high = sum(1 for s in sugs if s.severity == "high")
-    n_all = len(sugs)
-    if n_high:
-        return tr("建議先補齊 %d 項 High 問題，再提交 URD。") % n_high
-    if total >= SCORE_GOOD:
-        if n_all:
-            return tr("可作為 URD 草稿，但建議補強 %d 項內容。") % n_all
-        return tr("可作為 URD 草稿。")
-    return tr("還不夠完整，建議補強 %d 項內容後再提交。") % n_all
-
-
-def status_kind(total: int, sugs) -> str:
-    """橫幅的顏色：high（紅）／warn（琥珀）／ok（綠）。跟 `status_line` 同一套判斷。"""
-    if any(s.severity == "high" for s in sugs):
-        return "high"
-    return "ok" if total >= SCORE_GOOD else "warn"
 
 
 def question_key(kind: str, a: str, b: str = "") -> str:
@@ -211,9 +189,19 @@ def _read(text: str) -> QLabel:
     return lb
 
 
-def _summary(text: str, lines: int = 2) -> Expandable:
-    """長文字的摘要版：前幾行＋「展開」。全文走 `_read`（真行距、行寬上限）。"""
-    return Expandable(text, lines, full_factory=_read, max_width=T.READ_MAX)
+def _summary(text: str, lines: int = 2, wide: bool = False) -> Expandable:
+    """長文字的摘要版：前幾行＋「展開」。全文走 `_read`（真行距、行寬上限）。
+
+    `wide`：卡片裡的整段（AI 結論摘要、選擇原因），行寬放到卡片寬 `CARD_MAX`
+    —— 封頂在 760 的話，1040 寬的卡片右邊留四分之一空白，看起來像排版壞了
+    （2026-10-14 使用者回報）。1040 @ 16px ≈ 65 字，仍在可讀範圍。"""
+    cap = T.CARD_MAX if wide else T.READ_MAX
+
+    def full(t):
+        lb = _read(t)
+        lb.setMaximumWidth(cap)
+        return lb
+    return Expandable(text, lines, full_factory=full, max_width=cap)
 
 
 def _target_name(section: str, field: str) -> str:
@@ -467,7 +455,13 @@ class AnalysisTab(QWidget):
         # 捲軸時有時無的話兩者會差半個捲軸寬（§6.9 同一個坑）。
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.scroll = scroll
-        outer.addWidget(self._build_nav())
+        # 步驟導覽改成左側直排（跟 URD 分頁的「章節」同一個形狀，2026-10-14
+        # 使用者建議）：四步一眼看完、狀態一直在視線裡，而且不佔垂直空間。
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        body.addWidget(self._build_nav())
+        outer.addLayout(body, 1)
         holder, self.column, lay = reading_column(T.ANALYSIS_MAX)
         self._holder = holder
 
@@ -481,23 +475,6 @@ class AnalysisTab(QWidget):
         _w, sl0, _sub = self._section(
             lay, "overview", tr("1. AI 審查總覽"),
             tr("快速查看目前 URD 草稿的完整度、明確性、KPI 量化程度與 To-Be 流程清楚度。"))
-
-        # 狀態橫幅：一句話結論。顏色跟著結論走（紅／琥珀／綠）。
-        self.banner = _framed("Banner")
-        bl = QHBoxLayout(self.banner)
-        bl.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
-        bl.setSpacing(T.S3)
-        self.banner_icon = StatusIcon("warn", size=T.sp(22))
-        bl.addWidget(self.banner_icon, 0, Qt.AlignVCenter)
-        bcol = QVBoxLayout(); bcol.setSpacing(2)
-        self.lb_status = QLabel("")
-        self.lb_status.setWordWrap(True)
-        bcol.addWidget(self.lb_status)
-        self.lb_status_sub = QLabel("")
-        self.lb_status_sub.setWordWrap(True)
-        bcol.addWidget(self.lb_status_sub)
-        bl.addLayout(bcol, 1)
-        sl0.addWidget(self.banner)
 
         # 沒有訪談時的替代卡片
         self.no_iv, nl = card(padding=T.S5, spacing=T.S2)
@@ -647,7 +624,7 @@ class AnalysisTab(QWidget):
 
         lay.addStretch(1)
         scroll.setWidget(holder)
-        outer.addWidget(scroll, 1)
+        body.addWidget(scroll, 1)
         # **不要接 lambda、不要用無主的 `QTimer.singleShot`。** 換縮放時整個
         # 視窗會重建，捲軸在銷毀途中還會發 rangeChanged —— 接到 lambda 的話
         # 它會呼叫一個已經拆了一半的分頁，整個程式 access violation
@@ -713,45 +690,56 @@ class AnalysisTab(QWidget):
 
     # -- 流程導覽 --------------------------------------------------------
     def _build_nav(self) -> QWidget:
-        """頁首固定的一列：① 審查總覽 ② 優先修正 ③ 追問清單 ④ 可能解法。
-        目前那一步實心主色。自己的樣式表一律帶選擇器（同 `_framed`）。"""
-        bar = QWidget()
-        bar.setObjectName("AnaNav")
-        bar.setAttribute(Qt.WA_StyledBackground, True)
-        bar.setStyleSheet("QWidget#AnaNav { background:%s; border-bottom:1px solid %s; }"
-                          % (T.CHROME, T.DIVIDER))
-        h = QHBoxLayout(bar)
-        sbw = self.style().pixelMetric(QStyle.PM_ScrollBarExtent)
-        h.setContentsMargins(T.S5, T.S2, T.S5 + sbw, T.S2)
-        h.setSpacing(0)
-        inner = QWidget()
-        inner.setObjectName("AnaNavIn")
-        inner.setStyleSheet("QWidget#AnaNavIn { background: transparent; }")
-        inner.setMaximumWidth(T.ANALYSIS_MAX)
-        row = QHBoxLayout(inner)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(T.S1)
+        """左側直排的步驟導覽：① 審查總覽 ② 優先修正 ③ 追問清單 ④ 可能解法。
+
+        每一步：狀態圖示（目前＝藍圈序號、已完成＝綠勾、待處理＝灰圈序號）＋
+        中文標題＋英文標題（英文介面只有英文）。跟 URD 分頁的「章節」同一個
+        形狀與底色（`QWidget#Rail`，霧面層）。
+        """
+        rail = QWidget()
+        rail.setObjectName("Rail")
+        rail.setAttribute(Qt.WA_StyledBackground, True)
+        rail.setFixedWidth(T.sp(220))
+        v = QVBoxLayout(rail)
+        v.setContentsMargins(T.S3, T.S4, T.S3, T.S4)
+        v.setSpacing(T.S1)
+        v.addWidget(label(tr("步驟"), "Overline"))
+        v.addWidget(spacer(T.S1))
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
-        for i, (key, text) in enumerate(nav_items()):
-            # 前面一個空白：Qt 的圖示與文字之間沒有可設定的間距，貼太近。
-            b = QPushButton(" " + text)
+        zh = i18n.current().startswith("zh")
+        for i, (key, text, en) in enumerate(nav_items()):
+            b = QPushButton()
             b.setObjectName("Step")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
             b.setProperty("step", i + 1)
+            b.setMinimumHeight(T.sp(52) if zh else T.sp(40))
+            bl = QHBoxLayout(b)
+            bl.setContentsMargins(T.S2, T.S1, T.S2, T.S1)
+            bl.setSpacing(T.S2)
+            ic = QLabel()
+            ic.setFixedSize(T.sp(20), T.sp(20))
+            bl.addWidget(ic, 0, Qt.AlignVCenter)
+            col = QVBoxLayout(); col.setSpacing(0)
+            t1 = QLabel(text)
+            col.addWidget(t1)
+            t2 = QLabel(en)
+            t2.setVisible(zh)
+            col.addWidget(t2)
+            bl.addLayout(col, 1)
+            for w in (ic, t1, t2):
+                w.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            b._icon_lb, b._t1, b._t2 = ic, t1, t2
             b.clicked.connect(lambda _c=False, k=key: self.scroll_to(k))
             self._nav_group.addButton(b)
             self._nav[key] = b
-            row.addWidget(b)
-        row.addStretch(1)
-        h.addStretch(1)
-        h.addWidget(inner, 100)
-        h.addStretch(1)
+            v.addWidget(b)
+        v.addStretch(1)
         self._nav_group.buttonToggled.connect(self._paint_nav)
         self._nav["overview"].setChecked(True)
         self._paint_nav()
-        return bar
+        return rail
 
     def nav_state(self, key: str) -> str:
         """done / current / todo。
@@ -780,11 +768,16 @@ class AnalysisTab(QWidget):
             n = b.property("step")
             st = self.nav_state(key)
             if st == "current":
-                b.setIcon(number_qicon(n, T.PRIMARY, "#FFFFFF", sz))
+                icon = number_qicon(n, "#FFFFFF", T.PRIMARY, sz)
             elif st == "done":
-                b.setIcon(status_qicon("done", T.GREEN, sz))
+                icon = status_qicon("done", T.GREEN, sz)
             else:
-                b.setIcon(number_qicon(n, "#FFFFFF", T.TEXT_3, sz))
+                icon = number_qicon(n, "#FFFFFF", T.TEXT_3, sz)
+            b._icon_lb.setPixmap(icon.pixmap(sz, sz))
+            on = st == "current"
+            b._t1.setStyleSheet("font-size:%dpx; font-weight:%d; color:%s;"
+                                % (T.FS_MD, 600 if on else 400, T.PRIMARY if on else T.TEXT))
+            b._t2.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_XS, T.TEXT_3))
             b.setToolTip(tips[st])
 
     def _section_top(self, wrap) -> int:
@@ -845,7 +838,6 @@ class AnalysisTab(QWidget):
         a = doc.analysis
         has_iv = doc.has_interview()
         self.score_card.setVisible(has_iv)
-        self.banner.setVisible(has_iv)
         self.no_iv.setVisible(not has_iv)
         self.lb_intro.setText(tr(
             "AI 已根據逐字稿與目前 URD 草稿檢查完整度、明確性、KPI 量化程度與 To-Be 流程清楚度。"
@@ -865,13 +857,12 @@ class AnalysisTab(QWidget):
         from .widgets.common import rich_body
         self.lb_summary.setText(rich_body(a.summary or tr("尚無評語。")))
         self._clear(self.summary_holder)
-        self.summary_holder.addWidget(_summary(a.summary or tr("尚無評語。"), 2))
+        self.summary_holder.addWidget(_summary(a.summary or tr("尚無評語。"), 2, wide=True))
 
         ranked = sorted(a.suggestions, key=lambda x: SEV_ORDER.get(x.severity, 3))
         self._ranked = ranked
         self._sug_chips = []
         self._add_btns = {}
-        self._fill_banner(a.total, a.suggestions)
         self._first_fix = next((s for s in ranked if s.target_section), None)
         self._fill_issues(ranked[:TOP_ISSUES])
         self._fill_steps(ranked, solution)
@@ -929,29 +920,6 @@ class AnalysisTab(QWidget):
                               else "active")
         self._paint_nav()
 
-    def _fill_banner(self, total: int, sugs):
-        kind = status_kind(total, sugs)
-        # **有 High 也是橘色 warning，不是紅色。** 這一頁沒有任何東西會擋住你
-        # 匯出或提交 —— 紅色留給真正的錯誤（2026-10-14 UI/UX 建議）。
-        # High 的分別在邊框更深一階。
-        fg, bg, icon = {"high": (T.AMBER_ACCENT, T.AMBER_SOFT, "warn"),
-                        "warn": (T.AMBER, T.AMBER_SOFT, "warn"),
-                        "ok": (T.GREEN, T.GREEN_SOFT, "done")}[kind]
-        self.banner_kind = kind
-        self.banner.setStyleSheet(
-            "QFrame#Banner { background:%s; border:1px solid %s; border-radius:%dpx; }"
-            "QFrame#Banner QLabel { background: transparent; border: none; }"
-            % (bg, fg, T.R_CARD))
-        self.banner_icon.set_kind(icon, fg)
-        self.lb_status.setText(status_line(total, sugs))
-        self.lb_status.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
-                                     % (T.FS_LG, T.TEXT))
-        n = {k: sum(1 for s in sugs if s.severity == k) for k in SEV_ORDER}
-        self.lb_status_sub.setText(
-            tr("總分 %d / 100　·　High %d　·　Medium %d　·　Low %d")
-            % (total, n["high"], n["medium"], n["low"]))
-        self.lb_status_sub.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_SM, T.TEXT_2))
-
     def _fill_steps(self, ranked, solution):
         n_high = sum(1 for s in ranked if s.severity == "high")
         if n_high:
@@ -961,12 +929,10 @@ class AnalysisTab(QWidget):
         else:
             self.lb_step1.setText(tr("沒有需要先修的問題"))
         self.badge1.set_state("done" if not ranked else "active")
+        # 只留「已處理 x / y」。嚴重度的統計（High 2 · Medium 2）拿掉了：
+        # 標題已經寫「補齊 2 項 High 問題」，底下每一則又各有 High 標籤，
+        # 三層講同一件事（2026-10-14 使用者回報「有點複雜」）。
         self._clear(self.sev_row)
-        for sev in ("high", "medium", "low"):
-            n = sum(1 for s in ranked if s.severity == sev)
-            if n:
-                fg, bg, txt = T.SEVERITY_COLORS.get(sev, T.SEVERITY_COLORS["low"])
-                self.sev_row.addWidget(Pill("%s %d" % (txt, n), fg, bg))
         self.lb_handled = label("", "Faint")
         self.lb_handled.setToolTip(tr("建議指到的欄位改過或標為已確認，就算處理過"))
         self.sev_row.addWidget(self.lb_handled)
@@ -1026,9 +992,9 @@ class AnalysisTab(QWidget):
         row = QHBoxLayout(); row.setSpacing(T.S2)
         known = sp.route in sc.keys() or sp.route == sol.CLARIFY
         if sp.route in sc.keys():
-            # 路線編號＋名稱（靛色，不借 Extracted 的綠或 Inferred 的琥珀）＋一句標籤
-            # （IT 系統解／HRDS 已開發…）。「該找誰」寫在下一步那一行。
-            row.addWidget(Pill(tr("路線 %d") % sc.step_of(sp.route), "#FFFFFF", T.INDIGO))
+            # 路線名稱（靛色，不借 Extracted 的綠或 Inferred 的琥珀）＋一句標籤
+            # （IT 系統解／HRDS 已開發…）。**不印「路線 N」**：那是分流的內部編號，
+            # 使用者要的是「這件事會怎麼做」，不是第幾類（2026-10-14 使用者回報）。
             row.addWidget(Pill(sc.label(sp.route, lang), T.INDIGO, T.INDIGO_SOFT))
             if sc.tag(sp.route, lang):
                 row.addWidget(Pill.plain(sc.tag(sp.route, lang)))
@@ -1057,11 +1023,10 @@ class AnalysisTab(QWidget):
             ph.setWordWrap(True)
             hl.addWidget(ph)
         if sp.route_reason:
-            hl.addWidget(_summary(sp.route_reason, 2))
-        if known and sc.next_step(sp.route, lang):
-            nxt = label(tr("下一步：%s") % sc.next_step(sp.route, lang), "Faint")
-            nxt.setWordWrap(True)
-            hl.addWidget(nxt)
+            hl.addWidget(_summary(sp.route_reason, 2, wide=True))
+        # **不印「下一步：找 HRDS…」**：那是每一條路線固定的一句話（查表），
+        # 跟這一份需求本身無關，使用者讀到的是一段制式說明（2026-10-14 回報）。
+        # 它仍然在 PRD 交接註記裡（`as_handoff` 的 route_owner），給下游看。
         if sp.secondary:
             # 後面也答「是」的路線：不足時彈性補位的備選（整體原則第二條）。
             sec = label(tr("不足時的備選：%s")
@@ -1098,15 +1063,9 @@ class AnalysisTab(QWidget):
         l = QVBoxLayout(f)
         l.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
         l.setSpacing(T.S2)
-        cap = _caption(tr("分流判斷（依序，第一個「是」就是路線）"))
-        principles = sc.principles_for(lang)
-        cap.setToolTip(chr(10).join(principles))
-        l.addWidget(cap)
-        if principles:
-            short = "　·　".join(p.split("：")[0].split(":")[0] for p in principles)
-            pl = label(short, "Faint")
-            pl.setToolTip(chr(10).join(principles))
-            l.addWidget(pl)
+        # 三條整體原則（正式方案優先…）不印：那是分流的規則，不是這份需求的
+        # 結論，使用者看了也不會改變任何決定（2026-10-14 使用者回報）。
+        l.addWidget(_caption(tr("分流判斷（依序，第一個「是」就是路線）")))
         by = {t["route"]: t for t in sp.triage}
         decided = False
         for r in sc.routes:
@@ -1181,12 +1140,12 @@ class AnalysisTab(QWidget):
                     row.addWidget(StatusIcon("dot", T.TEXT_3, size=T.sp(18)), 0, Qt.AlignTop)
                 t = QLabel(it)
                 t.setWordWrap(True)
-                t.setMaximumWidth(T.READ_MAX)
+                # 卡片寬度就是行寬（1040 ≈ 65 字）：封頂 760 的話右邊留一大塊白。
+                t.setMaximumWidth(T.CARD_MAX)
                 t.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_MD))
-                # 文字有行寬上限：不加尾端的 stretch 的話，多出來的寬度會被平分到
-                # 編號兩側，編號就漂到中間去了（截圖抓到）。
-                row.addWidget(t, 0)
-                row.addStretch(1)
+                # 文字吃滿這一列（上限就是卡片寬）。不給 stretch 的話會換行的 QLabel
+                # 只拿最小寬度，整段被擠成一條窄欄（截圖抓到）。
+                row.addWidget(t, 1)
                 l.addLayout(row)
         return f
 
@@ -1209,7 +1168,12 @@ class AnalysisTab(QWidget):
             if lv in colors:
                 fg, bg = colors[lv]
                 pill = Pill(sol.AI_LEVEL_LABEL[lv][1 if en else 0], fg, bg)
-                pill.setFixedWidth(T.sp(56) if en else T.sp(32))
+                # 寬度固定在「最寬的那個等級」，字置中 —— 以前寫死 32px 比 pill
+                # 自己的內距還窄，「低」被擠歪（2026-10-14 回報）。
+                w = max(Pill(sol.AI_LEVEL_LABEL[k][1 if en else 0], fg, bg).sizeHint().width()
+                        for k in sol.AI_LEVELS)
+                pill.setFixedWidth(w)
+                pill.setAlignment(Qt.AlignCenter)
                 row.addWidget(pill, 0, Qt.AlignTop)
             col = QVBoxLayout(); col.setSpacing(1)
             p = QLabel(it.get("part", ""))
@@ -1219,7 +1183,7 @@ class AnalysisTab(QWidget):
             if it.get("reason"):
                 r = QLabel(it["reason"])
                 r.setWordWrap(True)
-                r.setMaximumWidth(T.READ_MAX)
+                r.setMaximumWidth(T.CARD_MAX)
                 r.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
                 col.addWidget(r)
             row.addLayout(col, 1)
