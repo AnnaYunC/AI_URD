@@ -20,7 +20,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
  
 ---
  
-## 0.1 現在走到哪裡（2026-09-23 交接快照）
+## 0.1 現在走到哪裡（2026-10-14 交接快照）
 
 **接手第一件事：跑一次驗收,確認你拿到的是綠的。**
 
@@ -67,9 +67,63 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一段，**不進 URD、不進匯出的文件本體**
 （它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-14：UI/UX 審查 —— 設計系統、來源標示、可以行動的分析頁
+
+**這一節是目前最新的狀態。** build `2026-10-14.1`，testrun 19/19，§3a 矩陣四種情境走過。
+
+一位 UI/UX 工程師給了十二項建議。**照字面做會打掉四件已經量過、修過的事**，
+所以先跟使用者對過四個決定（2026-10-14）：
+
+| 決定 | 選了什麼 | 為什麼 |
+|---|---|---|
+| 配色 | **保留現有色碼**，不換成 Tailwind slate | 上一批才過 WCAG AA；建議的 Warning `#F59E0B` 在白底當文字只有約 2.1:1 |
+| 建議卡片 | **擴充 P4**：`Suggestion.impact` / `remedy` | 讓建議可以被執行。**沒有「套用建議」**：那會把 AI 文字塞進欄位、掛著原本的來源標籤（鐵則 5） |
+| 追問題目狀態 | **只顯示回填追問表算得出來的** | 手動「已問」開關是第二份真相 |
+| Intake 來源 | **擴充 P6 回傳引文，本地驗證後才標 Extracted** | 以前 IntakeForm 是純字串，標 Extracted 等於宣稱有出處 |
+
+另外三項**刻意沒照做**：頂部不拆成三層（§6.7 才把 chrome 從 200px 收到 122px，
+改成同一列放 chip）；分頁不做 1–5 流程編號與「完成」勾（完成沒有誠實的定義，
+只標本地算得出來的狀態）；文件預覽不加陰影（QSS 沒有 box-shadow，層次靠底色）。
+
+做了什麼（每一項都在 selfcheck 有標記、新檢查都做過負向控制）：
+
+| 項目 | 位置 |
+|---|---|
+| 文件檢視器紙寬 `T.DOC_MAX`（920）：Transcript 置中、Export 預覽是一張紙 | `ui/theme.py`、`ui/tab_transcript.py`、`ui/w_export.py` |
+| 按鈕四級的唯一清單 `theme.BUTTON_TIERS`（Primary／Secondary／Link／Danger），移除／刪除一律 Danger | `ui/theme.py`；`uitest_editing.test_button_tiers` |
+| 勾選框畫得出勾、下拉箭頭是 chevron（border 三角形在 Fusion 上畫成一條槓「▬」）—— 都是程式畫的 PNG，寫在 `user_dir()/cache`，畫不出來就退回舊寫法 | `theme.check_image()` / `arrow_image()` |
+| 狀態符號一個語意一個形狀：`StatusIcon`（question／done／warn／dot），分頁圖示共用同一個畫法 | `ui/widgets/common.py` |
+| TopBar：標題深色、URD-ID／部門／日期是灰色 `Chip`，窄的時候從右邊藏 | `TopBar.set_identity()` / `_fit_chips()` |
+| 統計條改成 `CountBadge`；0 的那顆退成灰；Missing 維持灰（跟欄位色條同一套語意） | `SummaryBar` |
+| 分頁狀態點：URD／Intake 有缺口 -> 琥珀點；這次匯出過 -> 綠勾 | `MainWindow._refresh_tab_status()` |
+| **Intake 每一欄有來源標籤**（Extracted／Inferred／未經訪談確認／Missing／Edited／未標來源／需要你填） | `core/intake.field_state()`、`engine._intake_provenance()`、`ui/tab_intake.StateTag` |
+| URD 欄位標題列多一顆 Edited（改過與確認過是兩個軸） | `FieldCard.pill_edit` |
+| AI Analysis：主要問題（前三則＋「前往 ○○」）、建議卡片的影響／建議補充、Link 動作、題目是問號不是勾選框、回填追問表「幾題有答案、幾題寫進 URD」 | `ui/tab_analysis.py`；`uitest_analysis.test_actionable` |
+| Export：回饋三顆收成最底下一列 Link，匯出結果分成功（綠勾＋開啟資料夾）／失敗（紅）／一般 | `StatusLine` |
+| 空狀態元件 `EmptyState`（說得出「為什麼是空的、空的是好事還是壞事」） | `ui/widgets/common.py` |
+
+**Intake 來源的規則**（跟 URD 欄位同一條鐵則 5，驗證走同一支 `verify_all()`）：
+P6 從 `_quote_digest()`（URD 裡已驗證過的引文）挑出處；回來之後**再驗一次**。
+AI 自稱 extracted 但引文一句都對不回去 -> 降成 inferred 並 log warn。引文只對得回
+參考文件 -> 「未經訪談確認」。對不回去的引文留著、標 `verified=False`。
+舊專案檔沒有 `provenance` -> 「未標來源」，不假裝知道。使用者改了某一欄 ->
+只有那一欄變 Edited。**英文多輪那個情境裡所有欄位都是 Inferred** —— mock 的
+P6 引用的是中文句子，在英文逐字稿裡找不到，本地驗證正確地拒絕了它們。
+
+**順手修掉的兩個不拋錯的問題**：Analysis 的評語（`lb_summary`）一直用純文字塞進
+rich-text 標籤，行距其實是 1.15；有行寬上限的 QLabel 被 layout 用整欄寬度量高度，
+下半截被裁（`_CappedBody`，uitest_readability 第一次跑就抓到）。
+
+**已實作，未驗證**（要帶去公司）：P6 會不會照抄引文、會不會湊引文；P4 的
+`impact` / `remedy` 寫得好不好、範例數字會不會寫得像事實。
+
+**觀察到但沒有改的一件事**：`FieldCard._set_value()` 在使用者填一個 Missing
+欄位時把 `source` 改成 `extracted` —— 人寫的字掛著 Extracted。這次加的 Edited
+pill 讓它看得出來，但根本的修法（source 該是什麼）要先跟使用者討論。
+
 ### 2026-09-23：Emma 25 項的真實結果、三個不拋錯的 bug、每案一個資料夾
 
-**這一節是目前最新的狀態。** build `2026-09-23.6`，testrun 19/19。
+build `2026-09-23.6`，testrun 19/19。
 
 #### 一、Emma 25 項在**真實產出**上的結果（SSP 提名案例，公司跑的英文 canonical）
 

@@ -29,6 +29,14 @@
 【suggestions】
 3–8 則，依嚴重度排序。每則要寫清楚「缺什麼」與「為何重要」。
 
+使用者會拿這些建議去**下一場訪談補問**，所以每則另外寫兩件事：
+
+- `impact`：不補的話會怎樣，一句話（例：「上線後無法證明系統是否有改善」）。
+- `remedy`：要補成什麼樣子才算數，一句話，最好附一個**格式範例**
+  （例：「寫成『指標＋現況＋目標』，如：核准天數從 5.2 天降到 2 天」）。
+  **範例裡的數字只能當格式示意，不可以寫得像是受訪者講過的事實** ——
+  使用者看到具體數字會以為那是訪談內容。
+
 - `severity` ∈ `high` / `medium` / `low`。
 - `target_section` ∈ background / overview / req_list / req_detail / roles_scope / nfr。
 - **`target_subscore` 是必填**，∈ `specificity` / `quantification` / `to_be_clarity`，
@@ -99,7 +107,7 @@
 **你在這一步寫的每一段文字都要用「{output_lang}」，逐項列出來免得誤會：**
 
 - `summary`
-- `suggestions[].title` 與 `suggestions[].detail`
+- `suggestions[].title`、`suggestions[].detail`、`suggestions[].impact`、`suggestions[].remedy`
 - `strategy[].question` 與 `strategy[].rationale`
 - `open_questions` 的每一則
 - `assumptions` 的每一則
@@ -122,7 +130,7 @@
 {
   "subscores": {"specificity": 0, "quantification": 0, "to_be_clarity": 0},
   "summary": "",
-  "suggestions": [{"severity": "", "title": "", "detail": "", "target_section": "", "target_field": "", "target_subscore": ""}],
+  "suggestions": [{"severity": "", "title": "", "detail": "", "impact": "", "remedy": "", "target_section": "", "target_field": "", "target_subscore": ""}],
   "strategy": [{"section": "", "aspect": "", "question": "", "rationale": ""}],
   "open_questions": [""],
   "assumptions": [""],

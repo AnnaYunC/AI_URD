@@ -607,7 +607,7 @@ class MainWindow(QMainWindow):
         failed = 0
         for name, fn in (
                 ("AI Analysis", lambda: self.tab_analysis.set_document(
-                    doc, getattr(self.project, "solution", None))),
+                    doc, getattr(self.project, "solution", None), self.project.docs())),
                 ("URD", lambda: self.tab_urd.set_document(doc, self.project.docs())),
                 # 走 docs() 而不是 project.transcript：第二輪以後的逐字稿、
                 # 參考附件與回填的追問表都在 others 裡，只傳主逐字稿的話

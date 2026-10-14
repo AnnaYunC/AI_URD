@@ -20,7 +20,66 @@ from core import translate as tr_mod
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
-from .widgets.common import ClickableFrame, ElidedLabel, card, hline, label, reading_column, spacer
+from .widgets.common import (ClickableFrame, ElidedLabel, StatusIcon, card, hline, label,
+                             link_button, reading_column, spacer)
+
+
+class StatusLine(QWidget):
+    """匯出頁底下那一行狀態。**成功、失敗、一般訊息要長得不一樣**
+    （2026-10-14 UI/UX 審查：以前三種都是同一行灰字，匯出成功跟「還沒有
+    分析結果」看起來一模一樣）。
+
+    `setText()` 是一般訊息（灰字、沒有符號），所有既有的呼叫端不用改；
+    `set_result()` 才帶綠色勾或紅色警示，並可附一顆「開啟資料夾」。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(T.S2)
+        self.icon = StatusIcon("done", size=T.sp(16))
+        self.icon.setVisible(False)
+        lay.addWidget(self.icon, 0, Qt.AlignTop)
+        self.lb = QLabel("")
+        self.lb.setWordWrap(True)
+        lay.addWidget(self.lb, 1)
+        self.btn_open = link_button(tr("開啟資料夾"))
+        self.btn_open.setVisible(False)
+        self.btn_open.clicked.connect(self._open)
+        lay.addWidget(self.btn_open, 0, Qt.AlignTop)
+        self._folder = ""
+        self.kind = ""
+        self.setText("")
+
+    def text(self) -> str:
+        return self.lb.text()
+
+    def setText(self, text: str):
+        self._apply(text, "", "")
+
+    def set_result(self, text: str, kind: str, folder: str = ""):
+        """kind：done（成功）或 error（失敗／部分失敗）。"""
+        self._apply(text, kind, folder)
+
+    def _apply(self, text, kind, folder):
+        self.kind = kind
+        self._folder = folder
+        color = {"done": T.GREEN, "error": T.RED}.get(kind, T.TEXT_3)
+        self.lb.setStyleSheet("color:%s; font-size:%dpx;%s"
+                              % (color, T.FS_SM, " font-weight:600;" if kind else ""))
+        self.lb.setText(text or "")
+        if kind:
+            self.icon.set_kind("done" if kind == "done" else "warn",
+                               T.GREEN if kind == "done" else T.RED)
+        self.icon.setVisible(bool(kind))
+        self.btn_open.setVisible(bool(folder))
+        self.setVisible(bool(text))
+
+    def _open(self):
+        if self._folder:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self._folder))
 
 def formats():
     """URD 的輸出格式。**一定要是函式，不可以是模組層級的常數。**
@@ -179,46 +238,36 @@ class ExportPage(QWidget):
         self.loc_label = label("", "Faint")
         self.loc_label.setWordWrap(True)
         loc.addWidget(self.loc_label, 1)
-        self.btn_loc = QPushButton(tr("變更…"))
-        self.btn_loc.setObjectName("Ghost")
-        self.btn_loc.setCursor(Qt.PointingHandCursor)
+        self.btn_loc = link_button(tr("變更…"))
         self.btn_loc.clicked.connect(self.change_location.emit)
         loc.addWidget(self.btn_loc)
         lc.addLayout(loc)
 
-        self.status = label("", "Faint")
-        self.status.setWordWrap(True)
+        self.status = StatusLine()
         lc.addWidget(self.status)
         # **回饋代碼放在這裡，因為「交出去之後」就是填使用回饋的那一刻。**
         # UAT 的使用回饋表單要的是「這一次」的版本、素材與執行紀錄，而使用者
         # 匯出完、檔案寄出去之前，正好就站在這一頁（§UX：just-in-time）。
         # 它跟上面的存放位置是同一種東西：一次性、低頻、但在這一刻剛好需要，
         # 所以同樣做成一行淡字＋一顆 Ghost 鈕，不跟匯出鈕搶注意力。
-        fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(T.S2)
-        self.fb_label = label(tr("填使用回饋表單時，第一題貼上回饋代碼"), "Faint")
-        self.fb_label.setWordWrap(True)
-        fb.addWidget(self.fb_label, 1)
-        self.btn_fb = QPushButton(tr("複製回饋代碼"))
-        self.btn_fb.setObjectName("Ghost")
-        self.btn_fb.setCursor(Qt.PointingHandCursor)
+        # **次要功能收成最底下一列純文字按鈕**（2026-10-14 UI/UX 審查：左欄
+        # 資訊太密）。以前是兩列外框按鈕＋一句說明，視覺重量跟匯出設定差不多；
+        # 現在一條分隔線隔開，三顆都是 Link 層級，說明移進 tooltip。
+        # **單獨的「複製回饋代碼」仍然留著**：表單已經開著、或要貼第二次的人，
+        # 不需要再開一個分頁（2026-10-13 使用者回報）。
+        lc.addWidget(spacer(T.S1))
+        lc.addWidget(hline())
+        fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(0)
+        self.btn_fb = link_button(tr("複製回饋代碼"),
+                                  tr("填使用回饋表單時，第一題貼上回饋代碼"))
         self.btn_fb.clicked.connect(self._copy_feedback_code)
         fb.addWidget(self.btn_fb)
-        lc.addLayout(fb)
-        # 設定了表單網址（`config/feedback_forms.json`）時，下一列多兩顆直接
-        # 帶到表單的按鈕（複製代碼＋開表單）。**單獨的「複製回饋代碼」要留著**：
-        # 表單已經開著、或要貼第二次的人，不需要再開一個分頁（2026-10-13 使用者回報）。
-        # 左欄是固定寬，英文放不進同一列，所以分兩列。
-        fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(T.S2)
-        self.btn_usage = QPushButton(tr("填使用回饋"))
-        self.btn_usage.setObjectName("Ghost")
-        self.btn_usage.setCursor(Qt.PointingHandCursor)
-        self.btn_usage.setToolTip(tr("按下會複製回饋代碼並開啟表單，第一題直接貼上"))
+        # 設定了表單網址（`config/feedback_forms.json`）才出現（`_sync_feedback_buttons`）。
+        self.btn_usage = link_button(tr("填使用回饋"),
+                                     tr("按下會複製回饋代碼並開啟表單，第一題直接貼上"))
         self.btn_usage.clicked.connect(self._open_usage_form)
         fb.addWidget(self.btn_usage)
-        self.btn_issue = QPushButton(tr("回報問題"))
-        self.btn_issue.setObjectName("Ghost")
-        self.btn_issue.setCursor(Qt.PointingHandCursor)
-        self.btn_issue.setToolTip(tr("當掉、結果不對，或希望它可以改成怎樣"))
+        self.btn_issue = link_button(tr("回報問題"), tr("當掉、結果不對，或希望它可以改成怎樣"))
         self.btn_issue.clicked.connect(self._open_issue_form)
         fb.addWidget(self.btn_issue)
         fb.addStretch(1)
@@ -948,9 +997,10 @@ class ExportPage(QWidget):
             QMessageBox.warning(
                 self, tr("部分輸出失敗"),
                 tr("%s: %s\n\n已完成 %d 個檔案。") % (type(e).__name__, e, len(written)))
-            self.status.setText(tr("已輸出 %d 個檔案（有錯誤）") % len(written))
+            self.status.set_result(tr("已輸出 %d 個檔案（有錯誤）") % len(written), "error",
+                                   d if written else "")
             return
-        self.status.setText(tr("已輸出 %d 個檔案至 %s") % (len(written), d))
+        self.status.set_result(tr("已輸出 %d 個檔案至 %s") % (len(written), d), "done", d)
         self.exported.emit(len(written))
 
     def feedback_code(self) -> str:

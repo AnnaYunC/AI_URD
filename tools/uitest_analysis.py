@@ -617,6 +617,72 @@ def test_detail_needs_main_flow():
               "少一項就算完整的話，n/n Sections Filled 會高估這份文件")
 
 
+def test_actionable():
+    """**這一頁要回答「接下來做什麼」**（2026-10-14 UI/UX 審查）。
+
+    守四件事，全部不拋錯：
+    1. 主要問題最多三則、最嚴重的排前面，每則都有真的會跳的按鈕。
+    2. 建議卡片印得出「影響／建議補充」；舊資料沒有這兩個鍵時不印空標題。
+    3. **題目不是勾選框。** 以前是一個預設打勾、按了沒作用的 QCheckBox。
+    4. 回填的追問表：幾題有答案、幾題被 URD 用上，兩個都是本地數的。
+    """
+    print("\n[可以行動的分析頁]")
+    from PyQt5.QtWidgets import QApplication, QCheckBox, QPushButton
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+    from core.schema import Evidence, SRC_KIND_INTERVIEW, SRC_KIND_QA, Source, Suggestion
+    from core.transcript import Line, TranscriptDoc
+    from ui.tab_analysis import TOP_ISSUES, AnalysisTab
+
+    doc = _mock_project()["p"].doc
+    sugs = doc.analysis.suggestions
+    check(any(s.impact for s in sugs) and any(s.remedy for s in sugs),
+          "engine 收得到 impact / remedy（mock 有給）")
+    tab = AnalysisTab()
+    jumps = []
+    tab.jump_requested.connect(lambda a, b: jumps.append((a, b)))
+    tab.set_document(doc)
+    rows = [tab.issues_holder.itemAt(i).widget() for i in range(tab.issues_holder.count())]
+    check(0 < len(rows) <= TOP_ISSUES, "主要問題最多 %d 則" % TOP_ISSUES, str(len(rows)))
+    first = " ".join(_labels(tab.issues_holder))
+    check("High" in first.split()[0] if first else False, "最嚴重的排第一", first[:40])
+    btn = rows[0].findChildren(QPushButton)[0] if rows else None
+    if btn is not None:
+        btn.click()
+        app.processEvents()
+    check(bool(jumps) and jumps[0][0] == sorted(
+        sugs, key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(s.severity, 3))[0].target_section,
+        "「前往」真的會發出跳轉，而且跳到那一則指的章節", str(jumps[:1]))
+
+    texts = " ".join(_labels(tab.sug_holder))
+    s0 = next(s for s in sugs if s.remedy)
+    check(s0.remedy in texts and s0.impact in texts, "建議卡片印得出影響與建議補充")
+    n_caps = texts.count("建議補充")
+    check(n_caps == sum(1 for s in sugs if s.remedy),
+          "沒有 remedy 的卡片不印空的「建議補充」標題",
+          "%d 個標題、%d 則有內容" % (n_caps, sum(1 for s in sugs if s.remedy)))
+    check(not tab.findChildren(QCheckBox), "**分析頁沒有任何勾選框**（題目是問號，不是開關）",
+          "%d 個" % len(tab.findChildren(QCheckBox)))
+    old = Suggestion(**{k: v for k, v in s0.__dict__.items() if k not in ("impact", "remedy")})
+    check(old.impact == "" and old.remedy == "", "舊專案檔沒有這兩個鍵也讀得回來")
+
+    # 回填的追問表：兩題有答案，其中一題的答案被 URD 引用。
+    qa = TranscriptDoc(filename="追問表.docx", kind="qa", source_id="Q1")
+    qa.lines = [Line(ref="Q1-0001", speaker="林PM", text="Q-01 KPI？ → 兩天以內"),
+                Line(ref="Q1-0002", speaker="林PM", text="Q-02 誰核准？ → 處長")]
+    doc.sources = [Source(id="T1", kind=SRC_KIND_INTERVIEW, title="t.txt"),
+                   Source(id="Q1", kind=SRC_KIND_QA, title="追問表.docx")]
+    f = next(iter(doc.fields.values()))
+    f.evidence.append(Evidence(source_id="Q1", line_ref="Q1-0001", quote="兩天以內", verified=True))
+    tab.set_document(doc, docs={"Q1": qa})
+    out = " ".join(_labels(tab.outline_holder))
+    check("2 題有答案，其中 1 題" in out, "回填的追問表：有答案 2 題、寫進 URD 1 題", out[:80])
+    # 負向控制：引文標成查無此句時，就不能算「寫進 URD」。
+    f.evidence[-1].verified = False
+    tab.set_document(doc, docs={"Q1": qa})
+    out = " ".join(_labels(tab.outline_holder))
+    check("其中 0 題" in out, "負向控制：對不回原文的引文不算「已寫進 URD」", out[:80])
+
+
 def main() -> int:
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
@@ -641,6 +707,7 @@ def main() -> int:
     test_appendix_guidance()
     test_extracted_needs_evidence()
     test_detail_needs_main_flow()
+    test_actionable()
 
     print()
     if FAILED:

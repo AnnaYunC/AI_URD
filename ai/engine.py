@@ -1618,7 +1618,9 @@ class PipelineWorker(QObject):
                 severity=s.get("severity", schema.SEV_MEDIUM), title=s.get("title", ""),
                 detail=s.get("detail", ""), target_section=s.get("target_section", ""),
                 target_field=s.get("target_field", ""),
-                target_subscore=_norm_subscore(s.get("target_subscore"))))
+                target_subscore=_norm_subscore(s.get("target_subscore")),
+                impact=_text_of(s.get("impact")).strip(),
+                remedy=_text_of(s.get("remedy")).strip()))
         for s in data.get("strategy") or []:
             a.strategy.append(StrategyItem(
                 section=s.get("section", ""),

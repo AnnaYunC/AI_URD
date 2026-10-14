@@ -375,6 +375,48 @@ def _check_qss() -> str:
     return ('image: url("%s");' % path) if path else ""
 
 
+def arrow_image() -> str:
+    """下拉箭頭（灰色 chevron）的 PNG 路徑，畫法與失敗退路同 `check_image()`。
+
+    **以前用 border 拼三角形**（`border-top: 5px solid; border-left/right:
+    transparent`）。那在這台 Windows 的 Fusion 上畫出來是一條深色橫槓
+    「▬」，不是三角形 —— 每一個下拉選單都長這樣，截圖裡一直看得到
+    （2026-10-14 審查時發現）。畫不出 PNG 時仍退回那個寫法。
+    """
+    try:
+        import os
+        from PyQt5.QtCore import QPointF, Qt
+        from PyQt5.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen
+        if QGuiApplication.instance() is None:
+            return ""
+        from core.project import user_dir
+        d = os.path.join(user_dir(), "cache")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "chevron_v1.png")
+        if not os.path.exists(path):
+            img = QImage(24, 24, QImage.Format_ARGB32)
+            img.fill(Qt.transparent)
+            p = QPainter(img)
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(TEXT_2), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline(QPointF(6.0, 9.0), QPointF(12.0, 15.0), QPointF(18.0, 9.0))
+            p.end()
+            if not img.save(path, "PNG"):
+                return ""
+        return path.replace(chr(92), "/")
+    except Exception:                                          # noqa: BLE001
+        return ""
+
+
+def _arrow_qss() -> str:
+    path = arrow_image()
+    if path:
+        return 'image: url("%s"); width: 12px; height: 12px; margin-right: 8px;' % path
+    return ("image: none; width: 0px; height: 0px; border-left: 4px solid transparent;"
+            " border-right: 4px solid transparent; border-top: 5px solid %s;"
+            " margin-right: 8px;" % TEXT_2)
+
+
 def qss() -> str:
     return """
 * { font-family: %(font)s; }
@@ -498,13 +540,9 @@ QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEd
 QLineEdit:disabled, QTextEdit:disabled { background: %(grey_soft)s; color: %(text_dis)s; }
 
 QComboBox::drop-down { border: none; width: 22px; }
-QComboBox::down-arrow { image: none; width: 0px; height: 0px;
-    border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid %(text2)s; margin-right: 8px; }
+QComboBox::down-arrow { %(arrow)s }
 QDateEdit::drop-down { border: none; width: 22px; }
-QDateEdit::down-arrow { image: none; width: 0px; height: 0px;
-    border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid %(text2)s; margin-right: 8px; }
+QDateEdit::down-arrow { %(arrow)s }
 QComboBox QAbstractItemView {
     background: %(surface)s; border: 1px solid %(border)s; border-radius: %(r_input)dpx;
     selection-background-color: %(primary_soft)s; selection-color: %(text)s; padding: 4px;
@@ -606,7 +644,7 @@ QSplitter::handle:horizontal { width: 1px; }
         input_border=INPUT_BORDER, input_border_h=INPUT_BORDER_HOVER,
         primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS,
         primary_soft=PRIMARY_SOFT, ring=PRIMARY_RING, grey_soft=GREY_SOFT,
-        red=RED, red_soft=RED_SOFT, check_img=_check_qss(),
+        red=RED, red_soft=RED_SOFT, check_img=_check_qss(), arrow=_arrow_qss(),
         r_card=R_CARD, r_input=R_INPUT, r_pill=R_PILL,
         fs_xs=FS_XS, fs_sm=FS_SM, fs_md=FS_MD, fs_lg=FS_LG, fs_xl=FS_XL, fs_xxl=FS_XXL,
     )

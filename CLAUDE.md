@@ -117,6 +117,13 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／
 清單一律包成函式，在 `_build()` 執行時才呼叫；
 `selfcheck` 的 AST 契約「介面字串不得在模組層級翻譯」守著整個 `ui/`。
 
+第六條（2026-10-14 設計系統）：**新按鈕的 objectName 只能從
+`theme.BUTTON_TIERS` 挑**（Primary／Secondary 系／Link／Danger），移除與刪除
+一律 Danger；`uitest_editing.test_button_tiers` 會走過整個工作台。
+**符號不用字型字元、不用 SVG**：勾、箭頭、狀態點都是 QPainter 畫的
+（`theme.check_image()`、`common.StatusIcon`）—— 字型字元跨機器長得不一樣，
+qsvg 外掛打包後有沒有被收進去沒有人驗過。
+
 還有一條專屬於介面文字：**要翻譯的字串直接寫在 `tr("...")` 裡。**
 寫成 `tr(變數)` 的話 `tools/i18n_scan.py` 靜態掃不到，那一句會漏翻而且
 沒有人會發現。唯一的例外是存在資料結構裡的字串（`STEPS`、`SectionSpec.

@@ -29,15 +29,21 @@ from typing import Optional
 from core import i18n
 from core.i18n import tr
 from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PyQt5.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel,
                              QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from core.schema import (LOCAL_SUBSCORES, QUALITY_SUBSCORES, SECTION_BY_KEY,
-                         URDDocument)
+from core.schema import (FIELD_SPEC_BY_KEY, LOCAL_SUBSCORES, QUALITY_SUBSCORES,
+                         SECTION_BY_KEY, URDDocument)
 from export.render import outline_gaps
 from . import theme as T
-from .widgets.common import (ClickableFrame, MiniBar, Pill, ScoreRing, card, hline,
-                             body_text, label, reading_column, spacer)
+from .widgets.common import (EmptyState, MiniBar, Pill, ScoreRing, StatusIcon, card,
+                             hline, body_text, label, link_button, reading_column,
+                             spacer)
+
+# 「主要問題」最多列幾則。三則是一眼看得完的量；全部列出來就變成下面那一整區
+# 建議的重複，使用者分不出兩區的差別。
+TOP_ISSUES = 3
+SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 SUBSCORE_TITLE = {k: t for k, t, _d in QUALITY_SUBSCORES}
 
@@ -98,6 +104,40 @@ def _caption(text: str) -> QLabel:
     return lb
 
 
+class _CappedBody(QLabel):
+    """有行寬上限的內文。**高度要用「上限之後的寬度」量。**
+
+    Qt 的 layout 問 `heightForWidth(w)` 時給的是整欄的寬度，不管這個 widget
+    自己的 maximumWidth —— 於是 1000px 寬算出兩行、實際只有 760px 寬要
+    四行，下半截就被裁掉（uitest_readability 第一次跑就抓到）。
+    """
+
+    def heightForWidth(self, w: int) -> int:
+        return super().heightForWidth(min(w, self.maximumWidth()))
+
+
+def _read(text: str) -> QLabel:
+    """長段落：真行距＋**行寬上限**。這一頁的外欄是 1100（要放分數環與兩欄
+    的 grid），段落直接攤滿的話一行有六十幾個字（2026-10-14 UI/UX 審查）。"""
+    from .widgets.common import rich_body
+    lb = _CappedBody()
+    lb.setObjectName("Body")
+    lb.setTextFormat(Qt.RichText)
+    lb.setWordWrap(True)
+    lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    lb.setMaximumWidth(T.READ_MAX)
+    lb.setText(rich_body(text))
+    return lb
+
+
+def _target_name(section: str, field: str) -> str:
+    """建議指向的地方，講成使用者看得懂的名字（欄位名優先，其次章節名）。"""
+    spec = FIELD_SPEC_BY_KEY.get(str(field or "").strip())
+    if spec is not None:
+        return spec.label
+    return _section_title(section) if section else ""
+
+
 def _section_title(key: str) -> str:
     """AI 有時回 section key（background / req_detail），有時回正式標題。
     一律轉成使用者看得懂的英文章節名，對不上就原樣顯示。"""
@@ -112,6 +152,7 @@ class AnalysisTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.doc: Optional[URDDocument] = None
+        self.docs = {}
         self.bars = {}
         self._build()
 
@@ -162,8 +203,33 @@ class AnalysisTab(QWidget):
         row.addLayout(grid, 1)
         sl.addLayout(row)
         sl.addWidget(hline())
-        self.lb_summary = body_text("")
+        self.lb_summary = _read("")
         sl.addWidget(self.lb_summary)
+
+        # ---- 主要問題＋下一步 ----
+        # **這一頁要回答的是「接下來做什麼」，不只是「幾分」**（2026-10-14
+        # UI/UX 審查）。分數留著，但緊接在下面的是最嚴重的三則問題與
+        # 直接跳過去的按鈕 —— 使用者讀完評語，手就該放在下一個動作上。
+        self.issues_wrap = QWidget()
+        self.issues_wrap.setStyleSheet("background:transparent;")
+        il = QVBoxLayout(self.issues_wrap)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(T.S2)
+        il.addWidget(_caption(tr("主要問題")))
+        self.issues_holder = QVBoxLayout()
+        self.issues_holder.setSpacing(T.S1)
+        il.addLayout(self.issues_holder)
+        nxt = QHBoxLayout()
+        nxt.setSpacing(T.S2)
+        nxt.addWidget(label(tr("下一步："), "Muted"))
+        self.btn_next_outline = link_button(
+            tr("產生追問表"), tr("把下面的追問題目匯出成一份可以帶去訪談的表格"))
+        self.btn_next_outline.clicked.connect(self.export_strategy.emit)
+        nxt.addWidget(self.btn_next_outline)
+        nxt.addStretch(1)
+        il.addLayout(nxt)
+        sl.addWidget(hline())
+        sl.addWidget(self.issues_wrap)
         lay.addWidget(self.score_card)
 
         # ---- Suggestions ----
@@ -226,8 +292,11 @@ class AnalysisTab(QWidget):
         outer.addWidget(scroll)
 
     # ------------------------------------------------------------------
-    def set_document(self, doc: URDDocument, solution=None):
+    def set_document(self, doc: URDDocument, solution=None, docs=None):
+        """`docs` 是 `Project.docs()`（正典文字），用來算回填追問表回答了
+        幾題、幾題被 URD 引用。沒給也不影響其他區塊。"""
         self.doc = doc
+        self.docs = dict(docs or {})
         a = doc.analysis
         has_iv = doc.has_interview()
         self.score_card.setVisible(has_iv)
@@ -242,17 +311,47 @@ class AnalysisTab(QWidget):
             v = a.subscores.get(key, 0)
             self.bars[key].set_value(v)
             self.bars[key].set_meta(self._meta_for(key, v, counts.get(key, 0)))
-        self.lb_summary.setText(a.summary or tr("尚無評語。"))
+        # 走 rich_body：這個標籤是 rich text，直接塞純文字的話行距會退回
+        # 字型預設的 1.15（QSS 沒有 line-height，§6.1）。
+        from .widgets.common import rich_body
+        self.lb_summary.setText(rich_body(a.summary or tr("尚無評語。")))
 
+        ranked = sorted(a.suggestions, key=lambda x: SEV_ORDER.get(x.severity, 3))
+        self._fill_issues(ranked[:TOP_ISSUES])
         self._clear(self.sug_holder)
-        order = {"high": 0, "medium": 1, "low": 2}
-        for s in sorted(a.suggestions, key=lambda x: order.get(x.severity, 3)):
+        for s in ranked:
             self.sug_holder.addWidget(self._suggestion_card(s))
         if not a.suggestions:
-            self.sug_holder.addWidget(label(tr("尚無建議。"), "Faint"))
+            self.sug_holder.addWidget(EmptyState(
+                tr("這次沒有改善建議"),
+                tr("AI 沒有提出需要補強的地方。分數低於 80 卻沒有建議時，"
+                   "那個分數目前沒有任何東西支撐，請以本地計算的 Coverage 為準。")))
 
         self._fill_outline(doc)
         self._fill_solution(solution)
+
+    def _fill_issues(self, top):
+        """最嚴重的幾則建議，一行一則，右邊是「前往 ○○」。"""
+        self._clear(self.issues_holder)
+        self.issues_wrap.setVisible(bool(top))
+        for s in top:
+            row = QWidget()
+            row.setStyleSheet("background:transparent;")
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(T.S2)
+            h.addWidget(Pill.severity(s.severity), 0, Qt.AlignTop)
+            t = QLabel(s.title)
+            t.setWordWrap(True)
+            t.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_MD))
+            h.addWidget(t, 1)
+            where = _target_name(s.target_section, s.target_field)
+            if s.target_section:
+                b = link_button(tr("前往 %s") % where if where else tr("跳至該欄位"))
+                b.clicked.connect(lambda _c=False, x=s: self.jump_requested.emit(
+                    x.target_section, x.target_field))
+                h.addWidget(b, 0, Qt.AlignTop)
+            self.issues_holder.addWidget(row)
 
     # -- 落地路徑 ------------------------------------------------------
     def _fill_solution(self, sp):
@@ -373,10 +472,11 @@ class AnalysisTab(QWidget):
                 key = asp.of_field("", st.section)
             buckets.setdefault(key, {"gap": [], "ai": []})["ai"].append(st)
 
+        self._fill_answered(doc)
         if not buckets:
-            self.outline_holder.addWidget(
-                label(tr("沒有缺口：每個必填欄位都有訪談佐證，AI 也沒有其他建議。"),
-                      "Faint"))
+            self.outline_holder.addWidget(EmptyState(
+                tr("沒有缺口"),
+                tr("每個必填欄位都有訪談佐證，AI 也沒有其他建議。"), kind="done"))
             return
 
         # 面向名稱與說明是**我們自己的標籤**，不是 AI 產的內容，所以在畫面上
@@ -400,6 +500,39 @@ class AnalysisTab(QWidget):
                 self.outline_holder.addWidget(_caption(tr("AI 建議追問")))
                 for st in rows["ai"]:
                     self.outline_holder.addWidget(self._strategy_row(st))
+
+    def _fill_answered(self, doc: URDDocument):
+        """這次分析有帶回填的追問表的話，講清楚**回答了幾題、幾題被 URD 用上**。
+
+        兩個數字都是本地數的（使用者選擇「已回答」只從回填的表算，
+        2026-10-14）：回填表裡有答案的題目才會變成正典文字的一行
+        （`core/qa._to_doc`），而「被用上」是那些行有沒有出現在 URD 的佐證裡。
+        **不做手動的「已問」開關** —— 那會是第二份真相，而且跟回填的表
+        對不上時沒有人知道該信哪一份。
+        """
+        from core.schema import SRC_KIND_QA
+        cited_refs = set()
+        for f in doc.fields.values():
+            cited_refs |= {e.line_ref for e in f.evidence if e.verified}
+        for r in doc.requirements:
+            cited_refs |= {e.line_ref for e in r.evidence if e.verified}
+        for src in doc.sources:
+            if src.kind != SRC_KIND_QA:
+                continue
+            td = self.docs.get(src.id)
+            n = len(td.lines) if td is not None else 0
+            used = sum(1 for ln in (td.lines if td is not None else []) if ln.ref in cited_refs)
+            row = QWidget()
+            row.setStyleSheet("background:transparent;")
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(T.S2)
+            h.addWidget(StatusIcon("done" if n else "question", size=T.sp(18)), 0, Qt.AlignTop)
+            lb = label(tr("回填的追問表「%s」：%d 題有答案，其中 %d 題的答案已經寫進 URD。")
+                       % (src.title or src.id, n, used), "Muted")
+            lb.setWordWrap(True)
+            h.addWidget(lb, 1)
+            self.outline_holder.addWidget(row)
 
     def _meta_for(self, key: str, value: int, n_sug: int) -> str:
         if key in LOCAL_SUBSCORES:
@@ -430,8 +563,10 @@ class AnalysisTab(QWidget):
         l = QHBoxLayout(f)
         l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
         l.setSpacing(T.S3)
-        chk = QCheckBox(); chk.setChecked(True)
-        l.addWidget(chk, 0, Qt.AlignTop)
+        # **題目是問號，不是勾選框。** 以前這裡是一個預設打勾、按了也沒有
+        # 任何作用的 QCheckBox —— 看起來像「已完成」，其實什麼都不代表
+        # （2026-10-14 UI/UX 審查：藍色方塊同時代表四種語意）。
+        l.addWidget(StatusIcon("question"), 0, Qt.AlignTop)
         if g["kind"] == "unconfirmed":
             pill = Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT)
         else:
@@ -454,7 +589,13 @@ class AnalysisTab(QWidget):
                 it.widget().setParent(None)
 
     def _suggestion_card(self, s) -> QWidget:
-        f = ClickableFrame()
+        """一則改善建議：問題 -> 說明 -> 影響 -> 建議補充 -> 動作。
+
+        **沒有「套用建議」。** 那會把一段 AI 寫的文字直接放進欄位，而欄位還
+        掛著原本的來源標籤 —— 一段推測就這樣以 Extracted 的身分進了文件
+        （鐵則 5）。能做的是跳過去、複製建議，由人自己改，改完自然標 Edited。
+        """
+        f = QFrame()
         f.setObjectName("Card")
         f.setStyleSheet(
             "QFrame#Card { background:%s; border:1px solid %s; border-radius:%dpx; }"
@@ -473,13 +614,45 @@ class AnalysisTab(QWidget):
         t.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
         t.setWordWrap(True)
         head.addWidget(t, 1)
-        link = QLabel(tr("跳至該欄位"))
-        link.setStyleSheet("color:%s; font-size:%dpx;" % (T.PRIMARY, T.FS_SM))
-        head.addWidget(link, 0, Qt.AlignTop)
         l.addLayout(head)
-        l.addWidget(body_text(s.detail))
-        f.clicked.connect(lambda: self.jump_requested.emit(s.target_section, s.target_field))
+        l.addWidget(_read(s.detail))
+        for cap, text in ((tr("影響"), getattr(s, "impact", "")),
+                          (tr("建議補充"), getattr(s, "remedy", ""))):
+            if text:
+                l.addWidget(_caption(cap))
+                l.addWidget(_read(text))
+        acts = QHBoxLayout()
+        acts.setSpacing(T.S1)
+        acts.setContentsMargins(0, T.S1, 0, 0)
+        if s.target_section:
+            where = _target_name(s.target_section, s.target_field)
+            jump = link_button(tr("跳至 %s") % where if where else tr("跳至該欄位"))
+            jump.clicked.connect(
+                lambda _c=False: self.jump_requested.emit(s.target_section, s.target_field))
+            acts.addWidget(jump)
+        cp = link_button(tr("複製建議"), tr("複製標題與建議補充，貼到訪談筆記或訊息裡"))
+        cp.clicked.connect(lambda _c=False: self._copy(
+            "\n".join(x for x in (s.title, getattr(s, "remedy", "") or s.detail) if x), cp))
+        acts.addWidget(cp)
+        acts.addStretch(1)
+        l.addLayout(acts)
         return f
+
+    @staticmethod
+    def _copy(text: str, btn: QPushButton):
+        """複製到剪貼簿，按鈕文字短暫改成「已複製」—— 沒有回饋的話，
+        使用者會再按一次確認自己有按到。"""
+        from PyQt5.QtCore import QTimer
+        QApplication.clipboard().setText(text)
+        old = btn.text()
+        btn.setText(tr("已複製"))
+
+        def back():
+            try:
+                btn.setText(old)
+            except RuntimeError:          # 這期間整頁重建過，按鈕已經不在了
+                pass
+        QTimer.singleShot(1500, back)
 
     def _strategy_row(self, s) -> QWidget:
         f = QFrame()
@@ -491,13 +664,16 @@ class AnalysisTab(QWidget):
         l = QHBoxLayout(f)
         l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
         l.setSpacing(T.S3)
-        chk = QCheckBox(); chk.setChecked(True)
-        l.addWidget(chk, 0, Qt.AlignTop)
+        l.addWidget(StatusIcon("question"), 0, Qt.AlignTop)
         col = QVBoxLayout(); col.setSpacing(2)
         q = QLabel(s.question); q.setWordWrap(True)
+        q.setTextInteractionFlags(Qt.TextSelectableByMouse)
         q.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_MD))
         r = QLabel(s.rationale); r.setWordWrap(True)
         r.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
         col.addWidget(q); col.addWidget(r)
         l.addLayout(col, 1)
+        cp = link_button(tr("複製問題"))
+        cp.clicked.connect(lambda _c=False: self._copy(s.question, cp))
+        l.addWidget(cp, 0, Qt.AlignTop)
         return f

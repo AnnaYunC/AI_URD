@@ -1035,7 +1035,7 @@ CHECKS = [
     ("ui/tab_urd.py", "s.setWordWrap(True)", "章節副標會換行"),
 
     # --- 2026-09-17 第三批 ---
-    ("ai/prompts/p4_review.md", "`suggestions[].title` 與 `suggestions[].detail`",
+    ("ai/prompts/p4_review.md", "`suggestions[].title`、`suggestions[].detail`",
      "P4 的語言規則逐項點名它自己的輸出（不是含糊的「URD 內文」）"),
     ("ui/theme.py", "FONT_MONO_HTML",
      "有一份給 HTML style 屬性用的等寬字型（雙引號會提早結束屬性）"),
@@ -1178,6 +1178,16 @@ CHECKS = [
     ("ai/prompts/p6_intake.md", "{quotes}", "P6 提示詞有可引用的原文"),
     ("ui/tab_intake.py", "class StateTag", "Intake 欄位旁有來源標籤"),
     ("tools/uitest_intake.py", "def test_provenance", "有工具在守 Intake 的來源標示"),
+    ("core/schema.py", "    remedy: str = \"\"", "改善建議有「建議補充」"),
+    ("ai/prompts/p4_review.md", "`remedy`：", "P4 提示詞要求影響與建議補充"),
+    ("ui/tab_analysis.py", "def _fill_issues", "分析頁頂端有主要問題＋跳轉"),
+    ("ui/tab_analysis.py", "def _fill_answered", "回填追問表的已回答數是本地數的"),
+    ("ui/tab_analysis.py", "StatusIcon(\"question\")", "題目是問號，不是勾選框"),
+    ("tools/uitest_analysis.py", "def test_actionable", "有工具在守分析頁可以行動"),
+    ("ui/w_export.py", "class StatusLine", "匯出結果分成功／失敗／一般三種長相"),
+    ("tools/uitest_editing.py", "def test_button_tiers", "有工具在守按鈕階層"),
+    ("ui/theme.py", "def arrow_image", "下拉箭頭是畫出來的 chevron（border 三角形在 Fusion 上是一條槓）"),
+    ("ui/tab_analysis.py", "class _CappedBody", "有行寬上限的內文用上限後的寬度量高度"),
 ]
 
 

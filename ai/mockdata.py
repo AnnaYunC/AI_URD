@@ -358,16 +358,22 @@ REVIEW = {
         {"severity": "high", "title": "上線目標時程完全未討論",
          "detail": "六條需求的 Expected Completion Date 全為空白。沒有時程就無法排優先序，"
                    "也無法讓 IT 評估資源。建議下次會議前先與 PM 確認是否有法遵或組織調整的硬期限。",
+         "impact": "IT 無法排進開發時程，需求會一直停在評估階段。",
+         "remedy": "每條需求補一個期望完成的月份或季度，例如「2027 Q1」；有法規期限的要註明。",
          "target_section": "req_list", "target_field": "",
          "target_subscore": "To-Be Clarity"},
         {"severity": "high", "title": "例外核准路徑未定義",
          "detail": "REQ-02 提到薪資超出級距要走例外核准，但由誰核准、要幾關、是否需要 HR 主管以上層級，"
                    "逐字稿中沒有任何線索。這會直接影響核准引擎的設計。",
+         "impact": "核准引擎的關卡數與權限設計無從決定。",
+         "remedy": "問清楚：超出級距時由誰核准、要幾關、各關的權限上限。",
          "target_section": "req_detail", "target_field": "",
          "target_subscore": "specificity"},
         {"severity": "medium", "title": "Performance 與 Availability 為 AI 推導",
          "detail": "這兩項受訪者並未表述，目前數值是依同類系統慣例推導而來，已標為 Inferred。"
                    "下次訪談請直接詢問可接受的等待時間與維護時窗。",
+         "impact": "上線後沒有依據判斷系統夠不夠快、可不可以停機維護。",
+         "remedy": "寫成可驗收的數字，格式如「送出後 N 秒內看到結果」「每月維護時窗 X 小時」。",
          "target_section": "nfr", "target_field": "nfr_performance",
          "target_subscore": "quantification"},
         {"severity": "medium", "title": "多語 Offer Letter 需求僅一句帶過",
