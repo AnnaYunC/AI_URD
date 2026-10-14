@@ -816,6 +816,29 @@ def paint_status(p, w: float, h: float, kind: str, color: str = ""):
         p.drawText(rect, Qt.AlignCenter, glyph)
 
 
+def chevron_qicon(direction: str, color: str = "", size: int = 14):
+    """收合鈕的箭頭（▸ 收起、▾ 展開）。**畫的，不是字型字元**（CLAUDE.md 第六條）。"""
+    from PyQt5.QtGui import QIcon, QPixmap
+    s2 = size * 2
+    pm = QPixmap(s2, s2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    pen = QPen(QColor(color or T.TEXT_2), max(2.0, s2 * 0.12), Qt.SolidLine,
+               Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    if direction == "down":
+        pts = (QPointF(s2 * 0.28, s2 * 0.38), QPointF(s2 * 0.5, s2 * 0.62),
+               QPointF(s2 * 0.72, s2 * 0.38))
+    else:
+        pts = (QPointF(s2 * 0.38, s2 * 0.28), QPointF(s2 * 0.62, s2 * 0.5),
+               QPointF(s2 * 0.38, s2 * 0.72))
+    p.drawPolyline(*pts)
+    p.end()
+    pm.setDevicePixelRatio(2.0)
+    return QIcon(pm)
+
+
 def number_qicon(n: int, fg: str, bg: str, size: int = 18):
     """圓形數字圖示（流程導覽的 ① ② ③ ④）。**畫的，不是字型字元** ——
     圈圈數字在不同機器的字型裡長得不一樣，有的甚至沒有（CLAUDE.md 第六條）。"""

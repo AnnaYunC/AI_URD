@@ -642,9 +642,14 @@ def test_confirm_stats_are_navigable(win, app):
     # 不在名單裡，而名單只放在 tooltip（hover 才看得到＝等於沒有，同一天
     # 已經因為 AI Analysis 的 ⓘ 學過兩次）。所以「只算這幾項」必須是
     # **看得到的文字**，清單必須是**按得到的按鈕**。
-    check("只算這" in win.tab_export.lb_confirm.text(),
-          "**「只算這 N 項」寫在看得到的地方，不是 tooltip**",
-          win.tab_export.lb_confirm.text().replace(chr(10), " / "))
+    # 2026-10-14 使用者要求改成一行短狀態（「複核狀態：1/7 已確認　查看」）。
+    # 「只算這 N 項」因此移到 tooltip 第一行與「查看」的對話框 —— 「查看」是一顆
+    # 按得到的鈕，所以 2026-09-04 那個「hover 才看得到＝等於沒有」的問題不會回來。
+    check(win.tab_export.lb_confirm.text().startswith("複核狀態：")
+          and chr(10) not in win.tab_export.lb_confirm.text(),
+          "**複核狀態是一行短狀態**", win.tab_export.lb_confirm.text())
+    check("只算這" in win.tab_export.lb_confirm.toolTip(),
+          "「只算這 N 項」仍然在 tooltip 第一行", win.tab_export.lb_confirm.toolTip()[:30])
     check(not win.tab_export.btn_pending.isHidden()
           and win.tab_export.btn_pending.receivers(win.tab_export.btn_pending.clicked) > 0,
           "**有一顆按得到的「查看待複核清單」**（§4.2a 的「查看」同一個模式）",
@@ -1279,13 +1284,25 @@ def test_export_panel(win, app):
           "說明在 tooltip 裡（hover 拿得到）")
     s0 = ex.lb_adv.text()
     check(not ex.lb_adv.isHidden() and "原文" in s0, "收起來時有摘要，講得出匯出的是原文", s0)
+    urd_block = ex._blocks["urd"]
+    check(not urd_block.isAncestorOf(ex.adv) and not urd_block.isAncestorOf(ex.btn_adv),
+          "**文件卡片只剩勾選、名稱與格式**（進階選項在第 ② 段，不在卡片裡）")
+    check(not ex.btn_adv.icon().isNull(), "進階選項的箭頭是畫出來的圖示")
+    ex.checks["intake"].setChecked(True) if not ex._blocks["intake"].isHidden() else None
+    check(ex.lb_sum_docs.text().startswith("將匯出：") and "URD" in ex.lb_sum_docs.text()
+          and ex.lb_sum_fmt.text().startswith("格式："),
+          "匯出摘要寫出將匯出哪幾份、什麼格式", ex.lb_sum_docs.text() + " / " + ex.lb_sum_fmt.text())
+    ex.fmt["urd"]["pdf"].setChecked(True)
+    check("URD：" in ex.lb_sum_fmt.text() or "PDF" in ex.lb_sum_fmt.text(),
+          "格式不一樣時摘要逐份列出", ex.lb_sum_fmt.text())
+    ex.fmt["urd"]["pdf"].setChecked(False)
     ex.opts["evidence"].setChecked(True)
     check(ex.lb_adv.text() != s0 and "1" in ex.lb_adv.text(),
           "**勾了附加內容，摘要跟著變**（收起來也看得到）", ex.lb_adv.text())
     ex.opts["evidence"].setChecked(False)
     ex.set_advanced(True)
-    check(not ex.adv.isHidden() and ex.lb_adv.isHidden() and "收起" in ex.btn_adv.text(),
-          "展開之後摘要收起、按鈕改寫「收起」", ex.btn_adv.text())
+    check(not ex.adv.isHidden() and ex.lb_adv.isHidden(),
+          "展開之後摘要收起（箭頭換成向下）")
     md = ex.fmt["urd"]["md"]
     md.setChecked(False)
     check(not ex.lb_handoff.isHidden(), "沒勾 MD 時，交接註記底下講為什麼是灰的")
@@ -1500,7 +1517,14 @@ def test_feedback_code(win, project, app):
         w_export._open_external = orig_open
     check(app.clipboard().text() == code, "按下複製鈕，剪貼簿裡就是那一行",
           app.clipboard().text())
-    check(code in win.tab_export.status.text(), "複製了什麼照實印在畫面上")
+    # 2026-10-14 使用者要求：不直接顯示整串，改成「回饋代碼已複製　查看詳情」。
+    # 使用者仍然看得到自己要貼的是什麼 —— 在「查看詳情」與 tooltip 裡。
+    st = win.tab_export.status
+    check(code not in st.text() and "已複製" in st.text(),
+          "畫面上不印整串代碼，只說已複製", st.text())
+    check(st.detail() == code and not st.btn_detail.isHidden()
+          and st.btn_detail.receivers(st.btn_detail.clicked) > 0,
+          "「查看詳情」看得到複製了什麼（使用者有權在貼之前看到內容）")
 
     # 負向控制：情境判斷退化成「永遠是 S1」時，只有參考資料那一組要叫。
     orig = feedback.scenario_codes

@@ -1255,6 +1255,14 @@ CHECKS = [
     ("ui/app.py", "asked_changed.connect(self._on_doc_changed)", "標記已問算未存的變更"),
     ("core/project.py", "asked: List[str] = field(default_factory=list)", "專案檔存已問的題目"),
     ("tools/uitest_analysis.py", "def test_workbench", "有工具在守工作台"),
+    # --- 2026-10-14：Export 左欄改成「匯出設定」三段面板 ---
+    ("ui/w_export.py", "def _step_head", "左欄分成 ① 選擇文件 ② 設定格式 ③ 匯出摘要"),
+    ("ui/w_export.py", "def _build_advanced", "進階選項在第 ② 段、不在文件卡片裡"),
+    ("ui/w_export.py", "def _refresh_summary", "匯出鈕上方有匯出摘要"),
+    ("ui/w_export.py", "tr(\"複核狀態：%d/%d 已確認\")", "複核狀態是一行短狀態"),
+    ("ui/w_export.py", "def set_detail", "長的東西收進「查看詳情」"),
+    ("ui/w_export.py", "self.status.set_detail(tr(\"回饋代碼已複製\")", "回饋代碼不印整串"),
+    ("ui/widgets/common.py", "def chevron_qicon", "收合箭頭是畫的"),
 ]
 
 
