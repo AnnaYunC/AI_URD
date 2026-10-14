@@ -50,16 +50,20 @@ from typing import List, Optional
 from core import i18n
 from core.i18n import tr
 from PyQt5.QtCore import QPoint, Qt, QTimer, pyqtSignal
-from PyQt5.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout,
-                             QLabel, QPushButton, QScrollArea, QStyle, QVBoxLayout, QWidget)
+from PyQt5.QtGui import QColor, QPainter
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QGridLayout,
+                             QHBoxLayout, QLabel, QPushButton, QScrollArea, QStyle,
+                             QVBoxLayout, QWidget)
 
 from core.schema import (FIELD_SPEC_BY_KEY, LOCAL_SUBSCORES, QUALITY_SUBSCORES,
-                         SECTION_BY_KEY, URDDocument)
+                         SECTION_BY_KEY, SECTIONS, ST_CONFIRMED, ST_EDITED, StrategyItem,
+                         URDDocument)
 from export.render import outline_gaps
 from . import theme as T
-from .widgets.common import (EmptyState, Expandable, MiniBar, NumberBadge, Pill, ScoreRing,
-                             StatusIcon, card, hline, body_text, label, link_button,
-                             number_qicon, reading_column, spacer, toast)
+from .widgets.common import (ClampedLabel, ClickableFrame, EmptyState, Expandable, MiniBar,
+                             NumberBadge, Pill, ScoreRing, StatusIcon, card, hline, body_text,
+                             label, link_button, number_qicon, reading_column, spacer,
+                             status_qicon, toast)
 
 # 「優先處理的缺口」最多列幾則。三則是一眼看得完的量；全部列出來就變成第 2 節
 # 的重複，使用者分不出兩區的差別。
@@ -240,76 +244,189 @@ def _framed(name: str, bg: str = "", border: str = "", radius: int = 0) -> QFram
     return f
 
 
-class _QuestionRow(QFrame):
-    """追問清單的一題：狀態圖示｜題目＋補充｜狀態｜複製、標記已問。
+def _section_key(section: str) -> str:
+    """AI 回的 section 可能是 key 也可能是顯示標題，一律換成 key。"""
+    s = str(section or "").strip()
+    if s in SECTION_BY_KEY:
+        return s
+    return next((sp.key for sp in SECTIONS if sp.title == s), "")
 
-    **標記已問時就地改這一列，不重建清單**：按鈕是在自己的 clicked 裡被按的，
-    重建會把它砍掉（鐵則 14）。
+
+def _equal_height(btn: QPushButton, ref: QPushButton):
+    """同一列的文字按鈕跟外框按鈕等高（`uitest_editing` 的按鈕列檢查）。
+    用 QSS 的 min-height（會進到 sizeHint），不是 setFixedHeight（不會）。"""
+    base = ref.sizeHint().height() - T.sp(14)
+    btn.setStyleSheet("QPushButton#Link { min-height: %dpx; }" % base)
+    delta = ref.sizeHint().height() - btn.sizeHint().height()
+    if delta:
+        btn.setStyleSheet("QPushButton#Link { min-height: %dpx; }" % (base + delta))
+
+
+class _Bar(QWidget):
+    """一條細進度條：已完成的部分主色，其餘淡灰。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._done, self._total = 0, 0
+        self.setFixedHeight(T.sp(8))
+
+    def set_value(self, done: int, total: int):
+        self._done, self._total = done, total
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        r = self.rect()
+        rad = r.height() / 2.0
+        p.setBrush(QColor(T.GREY_SOFT))
+        p.drawRoundedRect(r, rad, rad)
+        if self._total:
+            w = int(r.width() * min(1.0, self._done / float(self._total)))
+            if w:
+                p.setBrush(QColor(T.PRIMARY))
+                p.drawRoundedRect(0, 0, max(w, r.height()), r.height(), rad, rad)
+        p.end()
+
+
+class _AspectChart(QFrame):
+    """追問清單的總覽圖：整體已問幾題，以及每個面向各幾題、問了幾題。
+
+    **這張圖回答的是「下一場會議要花時間在哪裡」**（2026-10-14 使用者問：
+    這一段字太多看不到重點）。一眼看得出哪個面向的題目最多、哪個還沒開始問；
+    點一列就捲到那一組。數字全是本地數的。
     """
 
-    def __init__(self, key: str, question: str, notes: List[str], pills, asked: bool,
-                 on_toggle, on_copy):
+    def __init__(self, on_jump, parent=None):
+        super().__init__(parent)
+        self.setObjectName("AspChart")
+        self.setStyleSheet(
+            "QFrame#AspChart { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QFrame#AspChart QLabel { background: transparent; border: none; }"
+            % (T.SURFACE, T.BORDER, T.R_CARD))
+        self._on_jump = on_jump
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
+        self._lay.setSpacing(T.S2)
+        top = QHBoxLayout(); top.setSpacing(T.S3)
+        self.lb_total = QLabel("")
+        self.lb_total.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
+                                    % (T.FS_MD, T.TEXT))
+        top.addWidget(self.lb_total)
+        self.bar_total = _Bar()
+        top.addWidget(self.bar_total, 1, Qt.AlignVCenter)
+        self._lay.addLayout(top)
+        self._grid = QGridLayout()
+        self._grid.setHorizontalSpacing(T.S3)
+        self._grid.setVerticalSpacing(T.S1)
+        self._grid.setColumnStretch(1, 1)
+        self._lay.addLayout(self._grid)
+        self._rows = {}
+
+    def set_data(self, groups):
+        """groups：[(aspect_key, 名稱, 已問, 總數)]。"""
+        while self._grid.count():
+            it = self._grid.takeAt(0)
+            if it.widget():
+                it.widget().setParent(None)
+        self._rows = {}
+        for i, (key, name, done, total) in enumerate(groups):
+            nm = ClickableFrame()
+            nl = QHBoxLayout(nm); nl.setContentsMargins(0, 0, 0, 0)
+            lb = QLabel(name)
+            lb.setStyleSheet("color:%s; font-size:%dpx;" % (T.PRIMARY, T.FS_SM))
+            nl.addWidget(lb)
+            nm.setCursor(Qt.PointingHandCursor)
+            nm.setToolTip(tr("捲到這一組"))
+            nm.clicked.connect(lambda k=key: self._on_jump(k))
+            bar = _Bar()
+            bar.set_value(done, total)
+            cnt = QLabel("%d / %d" % (done, total))
+            cnt.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
+            self._grid.addWidget(nm, i, 0)
+            self._grid.addWidget(bar, i, 1, Qt.AlignVCenter)
+            self._grid.addWidget(cnt, i, 2, Qt.AlignRight)
+            self._rows[key] = (bar, cnt, total)
+        done = sum(g[2] for g in groups)
+        total = sum(g[3] for g in groups)
+        self.lb_total.setText(tr("已問 %d / %d 題") % (done, total))
+        self.bar_total.set_value(done, total)
+
+
+class _QuestionRow(QFrame):
+    """追問清單的一題，**checklist 的形狀**（2026-10-14 第二輪）：
+
+        [☐]  [未問] [AI 建議]                                   複製
+             題目本身（不截斷，那是要拿去問人的那一句）
+             補進 Requirement Detail · 一行理由（全文在 tooltip）
+
+    勾選框就是「已問」—— 這一次它真的有作用（以前那個預設打勾、按了沒反應
+    的勾選框才是問題，2026-10-14 第一輪拿掉的是它）。狀態 chip 緊貼在題目
+    上方，不放在右邊遠處。**勾的時候就地改這一列，不重建清單**（鐵則 14）。
+    """
+
+    def __init__(self, key: str, question: str, meta: str, pills, asked: bool,
+                 on_toggle, on_copy, on_remove=None):
         super().__init__()
         self.key = key
         self.question = question
         self.setObjectName("QRow")
         self.setStyleSheet(
             "QFrame#QRow { background:%s; border:1px solid %s; border-radius:%dpx; }"
-            "QFrame#QRow QLabel { background: transparent; border: none; }"
+            "QFrame#QRow QLabel, QFrame#QRow QCheckBox { background: transparent; border: none; }"
             % (T.SURFACE, T.BORDER, T.R_INPUT))
         l = QHBoxLayout(self)
-        l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
+        l.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
         l.setSpacing(T.S3)
-        # **題目是問號，不是勾選框。** 以前這裡是一個預設打勾、按了也沒有
-        # 任何作用的 QCheckBox（2026-10-14 UI/UX 審查）。已問之後換成勾。
-        self.icon = StatusIcon("question")
-        l.addWidget(self.icon, 0, Qt.AlignTop)
+        self.btn_ask = QCheckBox()
+        self.btn_ask.setToolTip(tr("問過了就勾起來（存在專案檔裡）"))
+        self.btn_ask.setCursor(Qt.PointingHandCursor)
+        self.btn_ask.clicked.connect(lambda _c=False: on_toggle(self))
+        l.addWidget(self.btn_ask, 0, Qt.AlignTop)
         col = QVBoxLayout(); col.setSpacing(2)
-        if pills:
-            pr = QHBoxLayout(); pr.setSpacing(T.S1)
-            for p in pills:
-                pr.addWidget(p)
-            pr.addStretch(1)
-            col.addLayout(pr)
-        q = QLabel(question); q.setWordWrap(True)
-        q.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        q.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_MD))
-        col.addWidget(q)
-        for n in notes:
-            if not n:
-                continue
-            r = QLabel(n); r.setWordWrap(True)
-            r.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
-            col.addWidget(r)
+        chips = QHBoxLayout(); chips.setSpacing(T.S1)
+        self.chip_holder = QHBoxLayout(); self.chip_holder.setSpacing(0)
+        chips.addLayout(self.chip_holder)
+        for p in pills:
+            chips.addWidget(p)
+        chips.addStretch(1)
+        col.addLayout(chips)
+        self.lb_q = QLabel(question); self.lb_q.setWordWrap(True)
+        self.lb_q.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        col.addWidget(self.lb_q)
+        if meta:
+            m = ClampedLabel(meta, 1)
+            m.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
+            col.addWidget(m)
         l.addLayout(col, 1)
-        side = QVBoxLayout(); side.setSpacing(T.S1)
-        self.pill_holder = QHBoxLayout()
-        side.addLayout(self.pill_holder)
         acts = QHBoxLayout(); acts.setSpacing(0)
-        cp = link_button(tr("複製問題"))
+        cp = link_button(tr("複製"), tr("複製這一題"))
         cp.clicked.connect(lambda _c=False: on_copy(question, cp))
         acts.addWidget(cp)
-        self.btn_ask = link_button("")
-        self.btn_ask.clicked.connect(lambda _c=False: on_toggle(self))
-        acts.addWidget(self.btn_ask)
-        side.addLayout(acts)
-        side.addStretch(1)
-        l.addLayout(side, 0)
-        self._pill = None
+        if on_remove is not None:
+            rm = link_button(tr("移除"), tr("從追問清單移除這一題（它是從修正建議加進來的）"))
+            rm.clicked.connect(lambda _c=False: on_remove(self))
+            acts.addWidget(rm)
+        l.addLayout(acts, 0)
+        l.setAlignment(acts, Qt.AlignTop)
+        self._chip = None
         self.set_asked(asked)
 
     def set_asked(self, asked: bool):
         self.asked = asked
-        self.icon.set_kind("done" if asked else "question",
-                           T.PRIMARY if asked else "")
-        if self._pill is not None:
-            self.pill_holder.removeWidget(self._pill)
-            self._pill.setParent(None)
-        self._pill = (Pill(tr("已問"), T.PRIMARY, T.PRIMARY_SOFT) if asked
+        self.btn_ask.blockSignals(True)
+        self.btn_ask.setChecked(asked)
+        self.btn_ask.blockSignals(False)
+        if self._chip is not None:
+            self.chip_holder.removeWidget(self._chip)
+            self._chip.setParent(None)
+        self._chip = (Pill(tr("已問"), T.GREEN, T.GREEN_SOFT) if asked
                       else Pill(tr("未問"), T.TEXT_2, T.GREY_SOFT, bold=False))
-        self.pill_holder.addWidget(self._pill, 0, Qt.AlignRight)
-        # 按鈕文字寫按下去會發生什麼（§6.5a）。
-        self.btn_ask.setText(tr("取消已問") if asked else tr("標記已問"))
+        self.chip_holder.addWidget(self._chip)
+        # 問過的題目退一階：不再搶眼，但仍然讀得到。
+        self.lb_q.setStyleSheet("color:%s; font-size:%dpx;"
+                                % (T.TEXT_3 if asked else T.TEXT, T.FS_MD))
 
 
 class AnalysisTab(QWidget):
@@ -328,6 +445,11 @@ class AnalysisTab(QWidget):
         self._first_fix = None       # 「從第一個問題開始修正」要跳去的建議
         self._asked: List[str] = []  # 跟 Project.asked 是同一個 list（就地改）
         self._rows: List[_QuestionRow] = []
+        self._visited = set()        # 看過的節（閱讀型的步驟靠它算「已完成」）
+        self._sug_chips = []         # [(建議, 「已處理」chip)]，URD 一改就重算
+        self._add_btns = {}          # 建議標題 -> 「加入追問清單」鈕
+        self._group_heads = {}       # 面向 key -> 那一組的標題（總覽圖點了捲過去）
+        self._ranked = []
         self._build()
 
     # ------------------------------------------------------------------
@@ -398,12 +520,20 @@ class AnalysisTab(QWidget):
         for i, (key, title, desc) in enumerate(QUALITY_SUBSCORES):
             # 子項說明與 ⓘ 的內容都是介面文字，跟著介面語系走。**ⓘ 尤其不能漏**
             # —— 它是四個裸數字唯一的解釋（2026-09-17 回報）。
-            bar = MiniBar(_subscore_name(key), tr(desc))
-            bar.set_help(tr(SUBSCORE_HELP.get(key, desc)))
+            # 分數底下只留「誰算的」一行；一句話說明併進評分依據，按 ⓘ 或
+            # 「查看評分依據」才展開（2026-10-14 第二輪：分數卡片的字太多）。
+            bar = MiniBar(_subscore_name(key))
+            bar.set_help(tr(desc) + chr(10) + chr(10) + tr(SUBSCORE_HELP.get(key, desc)))
+            bar.lb.setToolTip(tr(desc))
             self.bars[key] = bar
             grid.addWidget(bar, i // 2, i % 2)
         grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
-        row.addLayout(grid, 1)
+        rcol = QVBoxLayout(); rcol.setSpacing(T.S2)
+        rcol.addLayout(grid)
+        self.btn_basis = link_button(tr("查看評分依據"), tr("四項各自在評什麼、怎麼扣分"))
+        self.btn_basis.clicked.connect(self._toggle_basis)
+        rcol.addWidget(self.btn_basis, 0, Qt.AlignLeft)
+        row.addLayout(rcol, 1)
         sl.addLayout(row)
         sl.addWidget(hline())
         sl.addWidget(_caption(tr("AI 結論摘要")))
@@ -427,6 +557,9 @@ class AnalysisTab(QWidget):
         il = QVBoxLayout(self.issues_wrap)
         il.setContentsMargins(0, 0, 0, 0)
         il.setSpacing(T.S1)
+        # 先一行摘要（High 2 · Medium 2 · Low 1 · 已處理 1/5），再列最嚴重的幾則。
+        self.sev_row = QHBoxLayout(); self.sev_row.setSpacing(T.S1)
+        il.addLayout(self.sev_row)
         self.issues_holder = QVBoxLayout()
         self.issues_holder.setSpacing(T.S1)
         il.addLayout(self.issues_holder)
@@ -469,6 +602,8 @@ class AnalysisTab(QWidget):
         btn.clicked.connect(self.export_strategy.emit)
         _w, sl3, self.lb_outline_sub = self._section(
             lay, "questions", tr("3. 下次訪談追問清單"), "", right=btn, narrow=True)
+        self.chart = _AspectChart(self._jump_group)
+        sl3.addWidget(self.chart)
         self.outline_holder = QVBoxLayout()
         self.outline_holder.setSpacing(T.S2)
         sl3.addLayout(self.outline_holder)
@@ -614,15 +749,39 @@ class AnalysisTab(QWidget):
         self._paint_nav()
         return bar
 
+    def nav_state(self, key: str) -> str:
+        """done / current / todo。
+
+        **「已完成」要是真的做完了，不是捲過去了**：
+        ① 審查總覽、④ 可能解法是閱讀 —— 看過就算；
+        ② 優先修正：每一則建議指到的欄位都改過或確認過（`_handled`）；
+        ③ 追問清單：每一題都勾了已問。
+        """
+        if key in self._nav and self._nav[key].isChecked():
+            return "current"
+        if key in ("overview", "solution"):
+            return "done" if key in self._visited else "todo"
+        if key == "fixes":
+            ranked = self._ranked
+            return "done" if ranked and all(self._handled(s) for s in ranked) else "todo"
+        if key == "questions":
+            return "done" if self._rows and all(r.asked for r in self._rows) else "todo"
+        return "todo"
+
     def _paint_nav(self, *_a):
-        """序號圖示跟著狀態換色：目前那一步是主色底上的白圈，其他是灰圈。"""
+        """目前那一步：主色實心＋白圈序號；已完成：綠勾；待處理：灰圈序號。"""
         sz = T.sp(18)
-        for b in self._nav.values():
+        tips = {"done": tr("已完成"), "current": tr("目前"), "todo": tr("待處理")}
+        for key, b in self._nav.items():
             n = b.property("step")
-            if b.isChecked():
+            st = self.nav_state(key)
+            if st == "current":
                 b.setIcon(number_qicon(n, T.PRIMARY, "#FFFFFF", sz))
+            elif st == "done":
+                b.setIcon(status_qicon("done", T.GREEN, sz))
             else:
                 b.setIcon(number_qicon(n, "#FFFFFF", T.TEXT_3, sz))
+            b.setToolTip(tips[st])
 
     def _section_top(self, wrap) -> int:
         return wrap.mapTo(self._holder, QPoint(0, 0)).y()
@@ -658,8 +817,12 @@ class AnalysisTab(QWidget):
         for k, w in self._sections:
             self._nav[k].setVisible(not w.isHidden())
         cur = self.current_section()
+        if cur:
+            self._visited.add(cur)
         if cur and not self._nav[cur].isChecked():
             self._nav[cur].setChecked(True)
+        else:
+            self._paint_nav()
 
     def _jump_first(self):
         s = self._first_fix
@@ -701,6 +864,9 @@ class AnalysisTab(QWidget):
         self.summary_holder.addWidget(_summary(a.summary or tr("尚無評語。"), 2))
 
         ranked = sorted(a.suggestions, key=lambda x: SEV_ORDER.get(x.severity, 3))
+        self._ranked = ranked
+        self._sug_chips = []
+        self._add_btns = {}
         self._fill_banner(a.total, a.suggestions)
         self._first_fix = next((s for s in ranked if s.target_section), None)
         self._fill_issues(ranked[:TOP_ISSUES])
@@ -716,12 +882,55 @@ class AnalysisTab(QWidget):
 
         self._fill_outline(doc)
         self._fill_solution(solution)
+        self.refresh_progress()
         # 節的可見性剛變過，等版面排好再量（同一輪量到的是舊位置）。
         self._nav_timer.start()
 
+    # -- 進度（URD 一改就重算，`MainWindow._on_doc_changed` 呼叫）------------
+    def _handled(self, s) -> bool:
+        """這則建議指到的地方，**人已經處理過了嗎**：那一欄改過或標為已確認。
+        指到整個章節的話，那一節的每一欄都要處理過；需求章節看每一條需求。
+        純本地判斷 —— 不問 AI「這樣算不算修好了」。"""
+        doc = self.doc
+        if doc is None:
+            return False
+        done = (ST_EDITED, ST_CONFIRMED)
+        fk = str(s.target_field or "").strip()
+        if fk in doc.fields:
+            return doc.fields[fk].status in done
+        sk = _section_key(s.target_section)
+        if sk in ("req_list", "req_detail"):
+            return bool(doc.requirements) and all(r.status in done for r in doc.requirements)
+        spec = SECTION_BY_KEY.get(sk)
+        if spec is None or not spec.fields:
+            return False
+        fs = [doc.fields.get(f.key) for f in spec.fields if doc.fields.get(f.key) is not None]
+        return bool(fs) and all(f.status in done for f in fs)
+
+    def refresh_progress(self):
+        """「已處理」chip、第 1 步的處理進度、導覽的完成狀態。"""
+        for s, chip in self._sug_chips:
+            try:
+                chip.setVisible(self._handled(s))
+            except RuntimeError:                  # 卡片已經被重建掉了
+                pass
+        ranked = self._ranked
+        n_done = sum(1 for s in ranked if self._handled(s))
+        if hasattr(self, "lb_handled"):
+            try:
+                self.lb_handled.setText(tr("已處理 %d / %d") % (n_done, len(ranked)))
+            except RuntimeError:
+                pass
+        self.badge1.set_state("done" if ranked and n_done == len(ranked) or not ranked
+                              else "active")
+        self._paint_nav()
+
     def _fill_banner(self, total: int, sugs):
         kind = status_kind(total, sugs)
-        fg, bg, icon = {"high": (T.RED, T.RED_SOFT, "warn"),
+        # **有 High 也是橘色 warning，不是紅色。** 這一頁沒有任何東西會擋住你
+        # 匯出或提交 —— 紅色留給真正的錯誤（2026-10-14 UI/UX 建議）。
+        # High 的分別在邊框更深一階。
+        fg, bg, icon = {"high": (T.AMBER_ACCENT, T.AMBER_SOFT, "warn"),
                         "warn": (T.AMBER, T.AMBER_SOFT, "warn"),
                         "ok": (T.GREEN, T.GREEN_SOFT, "done")}[kind]
         self.banner_kind = kind
@@ -748,6 +957,16 @@ class AnalysisTab(QWidget):
         else:
             self.lb_step1.setText(tr("沒有需要先修的問題"))
         self.badge1.set_state("done" if not ranked else "active")
+        self._clear(self.sev_row)
+        for sev in ("high", "medium", "low"):
+            n = sum(1 for s in ranked if s.severity == sev)
+            if n:
+                fg, bg, txt = T.SEVERITY_COLORS.get(sev, T.SEVERITY_COLORS["low"])
+                self.sev_row.addWidget(Pill("%s %d" % (txt, n), fg, bg))
+        self.lb_handled = label("", "Faint")
+        self.lb_handled.setToolTip(tr("建議指到的欄位改過或標為已確認，就算處理過"))
+        self.sev_row.addWidget(self.lb_handled)
+        self.sev_row.addStretch(1)
         self.btn_fix_first.setText(
             tr("從第一個 High 問題開始修正") if n_high else tr("從第一個問題開始修正"))
         self.btn_fix_first.setVisible(bool(ranked))
@@ -851,16 +1070,19 @@ class AnalysisTab(QWidget):
         if sp.triage:
             self.sol_holder.addWidget(self._triage_card(sp, sc, lang))
 
-        for title, items in (
-                (tr("建議的做法"), sp.approach),
-                (tr("業界常見的做法"), sp.practices),
-                (tr("適合交給 AI 的部分"), sp.ai_opportunities),
-                (tr("相關的公司環境限制"), sp.constraints)):
-            if not items:
-                continue
-            self.sol_holder.addWidget(self._sub_header(title))
-            for it in items:
-                self.sol_holder.addWidget(self._bullet(it))
+        # **只讀的內容不要一點一個框**（2026-10-14 使用者：使用者只瀏覽、不編輯）。
+        # 「建議的做法」與「業界參考」放同一張卡片、分兩小節 —— 不合併成一張清單：
+        # 一個是我們建議的、一個是別人怎麼做，混在一起就分不出哪一句有多少分量。
+        if sp.approach or sp.practices:
+            self.sol_holder.addWidget(self._list_card(
+                tr("做法"),
+                [(tr("建議的做法"), sp.approach, True),
+                 (tr("業界參考"), sp.practices, False)]))
+        if sp.ai_opportunities:
+            self.sol_holder.addWidget(self._ai_card(sp.ai_opportunities, lang))
+        if sp.constraints:
+            self.sol_holder.addWidget(self._list_card(
+                tr("相關的公司環境限制"), [("", sp.constraints, False)]))
 
     def _triage_card(self, sp, sc, lang) -> QWidget:
         """數位方案分流的四題。**路線是程式照順序決定的**（`core/solution.decide`），
@@ -924,12 +1146,80 @@ class AnalysisTab(QWidget):
         return f
 
     @staticmethod
-    def _bullet(text: str) -> QWidget:
-        f = _framed("SolRow", T.SURFACE, T.BORDER, T.R_INPUT)
+    def _list_card(title: str, groups) -> QWidget:
+        """一張卡片、幾個小節；每一點是一行字（編號或圓點），不是一個框。"""
+        f = _framed("SolList", T.SURFACE, T.BORDER, T.R_CARD)
         l = QVBoxLayout(f)
-        l.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
-        l.setSpacing(0)
-        l.addWidget(_summary(text, 2))
+        l.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
+        l.setSpacing(T.S2)
+        l.addWidget(_caption(title))
+        first = True
+        for sub, items, numbered in groups:
+            if not items:
+                continue
+            if sub:
+                if not first:
+                    l.addWidget(hline())
+                st = QLabel(sub)
+                st.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;"
+                                 % (T.TEXT, T.FS_SM))
+                l.addWidget(st)
+            first = False
+            for i, it in enumerate(items, 1):
+                row = QHBoxLayout(); row.setSpacing(T.S2)
+                if numbered:
+                    n = QLabel("%d." % i)
+                    n.setFixedWidth(T.sp(18))
+                    n.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;"
+                                    % (T.PRIMARY, T.FS_MD))
+                    row.addWidget(n, 0, Qt.AlignTop)
+                else:
+                    row.addWidget(StatusIcon("dot", T.TEXT_3, size=T.sp(18)), 0, Qt.AlignTop)
+                t = QLabel(it)
+                t.setWordWrap(True)
+                t.setMaximumWidth(T.READ_MAX)
+                t.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_MD))
+                # 文字有行寬上限：不加尾端的 stretch 的話，多出來的寬度會被平分到
+                # 編號兩側，編號就漂到中間去了（截圖抓到）。
+                row.addWidget(t, 0)
+                row.addStretch(1)
+                l.addLayout(row)
+        return f
+
+    @staticmethod
+    def _ai_card(items, lang) -> QWidget:
+        """導入 AI 可能性：每一段一個「高／中／低」chip ＋ 哪一段 ＋ 一句原因。"""
+        from core import solution as sol
+        f = _framed("SolAi", T.SURFACE, T.BORDER, T.R_CARD)
+        l = QVBoxLayout(f)
+        l.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
+        l.setSpacing(T.S2)
+        l.addWidget(_caption(tr("導入 AI 可能性")))
+        colors = {"high": (T.GREEN, T.GREEN_SOFT), "medium": (T.AMBER, T.AMBER_SOFT),
+                  "low": (T.TEXT_2, T.GREY_SOFT)}
+        en = str(lang or "").lower().startswith("en")
+        order = {"high": 0, "medium": 1, "low": 2, "": 3}
+        for it in sorted(items, key=lambda x: order.get(x.get("level", ""), 3)):
+            row = QHBoxLayout(); row.setSpacing(T.S2)
+            lv = it.get("level", "")
+            if lv in colors:
+                fg, bg = colors[lv]
+                pill = Pill(sol.AI_LEVEL_LABEL[lv][1 if en else 0], fg, bg)
+                pill.setFixedWidth(T.sp(56) if en else T.sp(32))
+                row.addWidget(pill, 0, Qt.AlignTop)
+            col = QVBoxLayout(); col.setSpacing(1)
+            p = QLabel(it.get("part", ""))
+            p.setWordWrap(True)
+            p.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;" % (T.TEXT, T.FS_MD))
+            col.addWidget(p)
+            if it.get("reason"):
+                r = QLabel(it["reason"])
+                r.setWordWrap(True)
+                r.setMaximumWidth(T.READ_MAX)
+                r.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
+                col.addWidget(r)
+            row.addLayout(col, 1)
+            l.addLayout(row)
         return f
 
     # -- 追問清單 --------------------------------------------------------
@@ -966,39 +1256,62 @@ class AnalysisTab(QWidget):
         # 面向名稱與說明是**我們自己的標籤**，不是 AI 產的內容，所以在畫面上
         # 跟著介面語系（匯出那一側跟著文件語言，見 `Scheme.label`）。
         ui_lang = i18n.current()
+        self._groups = []
+        self._group_heads = {}
         for a in sc.aspects:
             rows = buckets.get(a.key)
             if not rows:
                 continue
-            n = len(rows["gap"]) + len(rows["ai"])
-            hd = self._sub_header(tr("%s　·　%d 題") % (sc.label(a.key, ui_lang), n))
+            start = len(self._rows)
+            hd = self._sub_header(sc.label(a.key, ui_lang))
             hd.setToolTip(sc.hint(a.key, ui_lang))
+            self._group_heads[a.key] = hd
             self.outline_holder.addWidget(hd)
-            # 每一組講兩件事：問完會補齊哪幾欄（從這一組的題目本地收集，不是
-            # 寫死的說明）、該找誰問（`aspect_scheme.json` 的 `ask`，查表）。
+            # 一行：問完會補齊哪幾欄（本地收集）、該找誰問（查表）。
             meta = self._group_meta(rows, sc.ask(a.key, ui_lang))
             if meta:
-                m = label(meta, "Muted")
-                m.setWordWrap(True)
+                m = ClampedLabel(meta, 1)
+                m.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
                 self.outline_holder.addWidget(m)
             for g in rows["gap"]:
                 self.outline_holder.addWidget(self._gap_row(g))
             for st in rows["ai"]:
                 self.outline_holder.addWidget(self._strategy_row(st))
+            self._groups.append((a.key, sc.label(a.key, ui_lang), hd, start, len(self._rows)))
         self._fill_answered(doc)
         self._refresh_counts()
+
+    def _jump_group(self, key: str):
+        hd = self._group_heads.get(key)
+        if hd is not None:
+            self.scroll.verticalScrollBar().setValue(hd.mapTo(self._holder, QPoint(0, 0)).y()
+                                                     - T.S3)
 
     def _refresh_counts(self):
         n = len(self._rows)
         done = sum(1 for r in self._rows if r.asked)
+        n_user = sum(1 for st in self.doc.analysis.strategy
+                     if getattr(st, "origin", "") == "user") if self.doc else 0
         self.lb_outline_sub.setText(tr(
             "以下問題可用於下一次與需求單位／IT／廠商討論，補齊 URD 缺口。"
             "必問 %d 項　·　AI 建議追問 %d 題　·　已問 %d / %d。")
-            % (self._n_gaps, self._n_ai, done, n))
+            % (self._n_gaps, self._n_ai - n_user, done, n))
         self.lb_outline_sub.setVisible(True)
         self.lb_step2_sub.setText(tr("必問 %d 項、AI 建議 %d 題，已問 %d 題。")
-                                  % (self._n_gaps, self._n_ai, done))
+                                  % (self._n_gaps, self._n_ai - n_user, done))
         self.badge2.set_state("done" if n and done == n else "active")
+        groups = []
+        for key, name, hd, a, b in getattr(self, "_groups", []):
+            rows = self._rows[a:b]
+            d = sum(1 for r in rows if r.asked)
+            groups.append((key, name, d, len(rows)))
+            try:
+                hd.setText(tr("%s　·　已問 %d / %d") % (name, d, len(rows)))
+            except RuntimeError:
+                pass
+        self.chart.set_data(groups)
+        self.chart.setVisible(bool(groups))
+        self._paint_nav()
 
     @staticmethod
     def _group_meta(rows, ask: str) -> str:
@@ -1023,20 +1336,83 @@ class AnalysisTab(QWidget):
         if g["kind"] == "unconfirmed":
             pills.append(Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT))
         key = question_key("gap", g["section"], g["field"])
-        return self._add_row(key, "%s — %s" % (g["field"], g["section"]), [g["why"]], pills)
+        return self._add_row(key, "%s — %s" % (g["field"], g["section"]), g["why"], pills)
 
     def _strategy_row(self, s) -> QWidget:
-        notes = [s.rationale]
+        user = getattr(s, "origin", "") == "user"
+        parts = []
         if s.section:
-            notes.append(tr("答案補進：%s") % _section_title(s.section))
-        return self._add_row(question_key("ai", s.question), s.question, notes,
-                             [Pill(tr("AI 建議"), T.PRIMARY, T.PRIMARY_SOFT, bold=False)])
+            parts.append(tr("補進 %s") % _section_title(s.section))
+        if s.rationale:
+            parts.append(s.rationale)
+        pill = (Pill(tr("補問"), T.INDIGO, T.INDIGO_SOFT, bold=False) if user
+                else Pill(tr("AI 建議"), T.PRIMARY, T.PRIMARY_SOFT, bold=False))
+        if user:
+            pill.setToolTip(tr("你從修正建議加進來的題目，不是 AI 建議的"))
+        return self._add_row(question_key("ai", s.question), s.question,
+                             "　·　".join(parts), [pill],
+                             on_remove=(lambda row, st=s: self._remove_user_q(st))
+                             if user else None)
 
-    def _add_row(self, key, question, notes, pills) -> QWidget:
-        r = _QuestionRow(key, question, notes, pills, key in self._asked,
-                         self._toggle_asked, self._copy)
+    def _add_row(self, key, question, meta, pills, on_remove=None) -> QWidget:
+        r = _QuestionRow(key, question, meta, pills, key in self._asked,
+                         self._toggle_asked, self._copy, on_remove)
         self._rows.append(r)
         return r
+
+    # -- 加入追問清單 -----------------------------------------------------
+    def _user_q(self, s):
+        if self.doc is None:
+            return None
+        return next((st for st in self.doc.analysis.strategy
+                     if getattr(st, "origin", "") == "user" and st.question == s.title), None)
+
+    def _toggle_followup(self, s):
+        """把一則修正建議加進／移出追問清單（2026-10-14 UI/UX 建議）。
+
+        加進去的是一題**標成「補問」**的題目（`StrategyItem.origin = "user"`）：
+        畫面上與匯出的追問表裡都分得出它是人加的、不是 AI 建議的。
+        **重建的是追問清單，不是這張卡片**：按鈕是在卡片自己的 clicked 裡被按的
+        （鐵則 14）。
+        """
+        if self.doc is None:
+            return
+        cur = self._user_q(s)
+        if cur is not None:
+            self.doc.analysis.strategy.remove(cur)
+        else:
+            from core import aspect as asp
+            self.doc.analysis.strategy.append(StrategyItem(
+                section=_section_key(s.target_section) or str(s.target_section or ""),
+                aspect=asp.of_field(str(s.target_field or ""), str(s.target_section or "")),
+                question=s.title,
+                rationale=getattr(s, "remedy", "") or s.detail,
+                origin="user"))
+        self._sync_add_btn(s)
+        self._fill_outline(self.doc)
+        self.asked_changed.emit()
+        toast(self, tr("已加入追問清單") if cur is None else tr("已從追問清單移除"))
+
+    def _remove_user_q(self, st):
+        if self.doc is not None and st in self.doc.analysis.strategy:
+            self.doc.analysis.strategy.remove(st)
+            s = next((x for x in self._ranked if x.title == st.question), None)
+            if s is not None:
+                self._sync_add_btn(s)
+            # 「移除」是在那一列自己的 clicked 裡被按的 —— 延到下一輪再重建清單。
+            QTimer.singleShot(0, lambda: self._fill_outline(self.doc)
+                              if self.doc is not None else None)
+            self.asked_changed.emit()
+
+    def _sync_add_btn(self, s):
+        b = self._add_btns.get(s.title)
+        if b is None:
+            return
+        try:
+            b.setText(tr("從追問清單移除") if self._user_q(s) is not None
+                      else tr("加入追問清單"))
+        except RuntimeError:
+            pass
 
     def _toggle_asked(self, row: "_QuestionRow"):
         """標記已問／取消。**就地改這一列**，不重建清單（鐵則 14）。"""
@@ -1048,6 +1424,14 @@ class AnalysisTab(QWidget):
         row.set_asked(not row.asked)
         self._refresh_counts()
         self.asked_changed.emit()
+
+    def _toggle_basis(self):
+        """一次展開／收起四項的評分依據。"""
+        show = not any(b.help_visible() for b in self.bars.values())
+        for b in self.bars.values():
+            if b.help_visible() != show:
+                b._toggle_help()
+        self.btn_basis.setText(tr("收起評分依據") if show else tr("查看評分依據"))
 
     def _fill_answered(self, doc: URDDocument):
         """回填的追問表：**每一題的狀態都是本地算的**（2026-10-14 使用者選擇）。
@@ -1159,24 +1543,53 @@ class AnalysisTab(QWidget):
             pl.setToolTip(SUBSCORE_TITLE[s.target_subscore])
             badges.addWidget(pl)
         badges.addStretch(1)
+        # 「已處理」：建議指到的欄位改過或確認過（本地判斷，`_handled`）。
+        done = Pill(tr("已處理"), T.GREEN, T.GREEN_SOFT)
+        done.setToolTip(tr("這則建議指到的欄位已經改過或標為已確認"))
+        done.setVisible(self._handled(s))
+        badges.addWidget(done)
+        self._sug_chips.append((s, done))
         l.addLayout(badges)
         t = QLabel(s.title)
         t.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_LG, T.TEXT))
         t.setWordWrap(True)
         l.addWidget(t)
-        for cap, text, full in ((tr("問題說明"), s.detail, False),
-                                (tr("可能影響"), getattr(s, "impact", ""), False),
-                                (tr("建議寫入 URD"), getattr(s, "remedy", ""), True)):
+        # **標籤一欄、內容一欄**（定義清單），不是三段上下堆的文章：
+        # 掃視時眼睛沿著左欄往下走，就知道這張卡片有哪幾塊（2026-10-14 第二輪）。
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(T.S3)
+        grid.setVerticalSpacing(T.S2)
+        grid.setColumnStretch(1, 1)
+        r = 0
+        for cap, text, key in ((tr("問題說明"), s.detail, "detail"),
+                               (tr("可能影響"), getattr(s, "impact", ""), "impact"),
+                               (tr("建議寫入 URD"), getattr(s, "remedy", ""), "remedy")):
             if not text:
                 continue
-            l.addWidget(_caption(cap))
-            # 「建議寫入 URD」是要照著做的那一段，不截斷；其他先給摘要。
-            l.addWidget(_read(text) if full else _summary(text, 2))
+            lb = QLabel(cap)
+            lb.setFixedWidth(T.sp(96))
+            lb.setWordWrap(True)
+            lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
+                             % (T.FS_SM, T.PRIMARY if key == "remedy" else T.TEXT_2))
+            grid.addWidget(lb, r, 0, Qt.AlignTop)
+            if key == "remedy":
+                # 要照著做的那一段：淡藍底、不截斷。
+                box = _framed("Remedy", T.PRIMARY_SOFT, "", T.R_INPUT)
+                bl = QVBoxLayout(box)
+                bl.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
+                bl.addWidget(_read(text))
+                grid.addWidget(box, r, 1)
+            else:
+                grid.addWidget(_summary(text, 2), r, 1)
+            r += 1
+        l.addLayout(grid)
+        # 動作列：每張卡片同一組、同一個順序。主要動作「跳至」是外框按鈕，
+        # 其他兩個是文字按鈕 —— 層級一眼看得出來。
         acts = QHBoxLayout()
         acts.setSpacing(T.S2)
         acts.setContentsMargins(0, T.S1, 0, 0)
+        jump = None
         if s.target_section:
-            # 主要動作是外框按鈕，「複製建議」是文字按鈕 —— 層級看得出來。
             where = _target_name(s.target_section, s.target_field)
             jump = QPushButton(tr("跳至 %s") % where if where else tr("跳至該欄位"))
             jump.setObjectName("Secondary")
@@ -1185,17 +1598,17 @@ class AnalysisTab(QWidget):
             acts.addWidget(jump)
         cp = link_button(tr("複製建議"), tr("複製標題與建議補充，貼到訪談筆記或訊息裡"))
         cp.clicked.connect(lambda _c=False: self._copy(
-            "\n".join(x for x in (s.title, getattr(s, "remedy", "") or s.detail) if x), cp))
-        if s.target_section:
-            # 同一列的兩顆要等高，文字才對得齊（`uitest_editing` 的按鈕列檢查）。
-            # 用 QSS 的 min-height（會進到 sizeHint），不是 setFixedHeight（不會）。
-            cp.setStyleSheet("QPushButton#Link { min-height: %dpx; }"
-                             % (jump.sizeHint().height() - T.sp(14)))
-            delta = jump.sizeHint().height() - cp.sizeHint().height()
-            if delta:
-                cp.setStyleSheet("QPushButton#Link { min-height: %dpx; }"
-                                 % (jump.sizeHint().height() - T.sp(14) + delta))
+            chr(10).join(x for x in (s.title, getattr(s, "remedy", "") or s.detail) if x), cp))
+        add = link_button(tr("加入追問清單"),
+                          tr("把這一則變成下次訪談要問的題目（標成「補問」，會出現在匯出的追問表）"))
+        add.clicked.connect(lambda _c=False: self._toggle_followup(s))
+        self._add_btns[s.title] = add
+        self._sync_add_btn(s)
+        if jump is not None:
+            _equal_height(cp, jump)
+            _equal_height(add, jump)
         acts.addWidget(cp)
+        acts.addWidget(add)
         acts.addStretch(1)
         l.addLayout(acts)
         return f

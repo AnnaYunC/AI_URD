@@ -1391,6 +1391,15 @@ class PipelineWorker(QObject):
                                   "已全部丟棄（它只能引用 config/%s 裡的條目）"
                           % (len(invented), sol.CONSTRAINTS_FILE))
 
+        def _ai_items(raw):
+            out = []
+            for x in (raw if isinstance(raw, (list, tuple)) else [raw]):
+                it = sol.ai_item(x)
+                it["part"], it["reason"] = _clean(it["part"]), _clean(it["reason"])
+                if it["part"]:
+                    out.append(it)
+            return out[:sol.MAX_AI_IDEAS]
+
         sp = sol.SolutionPreview(
             route=route,
             triage=triage,
@@ -1400,7 +1409,7 @@ class PipelineWorker(QObject):
             secondary=secondary,
             approach=_texts(data.get("approach"), sol.MAX_APPROACH),
             practices=_texts(data.get("practices"), sol.MAX_PRACTICES),
-            ai_opportunities=_texts(data.get("ai_opportunities"), sol.MAX_AI_IDEAS),
+            ai_opportunities=_ai_items(data.get("ai_opportunities")),
             constraints=picked)
         if dirty[0]:
             self.log.emit("warn", "落地方式：模型在 %d 處寫了行號，已在本地清掉 —— "

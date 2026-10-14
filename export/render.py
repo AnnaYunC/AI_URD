@@ -609,7 +609,7 @@ def outline_questions(doc: URDDocument) -> List[dict]:
     """訪談大綱的**每一題**，依面向排好並掛上穩定編號 `Q-01`、`Q-02`…
 
     回傳 [{qid, aspect, kind, question, why, section, field_key}]，
-    kind ∈ gap（本地算出的必問）| ai（AI 建議追問）。
+    kind ∈ gap（本地算出的必問）| ai（AI 建議追問）| user（使用者從修正建議加入的補問）。
 
     **為什麼要編號**：編號是「問完之後把答案帶回來」唯一不需要 AI 的接法。
     追問表匯出時印 `Q-03`，使用者填完丟回來，`core/qa.py` 靠這個編號就知道
@@ -631,14 +631,15 @@ def outline_questions(doc: URDDocument) -> List[dict]:
         key = asp.normalize(getattr(st, "aspect", "") or "")
         if key == asp.OTHER and st.section:
             key = asp.of_field("", st.section)
-        by_aspect.setdefault(key, []).append(("ai", st))
+        by_aspect.setdefault(key, []).append(
+            ("user" if getattr(st, "origin", "") == "user" else "ai", st))
 
     out: List[dict] = []
     for a in sc.aspects:
         rows = by_aspect.get(a.key) or []
         # 同一個面向裡先列必問再列建議，與 `to_outline_markdown()` 一致。
         # 兩邊順序不同的話，畫面上的 Q-05 會對到追問表的另一題。
-        for kind in ("gap", "ai"):
+        for kind in ("gap", "ai", "user"):
             for k, item in rows:
                 if k != kind:
                     continue
@@ -655,7 +656,7 @@ def outline_questions(doc: URDDocument) -> List[dict]:
                     out.append({
                         "qid": "", "aspect": a.key,
                         "aspect_label": asp.scheme().label(a.key, doc.meta.output_lang),
-                        "kind": "ai",
+                        "kind": kind,
                         "question": item.question, "why": item.rationale or "",
                         "section": item.section or "", "field_key": "",
                         "gap_kind": ""})
@@ -680,9 +681,9 @@ def qa_sheet_groups(doc: URDDocument) -> List[tuple]:
     """
     groups: List[tuple] = []
     for q in outline_questions(doc):
-        target = (q["section"] if q["kind"] == "ai"
+        target = (q["section"] if q["kind"] != "gap"
                   else "%s（%s）" % (q["question"], q["section"]))
-        text = (q["question"] if q["kind"] == "ai"
+        text = (q["question"] if q["kind"] != "gap"
                 else LBL(doc, "ask_about") % (q["question"], q["why"]))
         if not groups or groups[-1][0] != q["aspect_label"]:
             groups.append((q["aspect_label"], []))
@@ -692,10 +693,12 @@ def qa_sheet_groups(doc: URDDocument) -> List[tuple]:
 
 
 def qa_sheet_counts(doc: URDDocument) -> tuple:
-    """(總題數, 必問, AI 建議)。三個出口都要印同一組數字。"""
+    """(總題數, 必問, AI 建議, 補問)。三個出口都要印同一組數字。
+    補問是使用者自己加的 —— 算進「AI 建議」就是把人的判斷說成 AI 的。"""
     qs = outline_questions(doc)
     gap = sum(1 for q in qs if q["kind"] == "gap")
-    return len(qs), gap, len(qs) - gap
+    user = sum(1 for q in qs if q["kind"] == "user")
+    return len(qs), gap, len(qs) - gap - user, user
 
 
 def _cell(text: str) -> str:

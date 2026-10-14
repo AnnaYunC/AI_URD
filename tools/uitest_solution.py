@@ -107,7 +107,7 @@ def test_never_in_urd(proj):
     doc = proj.doc
     blob = doc.to_json()
     needles = [sp.route_reason] + list(sp.approach) + list(sp.practices) \
-        + list(sp.ai_opportunities) + list(sp.constraints)
+        + [o["part"] + o["reason"] for o in sp.ai_opportunities] + list(sp.constraints)
     needles = [n for n in needles if len(n) > 12]
     check(bool(needles), "有足夠長的字串可以拿來比對", "%d 條" % len(needles))
     leaked = [n for n in needles if n in blob]
@@ -127,7 +127,7 @@ def test_no_line_refs(proj):
     from core import solution as sol
     sp = proj.solution
     texts = [sp.route_reason] + list(sp.approach) + list(sp.practices) \
-        + list(sp.ai_opportunities)
+        + [o["part"] + " " + o["reason"] for o in sp.ai_opportunities]
     bad = [t for t in texts if sol.has_ref(t)]
     check(not bad, "產出的自由文字裡沒有任何行號", "; ".join(bad)[:120])
 

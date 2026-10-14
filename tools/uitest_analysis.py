@@ -662,8 +662,13 @@ def test_actionable():
     check(n_caps == sum(1 for s in sugs if s.remedy),
           "沒有 remedy 的卡片不印空的「建議寫入 URD」標題",
           "%d 個標題、%d 則有內容" % (n_caps, sum(1 for s in sugs if s.remedy)))
-    check(not tab.findChildren(QCheckBox), "**分析頁沒有任何勾選框**（題目是問號，不是開關）",
-          "%d 個" % len(tab.findChildren(QCheckBox)))
+    # 2026-10-14 第一輪拿掉的是「預設打勾、按了沒作用」的勾選框。第二輪的勾選框
+    # 就是「已問」—— 所以規則改成：**每一個勾選框都要真的有作用**。
+    boxes = tab.findChildren(QCheckBox)
+    check(all(b.receivers(b.clicked) > 0 for b in boxes)
+          and all(not b.isChecked() for b in boxes),
+          "**分析頁的勾選框都有作用，而且預設沒勾**（勾 = 已問，不是裝飾）",
+          "%d 個" % len(boxes))
     old = Suggestion(**{k: v for k, v in s0.__dict__.items() if k not in ("impact", "remedy")})
     check(old.impact == "" and old.remedy == "", "舊專案檔沒有這兩個鍵也讀得回來")
 
@@ -911,6 +916,133 @@ def test_workbench():
     tab.close()
 
 
+def test_workbench_stage2():
+    """**AI Analysis 第二階段**（2026-10-14 UI/UX 建議＋使用者建議）。
+
+    守六件事，全部不拋錯：
+    1. 導覽有三種狀態，「已完成」要是真的做完（② 修正：建議指到的欄位都處理過；
+       ③ 追問：每一題都勾了）。URD 一改，狀態當場跟著動。
+    2. 橫幅不是紅色（沒有任何東西擋住提交）。
+    3. 分數底下沒有說明句；「查看評分依據」一次展開四項。
+    4. 「加入追問清單」：清單多一題「補問」、可以移除；**匯出的追問表也有它，
+       而且不算進 AI 建議**。
+    5. 勾選框就是已問：勾了 chip 變「已問」、總覽圖跟著動。
+    6. 導入 AI 可能性有高中低。
+    """
+    print("\n[AI Analysis 第二階段]")
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QApplication, QLabel
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    from core.schema import ST_CONFIRMED
+    from export import render
+    from ui import theme as T
+    from ui.tab_analysis import AnalysisTab, _QuestionRow
+
+    p = _mock_project()["p"]
+    doc = p.doc
+    tab = AnalysisTab()
+    tab.setAttribute(Qt.WA_DontShowOnScreen, True)
+    tab.resize(1440, 900)
+    tab.show()
+    changed = []
+    tab.asked_changed.connect(lambda: changed.append(1))
+    tab.set_document(doc, None, p.docs(), asked=p.asked)
+    for _ in range(4):
+        app.processEvents()
+
+    # 1. 導覽狀態
+    check(tab.nav_state("fixes") == "todo", "② 修正一開始是待處理")
+    for s in tab._ranked:
+        if s.target_field in doc.fields:
+            doc.fields[s.target_field].status = ST_CONFIRMED
+    for r in doc.requirements:
+        r.status = ST_CONFIRMED
+    for f in doc.fields.values():
+        f.status = ST_CONFIRMED
+    tab.refresh_progress()
+    check(tab.nav_state("fixes") in ("done", "current"),
+          "**建議指到的欄位都處理過 -> ② 已完成**（URD 一改就重算）", tab.nav_state("fixes"))
+    chips = [c for _s, c in tab._sug_chips]
+    check(chips and all(not c.isHidden() for c in chips), "每張修正卡片都標出「已處理」")
+    for f in doc.fields.values():
+        f.status = "ai_draft"
+    for r in doc.requirements:
+        r.status = "ai_draft"
+    tab.refresh_progress()
+    check(tab.nav_state("fixes") == "todo" and all(c.isHidden() for c in chips),
+          "退回之後又變回待處理")
+
+    # 2. 橫幅
+    check(tab.banner_kind == "high" and T.RED not in tab.banner.styleSheet(),
+          "有 High 時橫幅是橘色 warning，不是紅色")
+
+    # 3. 分數
+    texts = [l.text() for l in tab.score_card.findChildren(QLabel) if l.isVisibleTo(tab)]
+    from core.schema import QUALITY_SUBSCORES
+    descs = [d for _k, _t, d in QUALITY_SUBSCORES]
+    check(not [d for d in descs if d in texts], "分數底下沒有說明句（在評分依據裡）")
+    tab.btn_basis.click()
+    check(all(b.help_visible() for b in tab.bars.values()), "「查看評分依據」一次展開四項")
+    tab.btn_basis.click()
+    check(not any(b.help_visible() for b in tab.bars.values()), "再按一次收起")
+
+    # 4. 加入追問清單
+    s0 = tab._ranked[0]
+    n0 = len(tab.findChildren(_QuestionRow))
+    total0, _g0, ai0, user0 = render.qa_sheet_counts(doc)
+    tab._add_btns[s0.title].click()
+    rows = tab.findChildren(_QuestionRow)
+    check(len(rows) == n0 + 1 and any(r.question == s0.title for r in rows) and changed,
+          "**加入追問清單 -> 多一題，專案標成有變更**")
+    total1, _g1, ai1, user1 = render.qa_sheet_counts(doc)
+    check(total1 == total0 + 1 and ai1 == ai0 and user1 == user0 + 1,
+          "**匯出的追問表也有這一題，而且算「補問」不算 AI 建議**",
+          "%s -> %s" % ((total0, ai0, user0), (total1, ai1, user1)))
+    groups = render.qa_sheet_groups(doc)
+    check(any(s0.title in r[1] for _a, rr in groups for r in rr), "追問表的題目裡找得到它")
+    check("移除" in tab._add_btns[s0.title].text(), "卡片上的按鈕改成「從追問清單移除」")
+    tab._add_btns[s0.title].click()
+    check(len(tab.findChildren(_QuestionRow)) == n0
+          and render.qa_sheet_counts(doc)[3] == user0, "再按一次就拿掉")
+
+    # 5. 勾選框 = 已問
+    r0 = tab.findChildren(_QuestionRow)[0]
+    r0.btn_ask.click()
+    app.processEvents()
+    check(r0.asked and r0.btn_ask.isChecked()
+          and "已問" in [l.text() for l in r0.findChildren(QLabel)],
+          "勾起來 -> chip 變「已問」")
+    check("已問 1 /" in tab.chart.lb_total.text(), "總覽圖跟著動", tab.chart.lb_total.text())
+    r0.btn_ask.click()
+
+    # 6. 導入 AI 可能性
+    from ai import mockdata
+    from core import solution as sol
+    sp = sol.SolutionPreview.from_dict({"route": "existing_tool",
+                                        "ai_opportunities": mockdata.SOLUTION["ai_opportunities"]})
+    check([o["level"] for o in sp.ai_opportunities] == ["high", "medium", "low"],
+          "導入 AI 可能性帶高中低")
+    old = sol.SolutionPreview.from_dict({"ai_opportunities": ["舊版的一句話"]})
+    check(old.ai_opportunities == [{"part": "舊版的一句話", "level": "", "reason": ""}],
+          "舊專案檔的純字串讀得回來（不假裝知道等級）")
+    tab.set_document(doc, sp, p.docs(), asked=p.asked)
+    lbls = [l.text() for l in tab.sol_wrap.findChildren(QLabel)]
+    check("導入 AI 可能性" in lbls and "高" in lbls and "低" in lbls,
+          "畫面上有「導入 AI 可能性」與等級 chip")
+
+    # 負向控制：把「已處理」判斷改成永遠 True，第 1 條的「一開始是待處理」會叫。
+    orig = AnalysisTab._handled
+    AnalysisTab._handled = lambda self, s: True
+    try:
+        t2 = AnalysisTab()
+        t2.set_document(_mock_project()["p"].doc)
+        broken = t2.nav_state("fixes") != "todo"
+    finally:
+        AnalysisTab._handled = orig
+    check(broken, "負向控制：處理判斷壞掉時狀態真的會變（檢查量得到）")
+    tab.close()
+
+
 def main() -> int:
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
@@ -938,6 +1070,7 @@ def main() -> int:
     test_actionable()
     test_page_structure()
     test_workbench()
+    test_workbench_stage2()
 
     print()
     if FAILED:

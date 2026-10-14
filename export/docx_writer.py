@@ -495,9 +495,10 @@ def write_qa_sheet(doc_model: URDDocument, path: str) -> str:
                [[s.id, _src_kind(doc_model, s), s.title] for s in doc_model.sources],
                widths=[0.8, 1.2, 4.0])
 
-    total, gap, ai = _render.qa_sheet_counts(doc_model)
+    total, gap, ai, user = _render.qa_sheet_counts(doc_model)
     _para(d, "", space_before=10)
-    _para(d, LBL(doc_model, "qa_count") % (total, gap, ai),
+    _para(d, (LBL(doc_model, "qa_count_user") % (total, gap, ai, user)) if user
+          else (LBL(doc_model, "qa_count") % (total, gap, ai)),
           size=9, color=C_MUTED)
     _para(d, footer_text(doc_model), size=8, color=C_FAINT)
     d.save(path)

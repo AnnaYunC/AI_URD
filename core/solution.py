@@ -457,7 +457,9 @@ class SolutionPreview:
     secondary: List[str] = field(default_factory=list)
     approach: List[str] = field(default_factory=list)
     practices: List[str] = field(default_factory=list)
-    ai_opportunities: List[str] = field(default_factory=list)
+    # 導入 AI 可能性（2026-10-14）：[{"part", "level": high|medium|low|"", "reason"}]。
+    # 舊專案檔是純字串，讀回來 level 是空的（畫面不顯示高中低，不假裝知道）。
+    ai_opportunities: List[dict] = field(default_factory=list)
     # **只收 `env_constraints()` 裡一字不差的項目。** 見模組開頭。
     constraints: List[str] = field(default_factory=list)
     schema_version: int = 2
@@ -497,9 +499,29 @@ class SolutionPreview:
             secondary=[sc.resolve(k) for k in _list("secondary", MAX_SECONDARY)],
             approach=_list("approach", MAX_APPROACH),
             practices=_list("practices", MAX_PRACTICES),
-            ai_opportunities=_list("ai_opportunities", MAX_AI_IDEAS),
+            ai_opportunities=[ai_item(x) for x in (d.get("ai_opportunities") or [])
+                              if ai_item(x)["part"]][:MAX_AI_IDEAS],
             constraints=_list("constraints", 20),
             schema_version=int(d.get("schema_version", 1)))
+
+
+AI_LEVELS = ("high", "medium", "low")
+AI_LEVEL_LABEL = {"high": ("高", "High"), "medium": ("中", "Medium"), "low": ("低", "Low")}
+
+
+def ai_level(value) -> str:
+    v = str(value or "").strip().lower()
+    return {"高": "high", "中": "medium", "低": "low", "h": "high", "m": "medium",
+            "l": "low", "med": "medium"}.get(v, v if v in AI_LEVELS else "")
+
+
+def ai_item(x) -> dict:
+    """一則「導入 AI 可能性」收斂成 {part, level, reason}；舊格式的字串當成 part。"""
+    if isinstance(x, dict):
+        return {"part": str(x.get("part") or x.get("text") or "").strip(),
+                "level": ai_level(x.get("level")),
+                "reason": str(x.get("reason") or "").strip()}
+    return {"part": str(x or "").strip(), "level": "", "reason": ""}
 
 
 def summary_line(sp: "SolutionPreview", lang: str = "") -> str:
@@ -535,6 +557,10 @@ def as_handoff(sp: "SolutionPreview", lang: str = "") -> Dict[str, object]:
         "secondary": [sc.label(k, lang) for k in sp.secondary],
         "approach": list(sp.approach),
         "industry_practices": list(sp.practices),
-        "ai_opportunities": list(sp.ai_opportunities),
+        "ai_opportunities": ["%s%s%s" % (("[%s] " % AI_LEVEL_LABEL.get(o["level"], ("", ""))[0])
+                                         if o.get("level") else "",
+                                         o["part"],
+                                         ("：" + o["reason"]) if o.get("reason") else "")
+                             for o in sp.ai_opportunities],
         "env_constraints": list(sp.constraints),
     }

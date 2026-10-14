@@ -670,6 +670,9 @@ class StrategyItem:
     question: str = ""
     rationale: str = ""
     checked: bool = True
+    # "" = AI 建議追問；"user" = 使用者從修正建議「加入追問清單」的補問
+    # （2026-10-14）。畫面與追問表都要分得出來 —— 人加的題目不能被說成 AI 建議。
+    origin: str = ""
 
 
 @dataclass

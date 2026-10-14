@@ -720,6 +720,8 @@ class MainWindow(QMainWindow):
         # （2026-09-04 使用者回報「點了已確認，這段文字也沒有動態調整」）。
         # 它是本地決定性計算、成本可忽略，沒有理由不即時更新。
         self.tab_export.refresh_confirmation()
+        # AI Analysis 的「已處理」與導覽的完成狀態跟著 URD 的修改走。
+        self.tab_analysis.refresh_progress()
         self._refresh_tab_status()
 
     # -- UI 縮放 ---------------------------------------------------------

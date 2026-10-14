@@ -128,6 +128,10 @@ LABELS: Dict[str, Dict[str, str]] = {
     "qa_src_id":         {ZH: "代號", EN: "ID"},
     "qa_src_kind":       {ZH: "種類", EN: "Kind"},
     "qa_src_title":      {ZH: "檔名", EN: "File"},
+    "qa_count_user": {
+        ZH: "共 %d 題（必問 %d、AI 建議 %d、補問 %d）",
+        EN: "%d questions in total (%d required, %d suggested by AI, %d added by you)",
+    },
     "qa_count": {
         ZH: "共 %d 題（必問 %d、AI 建議 %d）",
         EN: "%d questions in total (%d required, %d suggested by AI)",
