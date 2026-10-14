@@ -41,7 +41,7 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          resolve_source)
 from . import theme as T
 from .widgets.flow_canvas import FlowView
-from .widgets.common import (ClampedLabel, ClickableFrame, CountBadge, EmptyState, Pill,
+from .widgets.common import (toast, ClampedLabel, ClickableFrame, CountBadge, EmptyState, Pill,
                              ProgressDot,
                              card, edit_box, hline, label, body_text,
                              forward_text_clicks,
@@ -376,6 +376,22 @@ class CellEditDelegate(QStyledItemDelegate):
 
     def updateEditorGeometry(self, editor, option, index):     # noqa: N802
         editor.setGeometry(option.rect)
+
+
+def _revert_button(slot) -> QPushButton:
+    """「Revert」：Edited 之後退回 AI 的版本。
+
+    **按鈕文字固定是英文 Revert**，跟 Extracted／Inferred／Edited 同一組系統詞
+    （2026-10-14 使用者要求統一）—— 它退回的正是那組標籤描述的狀態。
+    說明（tooltip）跟著介面語系。只在「內容真的跟 AI 版本不一樣」時出現。
+    """
+    b = QPushButton("Revert")
+    b.setObjectName("Link")
+    b.setCursor(Qt.PointingHandCursor)
+    b.setToolTip(tr("回到 AI 整理的版本（內容、來源標籤與狀態一起退回）"))
+    b.setVisible(False)
+    b.clicked.connect(slot)
+    return b
 
 
 class FieldCard(QFrame):
@@ -774,8 +790,10 @@ class FieldCard(QFrame):
         self.btn_confirm.clicked.connect(self._toggle_confirm)
         self.lb_status = QLabel("")
         self.lb_status.setStyleSheet("color:%s; font-size:%dpx;" % (T.GREEN, T.FS_XS))
+        self.btn_revert = _revert_button(self._revert)
         self.foot.addWidget(self.btn_edit)
         self.foot.addWidget(self.btn_confirm)
+        self.foot.addWidget(self.btn_revert)
         self.foot.addWidget(self.lb_status)
         self.foot.addStretch(1)
         self.lb_ev = QLabel("")
@@ -823,6 +841,34 @@ class FieldCard(QFrame):
                                else (tr("已編輯") if st == ST_EDITED else ""))
         self.lb_status.setStyleSheet(
             "color:%s; font-size:%dpx;" % (T.GREEN if confirmed else T.AMBER, T.FS_XS))
+        self.btn_revert.setVisible(
+            not self.editing and self.doc is not None and self.doc.can_revert(self._key))
+
+    @property
+    def _key(self) -> str:
+        return "field:" + self.spec.key
+
+    def _revert(self):
+        """Revert：回到 AI 的版本，連同來源標籤與狀態。**只改這張卡片自己**，
+        不重建章節（按鈕是在自己的 clicked 裡被按的，鐵則 14）。"""
+        if self.doc is None or not self.doc.revert(self._key):
+            return
+        self._touched = self.fld.status == ST_EDITED
+        self._build_body()
+        self._refresh_foot()
+        self._apply_border()
+        self.pill_src.setText(
+            T.SOURCE_COLORS.get(self.fld.source, T.SOURCE_COLORS["missing"])[2])
+        self._sync_edit_pill()
+        self.changed.emit()
+        toast(self, tr("已還原成 AI 整理的版本"))
+
+    def _settle(self):
+        """內容改回跟 AI 一模一樣時，Edited 自己消失（跟 Intake 同一條規則）。"""
+        if self.doc is not None:
+            self.doc.settle(self._key)
+            self._touched = self.fld.status == ST_EDITED
+            self._sync_edit_pill()
 
     def _apply_border(self):
         """**有框 = 要看一眼。**
@@ -885,6 +931,7 @@ class FieldCard(QFrame):
             self.fld.status = ST_EDITED
         if self.fld.source == SRC_MISSING and not self.fld.is_empty():
             self.fld.source = "extracted"
+        self._settle()
         self._sync_edit_pill()
         self.changed.emit()
 
@@ -895,6 +942,11 @@ class FieldCard(QFrame):
             self._edit_flow()
             return
         self.editing = not self.editing
+        if self.doc is not None:
+            if self.editing:
+                self.doc.remember(self._key)     # 開始改之前記下 AI 的版本
+            else:
+                self._settle()
         self._build_body()
         self._refresh_foot()
         self._apply_border()
@@ -908,6 +960,8 @@ class FieldCard(QFrame):
                         parent=self.window())
         if out is None:                      # 取消：一個字都不能動
             return
+        if self.doc is not None:
+            self.doc.remember(self._key)
         self._set_value(out)
         self._build_body()
         self._refresh_foot()
@@ -1205,8 +1259,10 @@ class RequirementTable(QFrame):
             req.priority_rank = ed.rank()
 
         def _on(label: str, rank: int, r=req):
+            self.doc.remember("req:" + r.id)
             r.priority, r.priority_rank = label, rank
             r.status = ST_EDITED
+            self.doc.settle("req:" + r.id)
             self.changed.emit()
 
         ed.changed.connect(_on)
@@ -1283,8 +1339,10 @@ class RequirementTable(QFrame):
         text = item.text().strip()
         if text == (req.expected_completion_date or ""):
             return
+        self.doc.remember("req:" + req.id)
         req.expected_completion_date = text
         req.status = ST_EDITED
+        self.doc.settle("req:" + req.id)
         self.changed.emit()
 
     def _on_sel(self):
@@ -1391,6 +1449,7 @@ class RequirementDetailCard(QFrame):
         # 標題是內容不是 chrome，所以換行而不是截斷（截斷要用 ElidedLabel）。
         title.setWordWrap(True)
         title.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_LG, T.TEXT))
+        self.lb_title = title
         head.addWidget(rid); head.addWidget(title, 1)
         head.addWidget(Pill.priority(
             _pri_display(req.priority, self.doc)))
@@ -1546,8 +1605,10 @@ class RequirementDetailCard(QFrame):
         self.btn_confirm.setCheckable(True)
         self.btn_confirm.clicked.connect(self._toggle_confirm)
         self.lb_status = QLabel("")
+        self.btn_revert = _revert_button(self._revert)
         foot.addWidget(self.btn_edit)
         foot.addWidget(self.btn_confirm)
+        foot.addWidget(self.btn_revert)
         foot.addWidget(self.lb_status)
         foot.addStretch(1)
         ev = QLabel(tr("%d 則佐證") % len(self.req.evidence))
@@ -1578,20 +1639,47 @@ class RequirementDetailCard(QFrame):
         self.lb_status.setStyleSheet(
             "color:%s; font-size:%dpx;"
             % (T.GREEN if confirmed else T.AMBER, T.FS_XS))
+        self.btn_revert.setVisible(
+            not self.editing and self.doc is not None and self.doc.can_revert(self._key))
+
+    @property
+    def _key(self) -> str:
+        return "req:" + self.req.id
 
     # -- actions -------------------------------------------------------
     def _mark_edited(self):
         self._touched = True
         if self.req.status != ST_EDITED:
             self.req.status = ST_EDITED
+        if self.doc is not None:
+            self.doc.settle(self._key)
+            self._touched = self.req.status == ST_EDITED
         self.changed.emit()
 
     def _toggle_edit(self):
         self.editing = not self.editing
+        if self.doc is not None:
+            if self.editing:
+                self.doc.remember(self._key)     # 開始改之前記下 AI 的版本
+            else:
+                self.doc.settle(self._key)
+                self._touched = self.req.status == ST_EDITED
         self._build_body()
         self._refresh_foot()
         if not self.editing:
             self.changed.emit()
+
+    def _revert(self):
+        """Revert：回到 AI 的版本（標題、描述、清單、流程圖、優先級、日期一起）。
+        只改這張卡片自己，不重建章節（鐵則 14）。"""
+        if self.doc is None or not self.doc.revert(self._key):
+            return
+        self._touched = self.req.status == ST_EDITED
+        self.lb_title.setText(self.req.item)
+        self._build_body()
+        self._refresh_foot()
+        self.changed.emit()
+        toast(self, tr("已還原成 AI 整理的版本"))
 
     def _toggle_confirm(self):
         if self.req.status == ST_CONFIRMED:
@@ -1608,6 +1696,8 @@ class RequirementDetailCard(QFrame):
                         parent=self.window())
         if out is None:                      # 取消：一個字都不能動
             return
+        if self.doc is not None:
+            self.doc.remember(self._key)
         self.req.flow_mermaid = out
         self._mark_edited()
         self._build_body()

@@ -1253,6 +1253,91 @@ def test_export_defaults(win):
     check(not on, "三個選項預設都不勾", "被勾起來的：%s" % on)
 
 
+def test_urd_revert(project, app):
+    """**URD 也要能退回 AI 的版本**（2026-10-14 使用者要求，同 Intake 的 Revert）。
+
+    守六件事，全部不拋錯：
+    1. 欄位：改了之後出現 Revert，按下去內容、來源標籤、狀態一起回來。
+    2. 改回跟 AI 一模一樣的字，Edited 自己消失（Edited 由內容決定）。
+    3. 需求：細節卡片改了標題，Revert 回得來；清單上改優先級也算。
+    4. 快照存進 .urdproj，**不進 JSON 匯出**。
+    5. 這個功能上線前就被改過的欄位**不給 Revert**（記下來的會是人寫的字）。
+    6. 按鈕文字是英文 Revert（跟 Extracted／Inferred／Edited 同一組）。
+    """
+    print("\n[URD 的 Revert]")
+    import copy as _copy
+    import json as _json
+    from core.schema import (FIELD_SPEC_BY_KEY, ST_AI_DRAFT, ST_EDITED, URDDocument)
+    from ui.tab_urd import FieldCard, RequirementDetailCard
+    doc = URDDocument.from_dict(_copy.deepcopy(project.doc.to_dict()))
+    key = next(k for k, f in doc.fields.items()
+               if FIELD_SPEC_BY_KEY.get(k) is not None
+               and FIELD_SPEC_BY_KEY[k].kind == "text" and not f.is_empty()
+               and f.status == ST_AI_DRAFT)
+    fld = doc.fields[key]
+    ai_val, ai_src = fld.value, fld.source
+    card = FieldCard(FIELD_SPEC_BY_KEY[key], fld, doc=doc)
+    check(card.btn_revert.isHidden() and card.btn_revert.text() == "Revert",
+          "沒改過時不顯示；按鈕文字是英文 Revert", card.btn_revert.text())
+    card.btn_edit.click()
+    card._set_value("我自己重寫的內容")
+    card.btn_edit.click()
+    check(fld.status == ST_EDITED and not card.btn_revert.isHidden(),
+          "改了 -> Edited，出現 Revert")
+    card.btn_revert.click()
+    check(fld.value == ai_val and fld.source == ai_src and fld.status == ST_AI_DRAFT
+          and card.btn_revert.isHidden() and card.pill_edit.isHidden(),
+          "**按 Revert -> 內容、來源、狀態一起回到 AI 版本**", fld.status)
+    card.btn_edit.click()
+    card._set_value("改一下")
+    card._set_value(ai_val)
+    card.btn_edit.click()
+    check(fld.status == ST_AI_DRAFT and card.pill_edit.isHidden(),
+          "改回跟 AI 一模一樣的字 -> 不是 Edited", fld.status)
+
+    req = next(r for r in doc.requirements if r.status != ST_EDITED)
+    ai_item, ai_status = req.item, req.status
+    rc = RequirementDetailCard(req, doc=doc)
+    rc.btn_edit.click()
+    req.item = "改過的需求標題"
+    rc._mark_edited()
+    rc.btn_edit.click()
+    check(not rc.btn_revert.isHidden(), "需求改了標題 -> 細節卡片出現 Revert")
+    rc.btn_revert.click()
+    check(req.item == ai_item and rc.lb_title.text() == ai_item
+          and req.status == ai_status,
+          "需求 Revert -> 標題回來、狀態回到改之前，卡片標題也跟著換",
+          "%s / %s" % (req.item, req.status))
+    doc.remember("req:" + req.id)
+    req.priority = "Could Have"
+    req.status = ST_EDITED
+    check(doc.can_revert("req:" + req.id), "清單上改優先級也退得回去")
+
+    d = doc.to_dict()
+    check("originals" in d and "originals" not in _json.loads(doc.to_json()),
+          "**快照存進專案檔，不進 JSON 匯出**")
+    back = URDDocument.from_dict(d)
+    check(back.can_revert("req:" + req.id), "存檔再讀回來仍然退得回去")
+
+    other = next(k for k, f in doc.fields.items() if k != key and not f.is_empty())
+    doc.fields[other].status = ST_EDITED
+    doc.remember("field:" + other)
+    check("field:" + other not in doc.originals,
+          "**已經是 Edited 的舊欄位不記快照**（記下來的是人寫的字，Revert 會說謊）")
+
+    # 負向控制：不記快照時，改了也沒有 Revert —— 第一條會叫。
+    orig = URDDocument.remember
+    URDDocument.remember = lambda self, key: None
+    try:
+        d2 = URDDocument.from_dict(_copy.deepcopy(project.doc.to_dict()))
+        c2 = FieldCard(FIELD_SPEC_BY_KEY[key], d2.fields[key], doc=d2)
+        c2.btn_edit.click(); c2._set_value("x"); c2.btn_edit.click()
+        broken = c2.btn_revert.isHidden()
+    finally:
+        URDDocument.remember = orig
+    check(broken, "負向控制：不記 AI 版本時就沒有 Revert（檢查量得到）")
+
+
 def test_export_panel(win, app):
     """**左欄是匯出控制面板，不是設定說明書**（2026-10-14 UI/UX 審查）。
 
@@ -1801,6 +1886,7 @@ def main() -> int:
     test_export_defaults(win)
     test_export_documents(win)
     test_export_panel(win, app)
+    test_urd_revert(project, app)
     test_processing_reset_restores_everything(app)
     test_cancel_message_is_translatable(app)
     test_feedback_code(win, project, app)

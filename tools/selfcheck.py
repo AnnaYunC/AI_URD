@@ -1263,6 +1263,15 @@ CHECKS = [
     ("ui/w_export.py", "def set_detail", "長的東西收進「查看詳情」"),
     ("ui/w_export.py", "self.status.set_detail(tr(\"回饋代碼已複製\")", "回饋代碼不印整串"),
     ("ui/widgets/common.py", "def chevron_qicon", "收合箭頭是畫的"),
+    # --- 2026-10-14：URD 也能 Revert；按鈕統一叫 Revert ---
+    ("core/schema.py", "originals: Dict[str, dict]", "URD 存 AI 原版快照"),
+    ("core/schema.py", "def revert(self, key: str", "URD 欄位／需求退得回 AI 版本"),
+    ("core/schema.py", "obj.status == ST_EDITED:", "舊的已編輯欄位不記快照（不說謊）"),
+    ("core/schema.py", "d.pop(\"originals\", None)", "快照不進 JSON 匯出"),
+    ("ui/tab_urd.py", "def _revert_button", "URD 卡片有 Revert"),
+    ("ui/tab_urd.py", "self.doc.remember(\"req:\" + r.id)", "清單上改優先級也記得 AI 版本"),
+    ("ui/tab_intake.py", "link_button(\"Revert\")", "Intake 的還原改叫 Revert"),
+    ("tools/uitest_editing.py", "def test_urd_revert", "有工具在守 URD 的 Revert"),
 ]
 
 

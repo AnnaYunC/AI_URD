@@ -67,6 +67,20 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的第 4 節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-14：URD 也能 Revert；按鈕統一叫 Revert
+
+build `2026-10-14.9`。Intake 的「還原」搬到 URD：欄位卡片與需求細節卡片改過之後，
+footer 出現 **Revert**，按下去內容、來源標籤、狀態一起回到 AI 的版本。
+
+* 快照在 `URDDocument.originals`（鍵 `field:<key>` / `req:<REQ-ID>`），**開始編輯的那一刻**
+  記下（`remember()`）；需求清單上就地改優先級與完成日也會記。存進 .urdproj，
+  **不進 JSON 匯出**（`to_json()` 拿掉它）—— 收到文件的人不該看到 AI 被改掉之前寫了什麼。
+* **Edited 由內容決定**，跟 Intake 同一條規則：改回跟 AI 一模一樣的字，狀態自己回去（`settle()`）。
+* **已經是 Edited 的舊欄位不記快照**：那時候記下來的是人寫的字，按 Revert 卻說「回到 AI 的版本」
+  就是在說謊。所以這個功能上線前就被改過的欄位沒有 Revert。
+* 按鈕文字固定是英文 **Revert**（兩種介面語系都一樣），跟 Extracted／Inferred／Edited 同一組
+  系統詞（使用者要求統一）；說明在 tooltip，跟著介面語系。
+
 ### 2026-10-14：Export 左欄改成「匯出設定」三段面板
 
 build `2026-10-14.8`。左欄依序：**① 選擇文件**（卡片只剩勾選、名稱、一列格式）→ **② 設定格式**

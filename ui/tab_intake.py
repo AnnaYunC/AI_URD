@@ -63,7 +63,7 @@ def _state_style(state: str):
         im.ST_MISSING: ("Missing", T.GREY, T.GREY_SOFT,
                         tr("訪談中沒有談到。")),
         im.ST_EDITED: ("Edited", T.PRIMARY, T.PRIMARY_SOFT,
-                       tr("你改過這一欄。按旁邊的「還原」可以回到 AI 整理的版本。")),
+                       tr("你改過這一欄。按旁邊的 Revert 可以回到 AI 整理的版本。")),
         im.ST_UNKNOWN: (tr("未標來源"), T.TEXT_2, T.GREY_SOFT,
                         tr("這份專案檔在來源標示上線之前產生，沒有出處紀錄。")),
         im.ST_TODO: (tr("需要你填"), T.AMBER, T.AMBER_SOFT,
@@ -275,7 +275,9 @@ class IntakeTab(QWidget):
     def _revert_btn(self, key: str):
         """「還原」：只在這一欄被改過、而且還記得 AI 版本時出現。
         放在 Edited 標籤**旁邊** —— 使用者看到 Edited 想退回時，手就在那裡。"""
-        b = link_button(tr("還原"))
+        # 文字固定是英文 Revert，跟 Extracted／Inferred／Edited 同一組系統詞
+        # （2026-10-14 使用者要求統一；URD 分頁用的是同一個字）。
+        b = link_button("Revert")
         b.clicked.connect(lambda _=False, k=key: self._revert(k))
         b.setVisible(False)
         self._reverts[key] = b

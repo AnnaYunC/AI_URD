@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from dataclasses import dataclass, field, asdict, fields as dataclass_fields
@@ -756,6 +757,11 @@ class URDDocument:
     # 這份文件的其他語言視圖。key 是語言代碼（"en"）。
     # **canonical 永遠是上面那些欄位本身**，這裡只是它的譯文（見 core/translate.py）。
     translations: Dict[str, "Translation"] = field(default_factory=dict)
+    # Revert 用的 AI 原版快照（2026-10-14 使用者要求：URD 也要能退回 AI 版本）。
+    # 鍵是 "field:<key>" / "req:<REQ-ID>"，**第一次開始編輯時**記下（那時候內容
+    # 還是 AI 的）。存進 .urdproj，但**不進 JSON 匯出**（`to_json()`）—— 收到
+    # 文件的人不需要、也不該看到 AI 被改掉之前寫了什麼。
+    originals: Dict[str, dict] = field(default_factory=dict)
     schema_version: int = SCHEMA_VERSION
 
     # -- 建構 ------------------------------------------------------------
@@ -863,7 +869,76 @@ class URDDocument:
             "notes": [asdict(nt) for nt in self.notes],
             "sources": [asdict(sc) for sc in self.sources],
             "translations": {k: asdict(t) for k, t in self.translations.items()},
+            **({"originals": copy.deepcopy(self.originals)} if self.originals else {}),
         }
+
+    # -- Revert：退回 AI 的版本 ---------------------------------------------
+    # 需求可以被改的屬性（清單上的日期／優先級，加上細節卡片的全部）。
+    REQ_REVERTIBLE = ("item", "description", "priority", "priority_rank",
+                      "expected_completion_date", "scenario_description", "roles",
+                      "preconditions", "main_flow", "exception_flow",
+                      "acceptance_criteria", "data_fields", "dependencies",
+                      "flow_mermaid", "source", "status")
+
+    def _target(self, key: str):
+        kind, _, ident = key.partition(":")
+        if kind == "field":
+            return self.fields.get(ident)
+        if kind == "req":
+            return self.requirement(ident)
+        return None
+
+    def _snap(self, key: str) -> Optional[dict]:
+        obj = self._target(key)
+        if obj is None:
+            return None
+        if key.startswith("field:"):
+            return {"value": copy.deepcopy(obj.value), "source": obj.source,
+                    "status": obj.status}
+        return {a: copy.deepcopy(getattr(obj, a)) for a in self.REQ_REVERTIBLE}
+
+    def remember(self, key: str):
+        """要開始改之前呼叫。**只在內容還是 AI 的時候記**：已經是 Edited 的
+        （這個功能上線前就被改過的舊檔）不記 —— 那時候記下來的是人寫的字，
+        按 Revert 卻說「回到 AI 的版本」就是在說謊。"""
+        if key in self.originals:
+            return
+        obj = self._target(key)
+        if obj is None or obj.status == ST_EDITED:
+            return
+        snap = self._snap(key)
+        if snap is not None:
+            self.originals[key] = snap
+
+    def is_changed(self, key: str) -> bool:
+        """內容（不含狀態）跟 AI 版本不一樣嗎。"""
+        orig = self.originals.get(key)
+        cur = self._snap(key)
+        if orig is None or cur is None:
+            return False
+        strip = lambda d: {k: v for k, v in d.items() if k != "status"}   # noqa: E731
+        return strip(orig) != strip(cur)
+
+    def can_revert(self, key: str) -> bool:
+        return self.is_changed(key)
+
+    def settle(self, key: str):
+        """編輯結束、或內容被改回跟 AI 一模一樣時呼叫：沒有差別就把狀態還原、
+        丟掉快照。**Edited 由內容決定**，跟 Intake Form 同一條規則。"""
+        if key in self.originals and not self.is_changed(key):
+            self.revert(key, force=True)
+
+    def revert(self, key: str, force: bool = False) -> bool:
+        """把一欄／一條需求退回 AI 的版本，連同來源標籤與狀態。"""
+        if not force and not self.can_revert(key):
+            return False
+        orig = self.originals.pop(key, None)
+        obj = self._target(key)
+        if orig is None or obj is None:
+            return False
+        for a, v in orig.items():
+            setattr(obj, a, copy.deepcopy(v))
+        return True
 
     @staticmethod
     def from_dict(d: dict) -> "URDDocument":
@@ -901,8 +976,13 @@ class URDDocument:
             suggestions=[Suggestion(**s) for s in a.get("suggestions", [])],
             strategy=[StrategyItem(**s) for s in a.get("strategy", [])],
         )
+        doc.originals = {str(k): dict(v) for k, v in (d.get("originals") or {}).items()
+                         if isinstance(v, dict)}
         doc.schema_version = d.get("schema_version", SCHEMA_VERSION)
         return doc
 
     def to_json(self, indent: int = 2) -> str:
-        return json.dumps(self.to_dict(), ensure_ascii=False, indent=indent)
+        """JSON **匯出**。不帶 Revert 快照（見 `originals` 的說明）。"""
+        d = self.to_dict()
+        d.pop("originals", None)
+        return json.dumps(d, ensure_ascii=False, indent=indent)
