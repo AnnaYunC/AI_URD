@@ -685,6 +685,95 @@ def test_actionable():
     check("其中 0 題" in out, "負向控制：對不回原文的引文不算「已寫進 URD」", out[:80])
 
 
+def test_page_structure():
+    """**一進來就知道這頁做什麼、先做什麼**（2026-10-14 UI/UX 專家建議）。
+
+    守五件事，全部不拋錯：
+    1. 四節依「總覽 → 修正 → 追問 → 解法」排列，各有說明；沒有落地路徑時
+       第 4 節與它的導覽鈕一起藏起來（不是留一顆按了沒地方去的鈕）。
+    2. 頁內導覽點了真的會捲到那一節，捲動時亮的是目前那一節。
+    3. 總覽第一句是本地推出來的結論，Primary 從最嚴重的那一則開始。
+    4. 修正卡片三段標題固定（為什麼／影響／補到 URD）。
+    5. 追問清單每一組講得出目的與該問誰（查表）。
+    """
+    print("\n[AI Analysis 的頁面結構]")
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    from core.schema import Suggestion
+    from ui.tab_analysis import AnalysisTab, status_line
+
+    doc = _mock_project()["p"].doc
+    tab = AnalysisTab()
+    tab.setAttribute(Qt.WA_DontShowOnScreen, True)
+    tab.resize(1440, 800)
+    tab.show()
+    jumps = []
+    tab.jump_requested.connect(lambda a, b: jumps.append((a, b)))
+    tab.set_document(doc)
+    for _ in range(4):
+        app.processEvents()
+
+    keys = [k for k, _w in tab._sections]
+    check(keys == ["overview", "fixes", "questions", "solution"],
+          "四節的順序：總覽 → 修正 → 追問 → 解法", str(keys))
+    from PyQt5.QtWidgets import QLabel
+    titles = " ".join(lb.text() for lb in tab.column.findChildren(QLabel))
+    for t in ("AI 審查與修正建議", "1. AI 審查總覽", "2. URD 優先修正項目",
+              "3. 下次訪談追問清單"):
+        check(t in titles, "頁面上有「%s」" % t)
+    check(bool(tab.lb_intro.text()), "頁首有一段導讀")
+    check(tab.sol_wrap.isHidden() and tab._nav["solution"].isHidden(),
+          "沒有落地路徑時第 4 節與導覽鈕一起藏")
+
+    sb = tab.scroll.verticalScrollBar()
+    check(sb.maximum() > 0, "這一頁長到需要捲動（下面幾條才量得到東西）", str(sb.maximum()))
+    tab.scroll_to("questions")
+    app.processEvents()
+    check(sb.value() > 0 and tab._nav["questions"].isChecked(),
+          "按「追問清單」-> 捲到第 3 節，而且那一顆亮著", "value=%d" % sb.value())
+    sb.setValue(0)
+    app.processEvents()
+    check(tab.current_section() == "overview" and tab._nav["overview"].isChecked(),
+          "捲回頂端 -> 亮的是「審查總覽」", tab.current_section())
+    fixes_top = tab._section_top(dict(tab._sections)["fixes"])
+    sb.setValue(min(sb.maximum(), fixes_top + 10))
+    app.processEvents()
+    check(tab.current_section() == "fixes" and tab._nav["fixes"].isChecked(),
+          "捲到第 2 節 -> 亮的跟著換", tab.current_section())
+
+    sugs = doc.analysis.suggestions
+    check("High" in tab.lb_status.text(), "有 High 問題時，第一句就講要先補幾項 High",
+          tab.lb_status.text())
+    check(status_line(90, []) == "可作為 URD 草稿。"
+          and "補強 1 項" in status_line(90, [Suggestion(severity="medium")]),
+          "沒有 High、分數夠時講「可作為 URD 草稿」")
+    tab.btn_fix_first.click()
+    app.processEvents()
+    first = sorted(sugs, key=lambda s: {"high": 0, "medium": 1, "low": 2}.get(s.severity, 3))[0]
+    check(jumps and jumps[-1][0] == first.target_section,
+          "Primary「從第一個問題開始修正」跳到最嚴重那一則指的地方", str(jumps[-1:]))
+
+    cards = " ".join(_labels(tab.sug_holder))
+    check(cards.count("為什麼需要修正") == len(sugs),
+          "每一張修正卡片都有「為什麼需要修正」", "%d / %d" % (cards.count("為什麼需要修正"), len(sugs)))
+    out = " ".join(_labels(tab.outline_holder))
+    check("目的：補齊" in out and "建議詢問對象：" in out,
+          "追問清單每一組講得出目的與該問誰", out[:80])
+
+    # 負向控制：量不到節的位置時，按導覽鈕捲不過去 —— 上面那條會叫。
+    orig = AnalysisTab._section_top
+    AnalysisTab._section_top = lambda self, w: 0
+    try:
+        sb.setValue(0)
+        tab.scroll_to("questions")
+        broken = sb.value() == 0
+    finally:
+        AnalysisTab._section_top = orig
+    check(broken, "負向控制：位置量錯時捲動值真的不會動（檢查量得到）")
+    tab.close()
+
+
 def main() -> int:
     from PyQt5.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
@@ -710,6 +799,7 @@ def main() -> int:
     test_extracted_needs_evidence()
     test_detail_needs_main_flow()
     test_actionable()
+    test_page_structure()
 
     print()
     if FAILED:

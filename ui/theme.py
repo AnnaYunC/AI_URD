@@ -417,6 +417,32 @@ def _arrow_qss() -> str:
             " margin-right: 8px;" % TEXT_2)
 
 
+def primary_button_qss() -> str:
+    """Primary 按鈕的整組規則。**全域 QSS 與 `common.reading_column()` 共用這一份。**
+
+    為什麼要抽出來（2026-10-14 使用者回報「Intake 右下角按鈕看不到文字」）：
+    Qt 的 widget 層級樣式表**不論特異性，一律蓋過** application 層級的。
+    `reading_column()` 在欄上寫了一句不帶選擇器的 `background:transparent`，
+    它會套到欄裡每一個子孫 —— 包括 Primary 按鈕。於是按鈕變透明、白字疊在
+    白底上，而且不拋錯。Secondary／Link 本來就是透明底、深色字，所以一直沒
+    人發現；Intake 頁尾是第一顆放進閱讀欄的 Primary。
+
+    所以閱讀欄的樣式表要把這一組再宣告一次（同一張樣式表裡，帶選擇器的
+    規則勝過不帶的）。兩邊抄兩份遲早會不一致，所以只有這一份。
+    `uitest_editing.test_primary_visible` 取樣每一顆 Primary 的底色。
+    """
+    return """
+QPushButton#Primary {
+    background: %(primary)s; color: #FFFFFF; border: 1px solid %(primary)s; font-weight: 600;
+    padding: 9px 22px;
+}
+QPushButton#Primary:hover   { background: %(primary_h)s; border-color: %(primary_h)s; }
+QPushButton#Primary:pressed { background: %(primary_p)s; border-color: %(primary_p)s; }
+QPushButton#Primary:disabled{ background: #C8CCD0; border-color: #C8CCD0; color: #FFFFFF; }
+QPushButton#Primary[kbFocus="true"] { background: %(primary_p)s; border: 1px solid %(text)s; }
+""" % dict(primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS, text=TEXT)
+
+
 def qss() -> str:
     return """
 * { font-family: %(font)s; }
@@ -461,13 +487,7 @@ QPushButton:hover:enabled  { background: %(grey_soft)s; }
 QPushButton:pressed:enabled{ background: %(divider)s; }
 QPushButton:disabled { color: %(text_dis)s; background: %(surface)s; border-color: %(divider)s; }
 
-QPushButton#Primary {
-    background: %(primary)s; color: #FFFFFF; border: 1px solid %(primary)s; font-weight: 600;
-    padding: 9px 22px;
-}
-QPushButton#Primary:hover   { background: %(primary_h)s; border-color: %(primary_h)s; }
-QPushButton#Primary:pressed { background: %(primary_p)s; border-color: %(primary_p)s; }
-QPushButton#Primary:disabled{ background: #C8CCD0; border-color: #C8CCD0; color: #FFFFFF; }
+%(primary_rules)s
 
 QPushButton#Secondary {
     background: transparent; color: %(primary)s; border: 1px solid %(primary)s; font-weight: 600;
@@ -546,7 +566,6 @@ QPushButton#Secondary[kbFocus="true"], QPushButton#Pill[kbFocus="true"],
 QPushButton#PillPrimary[kbFocus="true"], QPushButton#Ghost[kbFocus="true"] {
     border: 1px solid %(primary)s; background: %(primary_soft)s; color: %(primary)s;
 }
-QPushButton#Primary[kbFocus="true"] { background: %(primary_p)s; border: 1px solid %(text)s; }
 QPushButton#Link[kbFocus="true"] { background: %(primary_soft)s; border: 1px solid %(ring)s; }
 QPushButton#Danger[kbFocus="true"] { background: %(red_soft)s; border: 1px solid %(red)s; }
 
@@ -668,6 +687,7 @@ QSplitter::handle:horizontal { width: 1px; }
         primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS,
         primary_soft=PRIMARY_SOFT, ring=PRIMARY_RING, grey_soft=GREY_SOFT,
         red=RED, red_soft=RED_SOFT, check_img=_check_qss(), arrow=_arrow_qss(),
+        primary_rules=primary_button_qss(),
         r_card=R_CARD, r_input=R_INPUT, r_pill=R_PILL,
         fs_xs=FS_XS, fs_sm=FS_SM, fs_md=FS_MD, fs_lg=FS_LG, fs_xl=FS_XL, fs_xxl=FS_XXL,
     )

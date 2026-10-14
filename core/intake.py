@@ -35,6 +35,7 @@ pain_points」是同一條鐵則：Intake Form 也是人寫的，不是訪談逐
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import uuid
@@ -197,13 +198,58 @@ class IntakeForm:
         return [Evidence.from_dict(e) for e in
                 (self.provenance.get(key) or {}).get("evidence", []) if isinstance(e, dict)]
 
-    def mark_edited(self, key: str):
+    def mark_edited(self, key: str, before=None):
         """使用者改了一個 AI 欄位。**原本的來源與引文留著**（查得到改之前
         依據的是什麼），只是狀態換成 edited —— 人寫的字不能繼續掛著
-        Extracted 的綠標。"""
+        Extracted 的綠標。
+
+        **第一次改的時候把 AI 的版本存下來**（`original`），之後才還原得回去
+        （2026-10-14 使用者回報：誤觸一下就只能整份重跑）。只存第一次 ——
+        第二次改的時候 `before` 已經是人寫的字了。
+        """
         if key in INTAKE_TRACED and self.provenance:
-            self.provenance.setdefault(key, {"source": ST_MISSING, "evidence": []})
-            self.provenance[key]["edited"] = True
+            p = self.provenance.setdefault(key, {"source": ST_MISSING, "evidence": []})
+            p["edited"] = True
+            if before is not None and "original" not in p:
+                p["original"] = copy.deepcopy(before)
+
+    @staticmethod
+    def _same(key: str, a, b) -> bool:
+        """兩個值算不算同一個內容。勾選類（範圍、痛點）**不看順序**：畫面
+        依詞彙表的順序收集，AI 給的可能是別的順序 —— 照順序比的話，一個
+        沒碰過的欄位只因為順序不同就會被標成 Edited。"""
+        if isinstance(a, str) or isinstance(b, str):
+            return str(a or "").strip() == str(b or "").strip()
+        a, b = list(a or []), list(b or [])
+        if key in ("scope", "pain_points"):
+            return sorted(a) == sorted(b)
+        return a == b
+
+    def is_edited(self, key: str) -> bool:
+        """**由內容決定，不是由「碰過沒有」決定。** 改了又用 Ctrl+Z 改回 AI
+        的原文，就不再是 Edited。舊專案檔沒有存 `original`，只能沿用旗標。"""
+        p = self.provenance.get(key) or {}
+        if not p.get("edited"):
+            return False
+        if "original" not in p:
+            return True
+        return not self._same(key, self.value_of(key), p["original"])
+
+    def can_revert(self, key: str) -> bool:
+        p = self.provenance.get(key) or {}
+        return "original" in p and self.is_edited(key)
+
+    def original_of(self, key: str):
+        return copy.deepcopy((self.provenance.get(key) or {}).get("original"))
+
+    def revert(self, key: str) -> bool:
+        """把一欄還原成 AI 的版本，連同它原本的來源標籤（Extracted／Inferred…）。"""
+        if not self.can_revert(key):
+            return False
+        p = self.provenance[key]
+        setattr(self, key, copy.deepcopy(p["original"]))
+        p["edited"] = False
+        return True
 
     def field_state(self, key: str) -> str:
         val = self.value_of(key)
@@ -213,7 +259,7 @@ class IntakeForm:
         if not self.provenance:
             return ST_MISSING if empty else ST_UNKNOWN
         p = self.provenance.get(key) or {}
-        if p.get("edited"):
+        if self.is_edited(key):
             return ST_MISSING if empty else ST_EDITED
         if empty:
             return ST_MISSING

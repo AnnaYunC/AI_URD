@@ -563,6 +563,69 @@ def test_footer():
     win.close()
 
 
+def test_revert():
+    """**改錯了要退得回去**（2026-10-14 使用者回報：誤觸一下就只能整份重跑）。
+
+    守四件事，全部不拋錯：
+    1. 改過的欄位旁邊有「還原」，按下去內容與來源標籤（Extracted）都回來。
+    2. **Edited 由內容決定**：用 Ctrl+Z 改回 AI 的原文，就不再是 Edited。
+    3. 勾選類不看順序：勾了又取消，不算改過。
+    4. AI 的版本跟著存檔走 —— 重開專案還是退得回去。
+    """
+    print("\n[Edited 還原成 AI 版本]")
+    _app()
+    from core import intake as im
+    from core.intake import IntakeForm
+    from ui.tab_intake import IntakeTab
+    p, _ = _run_pipeline(want_intake=True)
+    ai_bg = list(p.intake.background)
+    tab = IntakeTab()
+    tab.set_form(IntakeForm.from_dict(p.intake.to_dict()))
+    b = tab._reverts["background"]
+    check(b.isHidden(), "沒改過的欄位不顯示「還原」")
+    tab.box_background.setPlainText("我誤觸改掉的背景")
+    check(tab._tags["background"].state == im.ST_EDITED and not b.isHidden(),
+          "改了之後 -> Edited，旁邊出現「還原」")
+    check(ai_bg[0] in b.toolTip(), "「還原」的提示寫得出 AI 原本的內容", b.toolTip()[:40])
+    b.click()
+    check(tab.form.background == ai_bg and tab.box_background.toPlainText() == "\n".join(ai_bg),
+          "按「還原」-> 內容回到 AI 的版本")
+    check(tab._tags["background"].state == im.ST_EXTRACTED and b.isHidden(),
+          "來源標籤也回到 Extracted，「還原」收起來", tab._tags["background"].state)
+
+    tab.box_background.setPlainText("改一下")
+    tab.box_background.setPlainText("\n".join(ai_bg))
+    check(tab._tags["background"].state == im.ST_EXTRACTED,
+          "**改回 AI 的原文就不是 Edited**（Ctrl+Z 的路徑）", tab._tags["background"].state)
+
+    chk = next(c for o, c in tab._scope_checks.items() if not c.isChecked())
+    chk.setChecked(True)
+    check(tab._tags["scope"].state == im.ST_EDITED, "多勾一個範圍 -> Edited")
+    chk.setChecked(False)
+    check(tab._tags["scope"].state == im.ST_INFERRED,
+          "取消勾選回到原狀 -> 不算改過（勾選類不看順序）", tab._tags["scope"].state)
+
+    tab.in_hris.setText("2027 Q1")
+    back = IntakeForm.from_dict(tab.form.to_dict())
+    check(back.can_revert("wish_hris_integration") and back.revert("wish_hris_integration")
+          and back.wish_hris_integration == p.intake.wish_hris_integration,
+          "存檔再讀回來，一樣退得回去")
+    tab.close()
+
+    # 負向控制：不記 AI 的版本時，就沒有東西可以退 —— 上面那幾條會叫。
+    orig = IntakeForm.mark_edited
+    IntakeForm.mark_edited = lambda self, key, before=None: orig(self, key)
+    try:
+        f = IntakeForm.from_dict(p.intake.to_dict())
+        before = list(f.background)
+        f.background = ["x"]
+        f.mark_edited("background", before=before)
+        broken = not f.can_revert("background")
+    finally:
+        IntakeForm.mark_edited = orig
+    check(broken, "負向控制：不存 original 時 can_revert 為假（檢查真的量得到）")
+
+
 def main() -> int:
     # **一定要在任何測試之前建好。** `PipelineWorker` 本身是 QObject，
     # 在 QApplication 之前建立 QObject、之後才補上 QApplication，
@@ -581,6 +644,7 @@ def main() -> int:
     test_roundtrip()
     test_provenance()
     test_footer()
+    test_revert()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

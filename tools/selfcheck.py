@@ -1211,6 +1211,24 @@ CHECKS = [
     ("ui/tab_urd.py", "self.empty = EmptyState(", "佐證面板的空狀態"),
     ("ui/tab_urd.py", "self.btn_edit.setObjectName(\"Link\")", "卡片的「編輯」是純文字按鈕"),
     ("tools/uitest_editing.py", "def test_feedback_surfaces", "有工具在守提示與空狀態"),
+    # --- 2026-10-14：測試回報（Intake 按鈕看不到字、Edited 還原、Analysis 重構）---
+    ("ui/theme.py", "def primary_button_qss", "Primary 規則只有一份，閱讀欄共用"),
+    ("ui/widgets/common.py", "\"* { background: transparent; }\" + T.primary_button_qss()",
+     "閱讀欄裡的 Primary 不會被「透明」蓋掉"),
+    ("tools/uitest_editing.py", "def test_primary_visible", "有工具取樣 Primary 的底色"),
+    ("core/intake.py", "p[\"original\"] = copy.deepcopy(before)", "Intake 第一次改時記下 AI 版本"),
+    ("core/intake.py", "def revert(self, key: str)", "Intake 欄位退得回 AI 版本"),
+    ("core/intake.py", "def is_edited(self, key: str)", "Edited 由內容決定，改回原文就不是"),
+    ("ui/tab_intake.py", "def _revert_btn", "Edited 旁邊有「還原」"),
+    ("tools/uitest_intake.py", "def test_revert", "有工具在守還原"),
+    ("ui/tab_analysis.py", "def status_line", "總覽第一句是本地推出來的結論"),
+    ("ui/tab_analysis.py", "def scroll_to", "分析頁有頁內導覽"),
+    ("ui/tab_analysis.py", "def current_section", "導覽亮的是目前那一節"),
+    ("ui/tab_analysis.py", "tr(\"建議補充到 URD\")", "修正卡片三段標題固定"),
+    ("ui/tab_analysis.py", "def _group_meta", "追問清單每組講目的與該問誰"),
+    ("core/aspect.py", "def ask(self, key: str", "面向帶建議詢問對象"),
+    ("config/aspect_scheme.json", "\"ask_en\"", "建議詢問對象有英文"),
+    ("tools/uitest_analysis.py", "def test_page_structure", "有工具在守分析頁結構與導覽"),
 ]
 
 

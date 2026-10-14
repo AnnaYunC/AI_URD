@@ -37,7 +37,8 @@ from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLay
                              QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from . import theme as T
-from .widgets.common import Pill, card, edit_box, hline, label, reading_column, spacer
+from .widgets.common import (Pill, card, edit_box, hline, label, link_button, reading_column,
+                             spacer, toast)
 
 
 def _title(zh: str, en: str) -> str:
@@ -62,7 +63,7 @@ def _state_style(state: str):
         im.ST_MISSING: ("Missing", T.GREY, T.GREY_SOFT,
                         tr("訪談中沒有談到。")),
         im.ST_EDITED: ("Edited", T.PRIMARY, T.PRIMARY_SOFT,
-                       tr("你改過這一欄。原本的出處仍保留在下面。")),
+                       tr("你改過這一欄。按旁邊的「還原」可以回到 AI 整理的版本。")),
         im.ST_UNKNOWN: (tr("未標來源"), T.TEXT_2, T.GREY_SOFT,
                         tr("這份專案檔在來源標示上線之前產生，沒有出處紀錄。")),
         im.ST_TODO: (tr("需要你填"), T.AMBER, T.AMBER_SOFT,
@@ -127,6 +128,7 @@ class IntakeTab(QWidget):
         self._pain_checks = {}
         self._kpi_boxes = []
         self._tags = {}
+        self._reverts = {}
         self._build()
 
     # ------------------------------------------------------------------
@@ -262,12 +264,29 @@ class IntakeTab(QWidget):
         t.setWordWrap(True)
         row.addWidget(t, 1)
         if key:
+            row.addWidget(self._revert_btn(key), 0, Qt.AlignTop)
             row.addWidget(self._tag(key), 0, Qt.AlignTop)
         cl.addLayout(row)
         if hint:
             h = label(hint, "Muted")
             h.setWordWrap(True)
             cl.addWidget(h)
+
+    def _revert_btn(self, key: str):
+        """「還原」：只在這一欄被改過、而且還記得 AI 版本時出現。
+        放在 Edited 標籤**旁邊** —— 使用者看到 Edited 想退回時，手就在那裡。"""
+        b = link_button(tr("還原"))
+        b.clicked.connect(lambda _=False, k=key: self._revert(k))
+        b.setVisible(False)
+        self._reverts[key] = b
+        return b
+
+    def _revert(self, key: str):
+        if not self.form.revert(key):
+            return
+        self.set_form(self.form)
+        self.changed.emit()
+        toast(self, tr("已還原成 AI 整理的版本"))
 
     def _tag(self, key: str) -> StateTag:
         tag = StateTag()
@@ -281,6 +300,7 @@ class IntakeTab(QWidget):
         lb = label(text, "Label")
         lb.setWordWrap(True)
         row.addWidget(lb, 1)
+        row.addWidget(self._revert_btn(key), 0, Qt.AlignVCenter)
         row.addWidget(self._tag(key), 0, Qt.AlignVCenter)
         return row
 
@@ -482,8 +502,8 @@ class IntakeTab(QWidget):
         before = {k: copy.deepcopy(getattr(self.form, k)) for k in im.INTAKE_TRACED}
         self._collect()
         for k, v in before.items():
-            if getattr(self.form, k) != v:
-                self.form.mark_edited(k)
+            if not self.form._same(k, getattr(self.form, k), v):
+                self.form.mark_edited(k, before=v)
         self._refresh_empty_notes()
         self.changed.emit()
 
@@ -498,6 +518,13 @@ class IntakeTab(QWidget):
     def _refresh_tags(self):
         for key, tag in self._tags.items():
             tag.set_state(self.form.field_state(key), self.form.evidence_of(key))
+        for key, b in self._reverts.items():
+            can = self.form.can_revert(key)
+            b.setVisible(can)
+            if can:
+                orig = self.form.original_of(key)
+                shown = "\n".join(orig) if isinstance(orig, list) else str(orig or "")
+                b.setToolTip(tr("回到 AI 整理的版本：") + "\n" + (shown or tr("（空白）")))
 
     def _refresh_empty_notes(self):
         """哪幾欄是空的，就把「訪談中沒有談到」顯示出來。

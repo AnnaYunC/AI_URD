@@ -126,6 +126,13 @@ qsvg 外掛打包後有沒有被收進去沒有人驗過。
 **不要加 application 層級的 Python event filter**（`app.installEventFilter`）：
 它會被叫去處理每一個事件，包括正在被銷毀的 widget 的，2026-10-14 實測三次
 access violation 兩次。要全域監聽就接訊號（例如 `QApplication.focusChanged`）。
+同一類的另一條：**子元件的訊號不要接到呼叫 `self` 的 lambda**，接 bound method，
+延後執行用掛在自己底下的 `QTimer(self)`。換縮放時整個視窗重建，子元件在銷毀
+途中還會發訊號，lambda 會打進一個拆了一半的物件（2026-10-14 導覽列實測）。
+**容器的樣式表一律帶選擇器**（`* { }` 或 `QWidget#X { }`）：不帶選擇器的
+「透明」會蓋掉裡面每一顆按鈕的底色（全域 QSS 再具體也蓋不回來），而裸宣告
+後面一接規則，整張樣式表會被 Qt 靜默丟掉。`uitest_editing.test_primary_visible`
+取樣畫出來的顏色。
 
 還有一條專屬於介面文字：**要翻譯的字串直接寫在 `tr("...")` 裡。**
 寫成 `tr(變數)` 的話 `tools/i18n_scan.py` 靜態掃不到，那一句會漏翻而且

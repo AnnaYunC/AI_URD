@@ -1600,6 +1600,77 @@ def test_filename(project):
           "**負向控制**：不會是內部識別碼那種帶連字號的格式", stem)
 
 
+def _primary_colors(app):
+    """每一顆看得到的 Primary 按鈕，取樣它左側內距的底色。回傳 [(頁, 文字, 顏色)]。"""
+    from PyQt5.QtCore import QPoint, QRect
+    from PyQt5.QtWidgets import QPushButton, QScrollArea
+    from ai.engine import PipelineWorker
+    from ai.provider import MockProvider
+    from core import transcript as tr
+    from core.schema import Meta
+    from ui.app import PAGE_WORKBENCH, build_window
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    box = {}
+    w = PipelineWorker(Meta(title="x"), t, MockProvider(delay=0), want_intake=True)
+    w.terms_proposed.connect(w.set_terms)
+    w.finished.connect(lambda p: box.__setitem__("p", p))
+    w.run()
+    win = build_window("mock", project=box["p"], page=PAGE_WORKBENCH)
+    win.setAttribute(Qt.WA_DontShowOnScreen, True)
+    win.resize(1440, 900)
+    win.show()
+    out = []
+    for i in range(win.tabs.count()):
+        page = win.tabs.widget(i)
+        win.tabs.setCurrentWidget(page)
+        for _ in range(4):
+            app.processEvents()
+        for b in page.findChildren(QPushButton, "Primary"):
+            if not b.isVisibleTo(page):
+                continue
+            for sa in page.findChildren(QScrollArea):
+                if sa.isAncestorOf(b):
+                    sa.ensureWidgetVisible(b)
+            for _ in range(3):
+                app.processEvents()
+            img = win.grab(QRect(b.mapTo(win, QPoint(0, 0)), b.size())).toImage()
+            out.append((win.tabs.tabText(i), b.text(),
+                        img.pixelColor(6, img.height() // 2).name().upper()))
+    win.close()
+    return out
+
+
+def test_primary_visible(app):
+    """**Primary 按鈕真的畫成藍底白字**（2026-10-14 使用者回報：Intake 右下角
+    的按鈕看不到文字）。
+
+    根因：Qt 的 widget 層級樣式表蓋過全域 QSS，`reading_column()` 那句「透明」
+    把按鈕的底色一起變透明 —— 白字疊在白底上。不拋錯，objectName 也是對的，
+    所以 `test_button_tiers` 照樣通過。這裡直接取樣畫出來的顏色。
+    """
+    print("\n[Primary 按鈕看得到]")
+    from ui import theme as T
+    ok_colors = {T.PRIMARY.upper(), T.PRIMARY_HOVER.upper()}
+    got = _primary_colors(app)
+    pages = {pg for pg, _t, _c in got}
+    check(len(got) >= 2 and "Intake Form" in pages and "AI Analysis" in pages,
+          "量得到 Intake 與 AI Analysis 頁的 Primary（閱讀欄裡的那幾顆）", str(got))
+    bad = [(pg, c) for pg, _t, c in got if c not in ok_colors]
+    check(not bad, "每一顆 Primary 的底色都是 Primary 藍", str(bad))
+
+    # 負向控制：閱讀欄不再補宣告 Primary 的規則 -> 按鈕變透明，上面那條會叫。
+    from ui.widgets import common
+    orig = T.primary_button_qss
+    T.primary_button_qss = lambda: ""
+    try:
+        got2 = _primary_colors(app)
+    finally:
+        T.primary_button_qss = orig
+    check(any(c not in ok_colors for _p, _t, c in got2),
+          "負向控制：拿掉補宣告時真的量得到底色不對（%s）" % common.__name__,
+          str(got2))
+
+
 def main() -> int:
     app = QApplication(sys.argv[:1])
     # **要跟 main.py 一樣打扮。** 這支以前只建了 QApplication 就開始量東西，
@@ -1621,6 +1692,7 @@ def main() -> int:
 
     test_no_dead_buttons(win, app)
     test_button_tiers(win, app)
+    test_primary_visible(app)
     test_unsaved_guard(project, app)
     test_chrome_context(win, app)
     test_feedback_surfaces(project, app)

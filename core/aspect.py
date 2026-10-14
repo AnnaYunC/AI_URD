@@ -41,6 +41,10 @@ class Aspect:
     # 面向的一句話說明。**只出現在畫面上**（AI Analysis 的追問表分組），
     # 匯出不印它，所以它跟著介面語系走 —— 與 label 跟著文件語言相反。
     hint_en: str = ""
+    # 這一組題目該找誰問（只出現在畫面上，跟 hint 一樣跟著介面語系）。
+    # 是查表，不是 AI 猜的 —— 使用者拿它排會議邀請，每次要是同一批人。
+    ask: str = ""
+    ask_en: str = ""
     fields: List[str] = field(default_factory=list)
     sections: List[str] = field(default_factory=list)
 
@@ -80,6 +84,15 @@ class Scheme:
             return a.hint_en or a.hint
         return a.hint
 
+    def ask(self, key: str, lang: str = "") -> str:
+        """建議詢問對象。回退規則與 `hint()` 相同。"""
+        a = self.by_key(key)
+        if a is None:
+            return ""
+        if str(lang or "").lower().startswith("en"):
+            return a.ask_en or a.ask
+        return a.ask
+
     def prompt_list(self) -> str:
         """給提示詞用的一行式清單。AI 只能從這裡面挑。"""
         return "、".join("%s（%s）" % (a.key, a.label) for a in self.aspects)
@@ -103,6 +116,8 @@ def _load() -> Scheme:
                         label_en=str(d.get("label_en", "")),
                         hint=str(d.get("hint", "")),
                         hint_en=str(d.get("hint_en", "")),
+                        ask=str(d.get("ask", "")),
+                        ask_en=str(d.get("ask_en", "")),
                         fields=[str(x) for x in d.get("fields", [])],
                         sections=[str(x) for x in d.get("sections", [])])
                  for d in raw.get("aspects", []) if d.get("key")]

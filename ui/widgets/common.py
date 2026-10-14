@@ -159,7 +159,12 @@ def reading_column(max_width: int, *, margin: int = None, spacing: int = 0):
     outer.setSpacing(0)
 
     column = QWidget()
-    column.setStyleSheet("background:transparent;")
+    # 「透明」會套到欄裡每一個子孫，而且蓋過全域 QSS —— Primary 按鈕因此
+    # 變透明、白字消失。同一張樣式表裡把它再宣告一次（帶 ID 的規則勝過 `*`；
+    # `theme.primary_button_qss()` 的說明）。**要寫成 `* { }`**：裸宣告
+    # （`background:transparent;`）後面一接規則，整張樣式表就解析失敗、
+    # 被 Qt 靜默丟掉 —— 實測按鈕變成外層的灰底。
+    column.setStyleSheet("* { background: transparent; }" + T.primary_button_qss())
     column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
     column.setMaximumWidth(max_width)
     lay = QVBoxLayout(column)
