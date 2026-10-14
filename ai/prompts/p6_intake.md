@@ -72,6 +72,21 @@ URD 回答的是「系統要長什麼樣」，Intake Form 回答的是
 「要給 David 簽」），但那是會議上的一句話，不是送件決定。
 程式會在本地把這兩個欄位清空，你回傳了也不會被採用。
 
+【sources：每一欄的出處】
+每一個你填了內容的欄位，都要在 `sources` 裡說明它從哪裡來：
+
+- `source`：只能是 `extracted` 或 `inferred`。
+  - `extracted`：受訪者**明確講過**這件事。必須附上 `evidence`。
+  - `inferred`：你從上下文整理、歸納出來的，沒有人直接這樣講。
+- `evidence`：從下面的【可引用的原文】裡挑 1 到 3 句，
+  `line_ref` 與 `quote` 都要**一字不差**照抄那一行。
+  - 只能引用清單裡有的句子，不要自己改寫、拼接或縮寫。
+  - 找不到能直接佐證的句子，就把 `source` 寫成 `inferred`、`evidence` 留空陣列。
+
+程式會在本地把每一句引文拿去比對原文；對不回去的引文不算數，
+那一欄會被降成 `inferred`。所以**寧可誠實寫 inferred，也不要湊一句引文**。
+空的欄位不需要寫進 `sources`。
+
 【語言】
 `background`、`request`、`benefit_kpi`、以及自己補寫的 Others 選項，一律使用「{output_lang}」撰寫。
 清單裡挑出來的 `scope` 與 `pain_points` 維持清單原文（英文），不要翻譯——
@@ -87,7 +102,11 @@ URD 回答的是「系統要長什麼樣」，Intake Form 回答的是
   "pain_points": [""],
   "benefit_kpi": [""],
   "wish_hris_integration": "",
-  "wish_lifecycle_implementation": ""
+  "wish_lifecycle_implementation": "",
+  "sources": {
+    "background": {"source": "extracted", "evidence": [{"line_ref": "T1-0001", "quote": ""}]},
+    "request": {"source": "inferred", "evidence": []}
+  }
 }
 
 【URD 內容】
@@ -95,3 +114,6 @@ URD 回答的是「系統要長什麼樣」，Intake Form 回答的是
 
 【原始事實】
 {facts}
+
+【可引用的原文】（`sources.evidence` 只能從這裡挑）
+{quotes}

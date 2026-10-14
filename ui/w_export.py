@@ -99,6 +99,8 @@ class ExportPage(QWidget):
     # 存放位置的設定入口在這一頁（見 `loc_label` 旁邊那一行的理由），
     # 但真正改設定的邏輯在 MainWindow —— 這裡只發出請求。
     change_location = pyqtSignal()
+    # 匯出成功（帶檔案數）。工作台用它在 Export 分頁標一個綠色勾。
+    exported = pyqtSignal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -263,13 +265,17 @@ class ExportPage(QWidget):
         # **預覽是一張紙，不是一塊滿版的文字區。** 寬螢幕上滿版的話，表格被拉到
         # 1400 多 px、一行字橫跨整個螢幕，看起來不像一份文件（2026-10-13 UI/UX
         # 審查）。灰底上放一張有行寬上限的白紙，跟 URD 分頁同一個隱喻（§6.5b）。
-        holder, paper, pl = reading_column(T.READ_MAX_WIDE, margin=T.S4)
+        # 紙寬用 `DOC_MAX`（920）而不是工作區的 1100：這是**即將寄出去的文件**，
+        # 版心要像 A4 而不是像螢幕。內距 44 像紙的頁邊距。
+        # **不畫陰影**（theme 開頭：QSS 沒有 box-shadow，層次一律靠底色明度差）——
+        # 灰底畫布上一張白紙＋1px 邊框，已經讀得出「這是一張紙」。
+        holder, paper, pl = reading_column(T.DOC_MAX, margin=T.S5)
         paper.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.preview = QTextBrowser()
         self.preview.setFrameShape(QFrame.NoFrame)
         self.preview.setStyleSheet(
             "QTextBrowser { background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx; }"
-            % (T.SURFACE, T.BORDER, T.R_CARD, T.S5))
+            % (T.SURFACE, T.BORDER, T.R_INPUT, T.sp(44)))
         pl.addWidget(self.preview, 1)
         rl.addWidget(holder, 1)
         lay.addWidget(right, 1)
@@ -945,6 +951,7 @@ class ExportPage(QWidget):
             self.status.setText(tr("已輸出 %d 個檔案（有錯誤）") % len(written))
             return
         self.status.setText(tr("已輸出 %d 個檔案至 %s") % (len(written), d))
+        self.exported.emit(len(written))
 
     def feedback_code(self) -> str:
         if not self.project:

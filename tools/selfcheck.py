@@ -262,7 +262,7 @@ CHECKS = [
     ("export/intake_render.py", "\"Request\"", "匯出把 Request 印成自己的一段"),
     ("ui/w_intake.py", "self.in_request", "手填表也有 Request（開舊檔再存不會清掉）"),
     ("ui/tab_intake.py", "def _place_cards", "Intake 分頁照範本排成卡片，窄時改單欄"),
-    ("ui/w_export.py", "reading_column(T.READ_MAX_WIDE", "Export 預覽是有行寬上限的紙"),
+    ("ui/w_export.py", "reading_column(T.DOC_MAX", "Export 預覽是有固定紙寬的文件"),
     ("ui/theme.py", "INPUT_BORDER", "輸入框的框比容器深一階"),
     ("ui/w_export.py", "def _open_usage_form", "Export 頁的填使用回饋入口（與單獨的複製鈕並存）"),
     ("ui/w_processing.py", "def _open_issue_form", "失敗頁的回報問題入口（與單獨的複製鈕並存）"),
@@ -1156,6 +1156,28 @@ CHECKS = [
      "版本欄位已拿掉，且墓碑註解說明為什麼"),
     ("tools/uitest_sources.py", "def test_no_version_field",
      "有工具在守它不會被加回來"),
+
+    # --- 2026-10-14：UI/UX 審查（設計系統、頂部、來源標示） ---
+    ("ui/theme.py", "_BASE_DOC_MAX = 920", "文件檢視器（Transcript／Export 預覽）有固定紙寬"),
+    ("ui/tab_transcript.py", "reading_column(T.DOC_MAX", "Transcript 置中、有紙寬上限"),
+    ("ui/theme.py", "BUTTON_TIERS = {", "按鈕階層有唯一清單"),
+    ("ui/theme.py", "QPushButton#Link {", "第三層（純文字）按鈕有樣式"),
+    ("ui/theme.py", "def check_image", "勾選框畫得出勾，不是實心方塊"),
+    ("ui/widgets/common.py", "class StatusIcon", "狀態符號一個語意一個形狀"),
+    ("ui/widgets/common.py", "def status_qicon", "分頁圖示與 StatusIcon 同一種畫法"),
+    ("ui/widgets/common.py", "class EmptyState", "空狀態元件"),
+    ("ui/app.py", "def set_identity", "TopBar：標題深色、身分資訊是 chip"),
+    ("ui/app.py", "def _fit_chips", "TopBar 窄的時候從右邊藏 chip"),
+    ("ui/app.py", "def _refresh_tab_status", "分頁狀態點只標本地算得出來的狀態"),
+    ("ui/tab_urd.py", "CountBadge(\"Extracted\"", "統計條是徽章"),
+    ("ui/tab_urd.py", "self.pill_edit = Pill(\"Edited\"", "URD 欄位標題列看得出「人改過」"),
+    ("core/intake.py", "def field_state", "Intake 每一欄有來源狀態"),
+    ("core/intake.py", "def intake_gaps", "Intake 空欄清單只有一份判斷"),
+    ("ai/engine.py", "def _intake_provenance", "Intake 的 Extracted 要靠本地驗證掙來"),
+    ("ai/engine.py", "def _quote_digest", "P6 拿得到已驗證過的引文"),
+    ("ai/prompts/p6_intake.md", "{quotes}", "P6 提示詞有可引用的原文"),
+    ("ui/tab_intake.py", "class StateTag", "Intake 欄位旁有來源標籤"),
+    ("tools/uitest_intake.py", "def test_provenance", "有工具在守 Intake 的來源標示"),
 ]
 
 

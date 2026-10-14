@@ -152,6 +152,10 @@ _BASE_PAPER_STEP = 110
 # 含表格與流程圖的章節（Requirement List / Detail）另給一組上限：
 # 那些內容不是拿來逐字讀的，硬套 760 只會逼出橫向捲軸。
 _BASE_READ_MAX_WIDE = 1100
+# **文件檢視器的紙寬**：Transcript 與 Export 預覽。它們是「一份要讀的文件」，
+# 不是工作區 —— 行號欄（68）＋ 760 的行寬 ＋ 兩側內距，920 剛好裝得下，
+# 再寬就退回「一行 80 個字」（2026-10-14 UI/UX 審查：寬螢幕上被拉得太長）。
+_BASE_DOC_MAX = 920
 
 # 佐證面板的寬度區間。閱讀欄有上限，所以寬螢幕上一定會剩下空間 ——
 # 與其全部變成灰底，不如給右欄：佐證是 context 不是 measure，
@@ -169,6 +173,7 @@ R_CARD, R_INPUT, R_PILL = _BASE_RADIUS
 FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL = _BASE_FONT
 FS_READ = _BASE_FONT_READ
 READ_MAX, READ_MAX_WIDE = _BASE_READ_MAX, _BASE_READ_MAX_WIDE
+DOC_MAX = _BASE_DOC_MAX
 READ_MAX_ROOMY, READ_STEP = _BASE_READ_MAX_ROOMY, _BASE_READ_STEP
 PAPER_MAX, PAPER_STEP = _BASE_PAPER_MAX, _BASE_PAPER_STEP
 EVIDENCE_W, EVIDENCE_W_MAX = _BASE_EVIDENCE_W, _BASE_EVIDENCE_W_MAX
@@ -205,7 +210,7 @@ def apply_scale(factor: float) -> float:
     global FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL
     global FS_READ, READ_MAX, READ_MAX_WIDE, EVIDENCE_W, EVIDENCE_W_MAX
     global EVIDENCE_W_MIN
-    global READ_MAX_ROOMY, READ_STEP, PAPER_MAX, PAPER_STEP
+    global READ_MAX_ROOMY, READ_STEP, PAPER_MAX, PAPER_STEP, DOC_MAX
 
     UI_SCALE = max(0.8, min(2.0, float(factor or 1.0)))
     S1, S2, S3, S4, S5, S6 = (sp(v) for v in _BASE_SPACING)
@@ -220,6 +225,7 @@ def apply_scale(factor: float) -> float:
     EVIDENCE_W_MIN = sp(_BASE_EVIDENCE_W_MIN)
     READ_MAX_ROOMY, READ_STEP = sp(_BASE_READ_MAX_ROOMY), sp(_BASE_READ_STEP)
     PAPER_MAX, PAPER_STEP = sp(_BASE_PAPER_MAX), sp(_BASE_PAPER_STEP)
+    DOC_MAX = sp(_BASE_DOC_MAX)
     return UI_SCALE
 
 # **微軟正黑體排第一，不是 Noto Sans TC**（2026-09-04 使用者指定）。
@@ -315,6 +321,60 @@ def palette():
     return p
 
 
+# 按鈕階層。`QPushButton` 的 objectName 只能是這幾個（或空字串＝預設的
+# Secondary）。`tools/uitest_editing.py` 走過整個工作台確認沒有例外 ——
+# 一個拼錯的 objectName 不會拋錯，只會讓那顆按鈕悄悄退回預設樣式。
+BUTTON_TIERS = {
+    "Primary": "primary",
+    "": "secondary", "Secondary": "secondary", "Pill": "secondary",
+    "PillPrimary": "secondary", "Ghost": "secondary",
+    "Link": "tertiary",
+    "Danger": "destructive",
+}
+
+
+def check_image() -> str:
+    """畫一個白色的勾，存成 PNG，回傳路徑（給 QSS 的 `image: url()` 用）。
+
+    **不用 SVG**：那要靠 Qt 的 qsvg 外掛，打包後有沒有被收進去沒有人驗過
+    （§10 第 1 項）。PNG 是 Qt 內建就讀得懂的格式。畫成 2 倍大，
+    QSS 會縮到 indicator 的大小，高 DPI 螢幕上才不會糊。
+
+    寫在 `user_dir()`（鐵則 8），失敗回空字串 —— 呼叫端退回實心方塊。
+    只在有 QGuiApplication 時才畫：QPixmap 需要它，而 `qss()` 也會在
+    沒有 GUI 的工具裡被呼叫。
+    """
+    try:
+        import os
+        from PyQt5.QtCore import QPointF, Qt
+        from PyQt5.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen
+        if QGuiApplication.instance() is None:
+            return ""
+        from core.project import user_dir
+        d = os.path.join(user_dir(), "cache")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "check_v1.png")
+        if not os.path.exists(path):
+            img = QImage(32, 32, QImage.Format_ARGB32)
+            img.fill(Qt.transparent)
+            p = QPainter(img)
+            p.setRenderHint(QPainter.Antialiasing)
+            pen = QPen(QColor("#FFFFFF"), 4.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            p.setPen(pen)
+            p.drawPolyline(QPointF(7.5, 16.5), QPointF(13.5, 22.5), QPointF(24.5, 10.0))
+            p.end()
+            if not img.save(path, "PNG"):
+                return ""
+        return path.replace("\\", "/")
+    except Exception:                                          # noqa: BLE001
+        return ""
+
+
+def _check_qss() -> str:
+    path = check_image()
+    return ('image: url("%s");' % path) if path else ""
+
+
 def qss() -> str:
     return """
 * { font-family: %(font)s; }
@@ -404,8 +464,26 @@ QPushButton#PillPrimary {
    毫無反應，讀起來像一塊不能按的標籤（`Pill:disabled` 是同一個坑）。 */
 QPushButton#PillPrimary:hover:enabled  { background: %(ring)s; }
 QPushButton#PillPrimary:pressed:enabled{ background: %(ring)s; color: #FFFFFF; }
-QPushButton#Danger { color: %(red)s; border-color: %(border)s; }
-QPushButton#Danger:hover { background: %(red_soft)s; border-color: %(red)s; }
+/* ---------- 按鈕階層（2026-10-14 定案，`BUTTON_TIERS` 是唯一清單）----------
+   Primary   一頁一顆的主要動作（匯出、開始分析）
+   Secondary 白底框線：預設 QPushButton、Pill（小一號，也當可勾選的開關/格式標籤）、
+             Ghost（框線更淡，用在卡片裡的次要動作）
+   Link      純文字：跳至該欄位、變更…、複製問題 —— 低權重、就地的動作
+   Danger    移除／刪除。**靜止時不畫框**：跟一般按鈕長得一樣的話，
+             「移除」與「編輯」並排時只差在字的顏色，很容易按錯。 */
+QPushButton#Link {
+    background: transparent; border: 1px solid transparent; color: %(primary)s;
+    padding: 4px 6px; font-size: %(fs_sm)dpx; font-weight: 600;
+}
+QPushButton#Link:hover:enabled { background: %(primary_soft)s; }
+QPushButton#Link:pressed:enabled { background: %(ring)s; }
+QPushButton#Link:disabled { color: %(text_dis)s; background: transparent; border-color: transparent; }
+QPushButton#Danger {
+    background: transparent; color: %(red)s; border: 1px solid transparent; padding: 6px 10px;
+}
+QPushButton#Danger:hover:enabled { background: %(red_soft)s; border-color: %(red_soft)s; }
+QPushButton#Danger:pressed:enabled { background: %(red_soft)s; border-color: %(red)s; }
+QPushButton#Danger:disabled { color: %(text_dis)s; background: transparent; border-color: transparent; }
 
 /* ---------- 輸入 ---------- */
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateEdit, QSpinBox {
@@ -501,12 +579,19 @@ QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 QCheckBox { spacing: 8px; color: %(text)s; background: transparent; }
 QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %(input_border)s;
     border-radius: 3px; background: %(surface)s; }
-QCheckBox::indicator:checked { background: %(primary)s; border-color: %(primary)s; }
+/* **勾選要畫得出勾。** 以前是一塊實心藍方塊，跟「選中的文件」「題目」
+   「完成狀態」長得一樣，四種語意共用同一個符號（2026-10-14 UI/UX 審查）。
+   勾是程式畫出來的 PNG（`check_image()`），畫不出來就退回實心方塊 ——
+   降級可以，壞掉不行。 */
+QCheckBox::indicator:checked { background: %(primary)s; border-color: %(primary)s; %(check_img)s }
+QCheckBox::indicator:hover { border-color: %(input_border_h)s; }
+QCheckBox::indicator:checked:hover { background: %(primary_h)s; border-color: %(primary_h)s; }
 /* 停用的勾選框要**看得出**是停用的。上面那條寫死了文字色，所以 Qt 自己的
    停用灰被蓋掉 —— 2026-09-22 Export 頁「PRD 交接註記」沒勾 Markdown 時
    停用，畫面上卻跟能按的一模一樣（與 `Pill:disabled` 同一個坑）。 */
 QCheckBox:disabled { color: %(text_dis)s; }
 QCheckBox::indicator:disabled { background: %(divider)s; border-color: %(divider)s; }
+QCheckBox::indicator:checked:disabled { background: %(text_dis)s; border-color: %(text_dis)s; }
 QProgressBar { background: %(divider)s; border: none; border-radius: 3px; height: 6px;
     text-align: center; color: transparent; }
 QProgressBar::chunk { background: %(primary)s; border-radius: 3px; }
@@ -521,7 +606,7 @@ QSplitter::handle:horizontal { width: 1px; }
         input_border=INPUT_BORDER, input_border_h=INPUT_BORDER_HOVER,
         primary=PRIMARY, primary_h=PRIMARY_HOVER, primary_p=PRIMARY_PRESS,
         primary_soft=PRIMARY_SOFT, ring=PRIMARY_RING, grey_soft=GREY_SOFT,
-        red=RED, red_soft=RED_SOFT,
+        red=RED, red_soft=RED_SOFT, check_img=_check_qss(),
         r_card=R_CARD, r_input=R_INPUT, r_pill=R_PILL,
         fs_xs=FS_XS, fs_sm=FS_SM, fs_md=FS_MD, fs_lg=FS_LG, fs_xl=FS_XL, fs_xxl=FS_XXL,
     )

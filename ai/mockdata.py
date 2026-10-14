@@ -491,6 +491,25 @@ INTAKE = {
     "wish_lifecycle_implementation": "",
     "wish_priority": "High",
     "approving_manager": "陳協理",
+    # 來源標示（2026-10-14）。四條路徑各走一次，離屏驗收才看得到每一種長相：
+    # background / pain_points / benefit_kpi -> 引文對得回原文 -> Extracted
+    # request / wish_hris_integration         -> 自稱 inferred            -> Inferred
+    # scope                                    -> **自稱 extracted 但引文是掰的**
+    #                                             -> 本地降成 Inferred 並 log warn
+    # wish_lifecycle_implementation           -> 空的                     -> Missing
+    "sources": {
+        "background": {"source": "extracted", "evidence": [
+            {"line_ref": "T1-0012", "quote": "核准信一發出去就沒下文，我要一直追，追到後來很像在催債"},
+            {"line_ref": "T1-0024", "quote": "我們統計過平均是 5.2 天，最久的一件拖了兩個禮拜"}]},
+        "request": {"source": "inferred", "evidence": []},
+        "scope": {"source": "extracted", "evidence": [
+            {"line_ref": "T1-0003", "quote": "台灣所有 HR 都會用到這套流程"}]},
+        "pain_points": {"source": "extracted", "evidence": [
+            {"line_ref": "T1-0008", "quote": "我先在 SFSF 建好，再開 Excel 算薪，兩邊資料要自己對"}]},
+        "benefit_kpi": {"source": "extracted", "evidence": [
+            {"line_ref": "T1-0028", "quote": "目標是把 5.2 天壓到兩天以內，這是今年的重點"}]},
+        "wish_hris_integration": {"source": "inferred", "evidence": []},
+    },
 }
 
 

@@ -40,7 +40,7 @@ import os
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from .project import resource_path, safe_filename, unique_path, user_config_dir, workspace_dir
 from .schema import (Evidence, Meta, SRC_EXTRACTED, SRC_KIND_DOCUMENT, Source,
@@ -58,6 +58,31 @@ KPI_POINT_LIMIT = 80               # 一條 KPI 是「指標＋基準＋目標�
                                     # 90%」這種長度，太長通常代表夾帶了敘述
 REQUEST_POINT_COUNT = 3
 KPI_POINT_COUNT = 3                # 「約列三點」——固定三格，不是一份清單
+
+# --------------------------------------------------------------------------
+# 來源標示（2026-10-14 使用者選擇「擴充 P6 回傳引文、本地驗證後才標 Extracted」）
+#
+# P6 產的欄位以前是純字串，畫面上看不出哪一格是受訪者講過的、哪一格是 AI
+# 整理出來的。**標 Extracted 的前提是那一格真的有對得回原文的引文** ——
+# 跟 URD 欄位同一條鐵則 5，也用同一支 `core/evidence.verify_all()` 驗。
+# AI 自稱 extracted 但引文一句都對不回去，一律降成 inferred。
+#
+# 兩個人工欄位（優先序、核決主管）不在這裡：它們不是 AI 的產出，
+# 沒有「來源」可講，只有「填了沒有」。
+# --------------------------------------------------------------------------
+INTAKE_TRACED = ("background", "request", "scope", "pain_points", "benefit_kpi",
+                 "wish_hris_integration", "wish_lifecycle_implementation")
+INTAKE_MANUAL = ("wish_priority", "approving_manager")
+
+# field_state() 的回傳值
+ST_EXTRACTED = "extracted"        # 有對得回訪談原文的引文
+ST_INFERRED = "inferred"          # AI 整理／推導，沒有站得住的引文
+ST_UNCONFIRMED = "unconfirmed"    # 引文只對得回參考文件，不是人講的
+ST_MISSING = "missing"            # 訪談中沒有談到
+ST_EDITED = "edited"              # 使用者改過（不論原本是什麼）
+ST_UNKNOWN = "unknown"            # 舊專案檔：那時候還沒有來源標示
+ST_TODO = "todo"                  # 人工欄位，還沒填
+ST_FILLED = "filled"              # 人工欄位，填了
 
 
 @dataclass
@@ -98,7 +123,11 @@ class IntakeForm:
     wish_lifecycle_implementation: str = ""
     wish_priority: str = ""            # "High" | "Medium" | "Low"
     approving_manager: str = ""
-    schema_version: int = 3
+    # 每個 AI 欄位的來源：{key: {"source": ..., "evidence": [Evidence dict],
+    # "edited": bool}}。**空的代表沒有標示**（手填的表、或來源標示上線之前的
+    # 舊專案檔）—— 那時候畫面顯示「未標來源」，不假裝知道。
+    provenance: Dict[str, dict] = field(default_factory=dict)
+    schema_version: int = 4
 
     @staticmethod
     def blank() -> "IntakeForm":
@@ -127,6 +156,7 @@ class IntakeForm:
             "wish_lifecycle_implementation": self.wish_lifecycle_implementation,
             "wish_priority": self.wish_priority,
             "approving_manager": self.approving_manager,
+            "provenance": {k: dict(v) for k, v in self.provenance.items()},
         }
 
     @staticmethod
@@ -154,11 +184,63 @@ class IntakeForm:
             wish_lifecycle_implementation=str(d.get("wish_lifecycle_implementation", "")),
             wish_priority=str(d.get("wish_priority", "")),
             approving_manager=str(d.get("approving_manager", "")),
+            provenance={str(k): dict(v) for k, v in (d.get("provenance") or {}).items()
+                        if isinstance(v, dict) and k in INTAKE_TRACED},
             schema_version=int(d.get("schema_version", 1)),
         )
 
+    # -- 來源 ----------------------------------------------------------------
+    def value_of(self, key: str):
+        return getattr(self, key, "")
+
+    def evidence_of(self, key: str) -> List[Evidence]:
+        return [Evidence.from_dict(e) for e in
+                (self.provenance.get(key) or {}).get("evidence", []) if isinstance(e, dict)]
+
+    def mark_edited(self, key: str):
+        """使用者改了一個 AI 欄位。**原本的來源與引文留著**（查得到改之前
+        依據的是什麼），只是狀態換成 edited —— 人寫的字不能繼續掛著
+        Extracted 的綠標。"""
+        if key in INTAKE_TRACED and self.provenance:
+            self.provenance.setdefault(key, {"source": ST_MISSING, "evidence": []})
+            self.provenance[key]["edited"] = True
+
+    def field_state(self, key: str) -> str:
+        val = self.value_of(key)
+        empty = not (val.strip() if isinstance(val, str) else val)
+        if key in INTAKE_MANUAL:
+            return ST_TODO if empty else ST_FILLED
+        if not self.provenance:
+            return ST_MISSING if empty else ST_UNKNOWN
+        p = self.provenance.get(key) or {}
+        if p.get("edited"):
+            return ST_MISSING if empty else ST_EDITED
+        if empty:
+            return ST_MISSING
+        src = p.get("source")
+        return src if src in (ST_EXTRACTED, ST_INFERRED, ST_UNCONFIRMED) else ST_INFERRED
+
     def to_json(self, indent: int = 2) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=indent)
+
+
+def intake_gaps(form: IntakeForm) -> List[str]:
+    """還空著的欄位名稱（公司範本的英文欄名，跟畫面上的卡片標題一致）。
+
+    分頁狀態點與畫面提示共用 —— 兩處各自判斷「哪些是空的」遲早會不一致。
+    Life Cycle Implementation 不算：受訪者常常只講得出其中一個時程。
+    """
+    out = []
+    for name, empty in (("Background", not form.background),
+                        ("Request", not form.request),
+                        ("Scope", not form.scope),
+                        ("Pain-point", not form.pain_points),
+                        ("Benefit (KPI)", not form.benefit_kpi),
+                        ("Priority", not form.wish_priority.strip()),
+                        ("Approving manager", not form.approving_manager.strip())):
+        if empty:
+            out.append(name)
+    return out
 
 
 # --------------------------------------------------------------------------

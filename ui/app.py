@@ -55,14 +55,26 @@ class TopBar(QFrame):
         lay.addWidget(brand)
         d = QFrame(); d.setObjectName("VDivider"); d.setFixedWidth(1); d.setFixedHeight(T.sp(20))
         lay.addWidget(d)
+        # **專案標題深色、身分資訊用灰色 chip**（2026-10-14 UI/UX 審查）。
+        # 以前五樣東西用「·」串成一行同色的字，標題跟日期一樣重，眼睛找不到
+        # 「這是哪一份」。**不另外加一列 metadata bar**：§6.7 才把三層 chrome
+        # 併成兩層（1280x800 上省下 10% 的高度），chip 放在同一列就有層次。
         self.title = ElidedLabel("")
-        self.title.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_MD))
+        self.title.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;"
+                                 % (T.TEXT, T.FS_MD))
         # **stretch 給標題自己，不要另外放一個 addStretch。**
         # ElidedLabel 的水平策略是 Ignored（那是它能截斷的前提），
         # 旁邊再放一個 stretch 的話，多出來的寬度全被 spacer 拿走，
         # 標題只分到 0px -> 截成空字串 -> 整串專案名／URD-ID 從畫面上消失，
         # 而且不會有任何錯誤訊息。
         lay.addWidget(self.title, 1)
+        # chip 放在標題**右邊**、標題吃 stretch：空間不夠時標題先截斷，
+        # 再不夠就從最後一顆 chip 開始藏（`_fit_chips`）。chip 不截斷 ——
+        # 「URD-FD63…」這種半截的識別碼比沒有更糟。全文一律在標題的 tooltip。
+        self.chips = []
+        self._chip_row = QHBoxLayout()
+        self._chip_row.setSpacing(T.S1)
+        lay.addLayout(self._chip_row)
         # provider 刻意**不用** ElidedLabel：那是「示範模式」的警示，
         # 被截成空字串等於警示消失。可截斷的是標題那一串（專案名 · URD-ID ·
         # 廠區 · 日期）—— 那是查閱用的身分資訊，截斷之後全文還在 tooltip 裡，
@@ -86,6 +98,56 @@ class TopBar(QFrame):
         self.btn_new.setObjectName("Pill")
         self.btn_new.setVisible(False)
         lay.addWidget(self.btn_new)
+
+    # 標題至少要留這麼寬，才開始藏 chip。比這個窄的標題已經讀不出是哪一份。
+    TITLE_MIN = 160
+
+    def set_identity(self, title: str, chips=()):
+        """專案標題＋身分 chip（URD-ID／部門／日期）。空字串的項目不顯示。"""
+        from .widgets.common import Chip
+        chips = [c for c in chips if c]
+        self.title.setText(title or "")
+        self.title.setToolTip("　·　".join([title] + chips) if title else "")
+        for c in self.chips:
+            self._chip_row.removeWidget(c)
+            c.setParent(None)
+        self.chips = [Chip(c) for c in chips]
+        for c in self.chips:
+            self._chip_row.addWidget(c)
+        self._fit_chips()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_chips()
+
+    def _fit_chips(self):
+        """窄的時候從右邊開始藏 chip，直到標題拿得到 `TITLE_MIN`。
+
+        用**沒有 chip 時標題能拿到的寬度**倒推，不讀 `self.title.width()`：
+        後者在 layout 重排之前是舊值，藏一顆、量一次會在兩個狀態之間抖動
+        （SummaryBar.full_width() 是同一個理由）。
+        """
+        if not self.chips:
+            return
+        lay = self.layout()
+        m = lay.contentsMargins()
+        used = m.left() + m.right()
+        n = 0
+        for i in range(lay.count()):
+            it = lay.itemAt(i)
+            w = it.widget()
+            if w is None or w is self.title or w.isHidden():
+                continue
+            used += w.sizeHint().width()
+            n += 1
+        used += lay.spacing() * (n + 1)
+        room = self.width() - used - T.sp(self.TITLE_MIN)
+        for c in self.chips:
+            need = c.sizeHint().width() + self._chip_row.spacing()
+            show = room >= need
+            c.setVisible(show)
+            if show:
+                room -= need
 
 
 # 保留參考，避免重建後的視窗被垃圾回收
@@ -263,7 +325,65 @@ class MainWindow(QMainWindow):
         self.tab_urd.changed.connect(self._on_doc_changed)
         self.tab_analysis.jump_requested.connect(self._jump_to_field)
         self.tab_analysis.export_strategy.connect(self._export_strategy)
+        self.tab_export.exported.connect(self._on_exported)
+        self._exported = False
         return tabs
+
+    # -- 分頁狀態 ----------------------------------------------------------
+    def _refresh_tab_status(self):
+        """分頁標籤前的狀態符號。**只標本地算得出來的狀態。**
+
+        UI/UX 審查建議把分頁做成 1–5 的流程步驟、每一步標「完成」。沒有照做，
+        理由是「完成」在這裡沒有誠實的定義：URD 要怎樣才算完成？那是使用者
+        的判斷，我們編一個出來，等於在畫面上替他下結論。所以只標三件我們
+        **確實知道**的事：
+
+        * URD：還有沒有資料的欄位、或只有文件佐證的欄位 -> 琥珀點
+        * Intake Form：還有空欄（包含兩個一定要人填的）-> 琥珀點
+        * Export：這次開啟之後已經成功匯出過 -> 綠色勾
+
+        AI Analysis 與 Transcript 不標：前者是判斷不是待辦，後者是參考資料。
+        狀態點旁邊一律有 tooltip 講原因 —— 只有一個點而說不出為什麼，
+        使用者會以為那是錯誤。
+        """
+        from core import completeness
+        from .widgets.common import status_qicon
+        from PyQt5.QtGui import QIcon
+        tabs = getattr(self, "tabs", None)
+        if tabs is None:
+            return
+
+        def put(w, kind, tip):
+            i = tabs.indexOf(w)
+            if i < 0:
+                return
+            tabs.setTabIcon(i, status_qicon(kind) if kind else QIcon())
+            tabs.setTabToolTip(i, tip)
+
+        doc = self.project.doc if self.project else None
+        if doc is not None:
+            ds = completeness.compute(doc)
+            if ds.missing or ds.unconfirmed:
+                parts = []
+                if ds.missing:
+                    parts.append(tr("%d 項沒有資料") % ds.missing)
+                if ds.unconfirmed:
+                    parts.append(tr("%d 項只有文件佐證、待訪談確認") % ds.unconfirmed)
+                put(self.tab_urd, "dot", "，".join(parts))
+            else:
+                put(self.tab_urd, "", "")
+        form = getattr(self.project, "intake", None) if self.project else None
+        if form is not None:
+            from core.intake import intake_gaps
+            gaps = intake_gaps(form)
+            put(self.tab_intake, "dot" if gaps else "",
+                (tr("還有 %d 欄要填：%s") % (len(gaps), "、".join(gaps))) if gaps else "")
+        put(self.tab_export, "done" if self._exported else "",
+            tr("這次已經匯出過") if self._exported else "")
+
+    def _on_exported(self, n: int):
+        self._exported = n > 0
+        self._refresh_tab_status()
 
     def _load_intake(self):
         self.tab_intake.set_form(getattr(self.project, "intake", None))
@@ -507,6 +627,8 @@ class MainWindow(QMainWindow):
         # 不是 URD —— 那時候的 URD 只是一份 0/6 的草稿，落在上面會讓人
         # 以為那就是成果。這正是 §11.6 禁止的「變弱而畫面照舊」。
         # 有 Intake Form 就落在它上面：勾了它的人，這一趟要交出去的就是它。
+        self._exported = False
+        self._refresh_tab_status()
         if self.tabs.indexOf(self.tab_intake) >= 0:
             self.tabs.setCurrentWidget(self.tab_intake)
         else:
@@ -514,9 +636,8 @@ class MainWindow(QMainWindow):
                 self.tab_urd if doc.has_interview() else self.tab_analysis)
         # 文件身分（URD-ID / 部門 / 日期）跟專案標題放在一起 ——
         # 它們本來就是同一類資訊，而且省下統計條的寬度給分頁列。
-        self.top.title.setText("　·　".join(
-            x for x in (doc.meta.title, doc.meta.urd_id,
-                        doc.meta.department, doc.meta.date) if x))
+        self.top.set_identity(doc.meta.title,
+                              (doc.meta.urd_id, doc.meta.department, doc.meta.date))
         self.top.btn_save.setVisible(True)
         self.top.btn_new.setVisible(True)
         self.active_kind = "urd"
@@ -570,6 +691,7 @@ class MainWindow(QMainWindow):
         # （2026-09-04 使用者回報「點了已確認，這段文字也沒有動態調整」）。
         # 它是本地決定性計算、成本可忽略，沒有理由不即時更新。
         self.tab_export.refresh_confirmation()
+        self._refresh_tab_status()
 
     # -- UI 縮放 ---------------------------------------------------------
     def _scale_menu(self):
@@ -741,7 +863,7 @@ class MainWindow(QMainWindow):
         if self.active_kind == "intake":
             path = self.intake.save()
             self.top.btn_save.setText("Save")
-            self.top.title.setText(self.intake.form.meta.title or tr("Intake Form"))
+            self.top.set_identity(self.intake.form.meta.title or tr("Intake Form"))
             self.processing.append_log("info", tr("已儲存：%s") % path)
             return
         if not self.project:
@@ -758,7 +880,7 @@ class MainWindow(QMainWindow):
         self.intake.new_form()
         self.top.btn_save.setVisible(False)
         self.top.btn_new.setVisible(False)
-        self.top.title.setText("")
+        self.top.set_identity("")
         self._goto(PAGE_UPLOAD)
 
     # -- Intake Form -------------------------------------------------------
@@ -773,7 +895,7 @@ class MainWindow(QMainWindow):
         if form is not None:
             self.intake.load_form(form, path)
         self.active_kind = "intake"
-        self.top.title.setText(self.intake.form.meta.title or tr("Intake Form"))
+        self.top.set_identity(self.intake.form.meta.title or tr("Intake Form"))
         self.top.btn_save.setVisible(True)
         self.top.btn_new.setVisible(True)
         self._goto(PAGE_INTAKE)

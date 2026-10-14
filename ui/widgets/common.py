@@ -703,3 +703,200 @@ class ClickableFrame(QFrame):
         if e.button() == Qt.LeftButton:
             self.clicked.emit()
         super().mouseReleaseEvent(e)
+
+
+# --------------------------------------------------------------------------
+# 狀態符號 —— **一個語意一個形狀**（2026-10-14 UI/UX 審查）
+#
+# 以前「勾選框」「選中的文件」「題目」「完成」全部是同一塊藍色實心方塊，
+# 使用者分不出哪一個能按、哪一個只是在講狀態。現在的分工：
+#
+#   QCheckBox      能按的開關，打勾（theme.check_image）
+#   選中的文件       主色框線（Export 的 DocBlock），不用符號
+#   question       一道題目（追問表）—— 只是標記，不能按
+#   done           已完成（綠色勾）
+#   warn           要注意／缺漏（琥珀驚嘆號）
+#   dot            狀態點（分頁列）
+#
+# 全部用 QPainter 畫，不用 emoji 或字型裡的符號（theme 開頭那條規則：
+# 跨系統字型渲染不一致），也不用 SVG（打包後的 qsvg 外掛沒驗過）。
+# --------------------------------------------------------------------------
+class StatusIcon(QWidget):
+    KINDS = ("question", "done", "warn", "dot")
+
+    def __init__(self, kind: str, color: str = "", size: int = 0, parent=None):
+        super().__init__(parent)
+        self.kind = kind if kind in self.KINDS else "dot"
+        self.color = color or {"question": T.PRIMARY, "done": T.GREEN,
+                               "warn": T.AMBER, "dot": T.AMBER_ACCENT}[self.kind]
+        size = size or T.sp(18)
+        self.setFixedSize(size, size)
+
+    def set_kind(self, kind: str, color: str = ""):
+        self.kind = kind if kind in self.KINDS else "dot"
+        if color:
+            self.color = color
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        paint_status(p, float(self.width()), float(self.height()), self.kind, self.color)
+        p.end()
+
+
+_STATUS_DEFAULT = {"question": "PRIMARY", "done": "GREEN", "warn": "AMBER",
+                   "dot": "AMBER_ACCENT"}
+
+
+def paint_status(p, w: float, h: float, kind: str, color: str = ""):
+    """StatusIcon 與分頁圖示共用的畫法 —— 同一個語意只能有一種長相。"""
+    p.setRenderHint(QPainter.Antialiasing)
+    c = QColor(color or getattr(T, _STATUS_DEFAULT.get(kind, "AMBER_ACCENT")))
+    if kind == "dot":
+        r = min(w, h) * 0.22
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(QPointF(w / 2, h / 2), r, r)
+        return
+    rect = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
+    if kind == "done":
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(rect)
+        pen = QPen(QColor("#FFFFFF"), max(1.6, w * 0.11), Qt.SolidLine,
+                   Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.drawPolyline(QPointF(w * 0.29, h * 0.52), QPointF(w * 0.44, h * 0.67),
+                       QPointF(w * 0.72, h * 0.36))
+    else:
+        # question：空心圓＋問號（是標記，不是按鈕，所以不填色）；
+        # warn：實心圓＋白色驚嘆號。文字只是一個字元，粗體、置中。
+        if kind == "question":
+            p.setPen(QPen(c, max(1.2, w * 0.08)))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(rect.adjusted(0.5, 0.5, -0.5, -0.5))
+            glyph = "?"
+        else:
+            p.setPen(Qt.NoPen)
+            p.setBrush(c)
+            p.drawEllipse(rect)
+            glyph = "!"
+            c = QColor("#FFFFFF")
+        f = QFont()
+        f.setPixelSize(int(h * 0.62))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(c)
+        p.drawText(rect, Qt.AlignCenter, glyph)
+
+
+def status_qicon(kind: str, color: str = "", size: int = 16):
+    """分頁標籤用的 QIcon。畫 2 倍大再標 devicePixelRatio，高 DPI 不糊。"""
+    from PyQt5.QtGui import QIcon, QPixmap
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    paint_status(p, float(size * 2), float(size * 2), kind, color)
+    p.end()
+    pm.setDevicePixelRatio(2.0)
+    return QIcon(pm)
+
+
+def link_button(text: str, tip: str = "") -> QPushButton:
+    """第三層按鈕（純文字，主色）。「跳至該欄位」「複製問題」這類就地的小動作。
+
+    **以前這類動作常是一個藍字 QLabel**（例如建議卡片的「跳至該欄位」），
+    看起來能按、其實要點整張卡片才有反應 —— 而 uitest_editing 的「每顆按鈕都
+    要有接收者」那條通則也看不到它，因為它根本不是按鈕。
+    """
+    b = QPushButton(text)
+    b.setObjectName("Link")
+    b.setCursor(Qt.PointingHandCursor)
+    if tip:
+        b.setToolTip(tip)
+    return b
+
+
+class Chip(QLabel):
+    """中性的資訊標籤（URD-ID、部門、日期）。跟 `Pill` 的差別：Pill 帶語意色、
+    講的是「狀態」；Chip 一律灰、講的是「身分資訊」，不搶視線。"""
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self.setStyleSheet(
+            "background:%s; color:%s; border:1px solid %s; border-radius:%dpx;"
+            "padding:1px 8px; font-size:%dpx;"
+            % (T.GREY_SOFT, T.TEXT_2, T.BORDER, T.R_INPUT, T.FS_XS))
+        # **高度要釘死。** 放進 TopBar 的水平 layout 之後，QLabel 預設會被拉成
+        # 跟整條標題列一樣高（52px 的灰色長方塊，不是 chip）。
+        f = QFont(self.font())
+        f.setPixelSize(T.FS_XS)
+        self.setFont(f)
+        self.setFixedHeight(QFontMetrics(f).height() + T.sp(8))
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+
+class CountBadge(QFrame):
+    """分頁列右側的統計徽章：數字＋名稱，淡色底。
+
+    數字是重點、名稱是說明，所以數字粗、名稱細；兩者同色，一眼看得出
+    「這一顆在講 Inferred」。`muted=True` 時（數量是 0）退成灰色 ——
+    0 個 Missing 不該跟 9 個 Missing 一樣顯眼。
+    """
+
+    def __init__(self, name: str, fg: str, bg: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("CountBadge")
+        self._name, self._fg, self._bg = name, fg, bg
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(T.sp(8), T.sp(2), T.sp(10), T.sp(2))
+        lay.setSpacing(T.sp(5))
+        self.num = QLabel("0")
+        self.lb = QLabel(name)
+        lay.addWidget(self.num)
+        lay.addWidget(self.lb)
+        self.set_muted(False)
+
+    def set_text(self, num: str):
+        self.num.setText(num)
+
+    def set_muted(self, muted: bool):
+        fg, bg = (T.TEXT_3, T.GREY_SOFT) if muted else (self._fg, self._bg)
+        self.setStyleSheet(
+            "QFrame#CountBadge { background:%s; border:none; border-radius:%dpx; }"
+            "QFrame#CountBadge QLabel { background: transparent; border: none; }"
+            % (bg, T.R_PILL))
+        self.num.setStyleSheet("color:%s; font-size:%dpx; font-weight:700;" % (fg, T.FS_SM))
+        self.lb.setStyleSheet("color:%s; font-size:%dpx;" % (fg, T.FS_SM))
+
+
+class EmptyState(QFrame):
+    """空狀態：符號＋一句標題＋一句說明（＋可選的動作）。
+
+    以前散落各處的「尚無建議。」是一行灰字，讀起來像還沒載入。空狀態要回答
+    兩件事：**這裡為什麼是空的**、**空的代表好事還是壞事**。所以符號分兩種：
+    `done`（沒有缺口 —— 好事）與 `question`（還沒有東西 —— 中性）。
+    """
+
+    def __init__(self, title: str, desc: str = "", kind: str = "question", parent=None):
+        super().__init__(parent)
+        self.setObjectName("EmptyState")
+        self.setStyleSheet(
+            "QFrame#EmptyState { background:%s; border:1px dashed %s; border-radius:%dpx; }"
+            "QFrame#EmptyState QLabel { background: transparent; border: none; }"
+            % (T.SURFACE, T.BORDER, T.R_CARD))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
+        lay.setSpacing(T.S3)
+        lay.addWidget(StatusIcon(kind, size=T.sp(20)), 0, Qt.AlignTop)
+        col = QVBoxLayout(); col.setSpacing(2)
+        self.title = QLabel(title)
+        self.title.setWordWrap(True)
+        self.title.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;" % (T.TEXT, T.FS_MD))
+        col.addWidget(self.title)
+        self.desc = QLabel(desc)
+        self.desc.setWordWrap(True)
+        self.desc.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
+        self.desc.setVisible(bool(desc))
+        col.addWidget(self.desc)
+        lay.addLayout(col, 1)

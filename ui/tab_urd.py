@@ -41,7 +41,7 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          resolve_source)
 from . import theme as T
 from .widgets.flow_canvas import FlowView
-from .widgets.common import (ClampedLabel, ClickableFrame, Pill, ProgressDot,
+from .widgets.common import (ClampedLabel, ClickableFrame, CountBadge, Pill, ProgressDot,
                              card, edit_box, hline, label, body_text,
                              forward_text_clicks,
                              reading_column, rich_body, spacer)
@@ -78,17 +78,22 @@ class SummaryBar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(T.S4, 0, T.S5, 0)
         lay.setSpacing(T.S4)
-        self.sections = self._stat("Sections Filled", T.TEXT)
-        lay.addWidget(self.sections[0])
+        # **徽章，不是裸數字**（2026-10-14 UI/UX 審查）。四個數字以前是同一種
+        # 大字＋灰色大寫標籤，Extracted 的綠與 Inferred 的琥珀只在數字上，
+        # 一眼看過去分不出哪一顆在講什麼。顏色與欄位左側色條同一套（§6.4）：
+        # Missing 維持灰 —— 「沒有資料」不是錯誤，畫成紅色會跟色條的語意打架。
+        self.sections = CountBadge("Sections Filled", T.PRIMARY, T.PRIMARY_SOFT)
+        lay.addWidget(self.sections)
         self.div = QFrame()
         self.div.setObjectName("VDivider")
         self.div.setFixedWidth(1)
         self.div.setFixedHeight(T.sp(18))
         lay.addWidget(self.div)
-        self.extracted = self._stat("Extracted", T.GREEN)
-        self.inferred = self._stat("Inferred", T.AMBER)
-        self.missing = self._stat("Missing", T.GREY)
-        for w in (self.extracted[0], self.inferred[0], self.missing[0]):
+        self.extracted = CountBadge("Extracted", T.GREEN, T.GREEN_SOFT)
+        self.inferred = CountBadge("Inferred", T.AMBER, T.AMBER_SOFT)
+        self.missing = CountBadge("Missing", T.TEXT, T.GREY_SOFT)
+        lay.setSpacing(T.S2)
+        for w in (self.extracted, self.inferred, self.missing):
             lay.addWidget(w)
         # 兩個側欄開關。**預設都是開的**：可追溯性是這個工具的核心價值
         # （§11.1），把佐證藏起來只能是使用者自己的選擇，不能是預設值。
@@ -106,8 +111,8 @@ class SummaryBar(QWidget):
 
         # 可被丟掉的那一組。full_width() 會**無視它們的可見狀態**，
         # 否則會出現「藏了所以裝得下、裝得下所以顯示出來」的抖動。
-        self._compactable = (self.div, self.extracted[0],
-                             self.inferred[0], self.missing[0])
+        self._compactable = (self.div, self.extracted,
+                             self.inferred, self.missing)
         self._compact = False
 
     def _toggle(self, slot) -> QPushButton:
@@ -177,26 +182,17 @@ class SummaryBar(QWidget):
             return
         self._compact = on
         self.div.setVisible(not on)
-        for w in (self.extracted[0], self.inferred[0], self.missing[0]):
+        for w in (self.extracted, self.inferred, self.missing):
             w.setVisible(not on)
-
-    def _stat(self, cap: str, color: str):
-        w = QWidget(); w.setStyleSheet("background:transparent;")
-        l = QHBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(T.S2)
-        val = QLabel("0")
-        val.setStyleSheet("font-size:%dpx; font-weight:700; color:%s;" % (T.FS_LG, color))
-        cl = QLabel(cap.upper())
-        cl.setStyleSheet("font-size:%dpx; font-weight:700; color:%s; letter-spacing:0.5px;"
-                         % (T.FS_XS, T.TEXT_2))
-        l.addWidget(val); l.addWidget(cl)
-        return w, val
 
     def update_stats(self, ds: completeness.DocStat):
         n_total = sum(1 for s in ds.sections if s.total > 0)
-        self.sections[1].setText("%d/%d" % (ds.sections_filled, n_total))
-        self.extracted[1].setText(str(ds.extracted))
-        self.inferred[1].setText(str(ds.inferred))
-        self.missing[1].setText(str(ds.missing))
+        self.sections.set_text("%d/%d" % (ds.sections_filled, n_total))
+        # 數量是 0 的徽章退成灰：0 個 Inferred 不該跟 9 個一樣顯眼。
+        for badge, n in ((self.extracted, ds.extracted), (self.inferred, ds.inferred),
+                         (self.missing, ds.missing)):
+            badge.set_text(str(n))
+            badge.set_muted(n == 0)
 
 
 # ==========================================================================
@@ -394,6 +390,13 @@ class FieldCard(QFrame):
         row.addStretch(1)
         self.pill_src = Pill.source(self.fld.source)
         row.addWidget(self.pill_src)
+        # **「人改過」要在標題列就看得到**，不能只寫在 footer 的狀態文字裡
+        # （2026-10-14 UI/UX 審查）。來源 pill 講的是「AI 當初怎麼得到它」，
+        # 這顆講的是「現在這段字有人動過」—— 兩個軸，所以是兩顆，不互相取代。
+        self.pill_edit = Pill("Edited", T.PRIMARY, T.PRIMARY_SOFT)
+        self.pill_edit.setToolTip(tr("這一欄被人改過，內容不再是 AI 的原始產出。"))
+        row.addWidget(self.pill_edit)
+        self._sync_edit_pill()
         # 只有文件佐證的欄位必須看得出來。文件說明「流程現在長什麼樣」，
         # 不代表有人要求要改成這樣 —— 這是 §11.5 的核心，不能只寫在文件裡。
         if self.doc is not None and self.doc.is_document_only(self.fld.evidence):
@@ -644,7 +647,7 @@ class FieldCard(QFrame):
         btn_add.setObjectName("Pill")
         btn_add.setToolTip(tr("在表格最後加一列空白，直接打字填進去。"))
         btn_del = QPushButton(tr("刪除選取列"))
-        btn_del.setObjectName("Pill")
+        btn_del.setObjectName("Danger")
         btn_del.setToolTip(tr("先點一下要刪的那一列，再按這裡。"))
 
         def _add():
@@ -828,6 +831,10 @@ class FieldCard(QFrame):
             "QFrame#Card > QLabel { background: transparent; border: none; }"
             % (T.sp(3), accent, T.DIVIDER, T.GREY_SOFT))
 
+    def _sync_edit_pill(self):
+        # 已確認之後仍然顯示：「改過」與「確認過」是兩件事，確認不會抹掉改過的事實。
+        self.pill_edit.setVisible(self._touched or self.fld.status == ST_EDITED)
+
     # -- actions -------------------------------------------------------
     def _set_value(self, v):
         self.fld.value = v
@@ -838,6 +845,7 @@ class FieldCard(QFrame):
             self.fld.status = ST_EDITED
         if self.fld.source == SRC_MISSING and not self.fld.is_empty():
             self.fld.source = "extracted"
+        self._sync_edit_pill()
         self.changed.emit()
 
     def _toggle_edit(self):

@@ -454,6 +454,82 @@ def test_roundtrip():
     check(proj.Project.load(path2).intake is None, "讀回來也是 None")
 
 
+def test_provenance():
+    """**每一欄的出處（2026-10-14）。Extracted 要靠本地驗證掙來。**
+
+    mock 的 P6 四條路徑各走一次（見 `ai/mockdata.INTAKE["sources"]`）：
+    引文對得回 -> Extracted；自稱 inferred -> Inferred；**自稱 extracted
+    但引文是掰的** -> 本地降成 Inferred 並 log；空的 -> Missing。
+
+    不拋錯的失敗是：AI 說 extracted 我們就照收 —— 那一格會掛著綠標
+    送到 IT 手上，而它依據的那句話在逐字稿裡根本不存在。
+    """
+    print("\n[來源標示]")
+    from ai import engine
+    from core import intake as im
+    from core.evidence import cited
+    p, logs = _run_pipeline(want_intake=True)
+    f = p.intake
+    st = {k: f.field_state(k) for k in im.INTAKE_TRACED}
+    check(st["background"] == im.ST_EXTRACTED, "引文對得回原文 -> Extracted", str(st))
+    check(st["benefit_kpi"] == im.ST_EXTRACTED and st["pain_points"] == im.ST_EXTRACTED,
+          "KPI 與痛點也是 Extracted", str(st))
+    check(st["request"] == im.ST_INFERRED, "自稱 inferred -> Inferred", st["request"])
+    check(st["scope"] == im.ST_INFERRED,
+          "**自稱 extracted 但引文是掰的 -> 降成 Inferred**", st["scope"])
+    check(any("scope" in m and "inferred" in m for _lv, m in logs),
+          "降級時 log 一則 warn（唯一會發現模型在湊引文的管道）")
+    check(st["wish_lifecycle_implementation"] == im.ST_MISSING, "空的 -> Missing")
+    check(f.field_state("wish_priority") == im.ST_TODO
+          and f.field_state("approving_manager") == im.ST_TODO,
+          "兩個人工欄位是「需要你填」，不是來源標示")
+    check(all(e.verified for e in cited(f.evidence_of("background")))
+          and len(cited(f.evidence_of("background"))) == 2,
+          "Extracted 那一格帶著兩句對得回原文的引文")
+    bad = f.evidence_of("scope")
+    check(bad and not any(e.verified for e in bad),
+          "掰的引文**留著但標 verified=False**（使用者有權知道依據站不住腳）")
+
+    # 存檔往返
+    from core.intake import IntakeForm
+    back = IntakeForm.from_dict(f.to_dict())
+    check({k: back.field_state(k) for k in im.INTAKE_TRACED} == st, "存檔再讀回來，狀態一樣")
+    old = f.to_dict()
+    old.pop("provenance")
+    legacy = IntakeForm.from_dict(old)
+    check(legacy.field_state("background") == im.ST_UNKNOWN,
+          "舊專案檔沒有出處紀錄 -> 「未標來源」，**不假裝知道**",
+          legacy.field_state("background"))
+
+    # 畫面：標籤跟著狀態走；改一欄只有那一欄變 Edited
+    _app()
+    from ui.tab_intake import IntakeTab
+    tab = IntakeTab()
+    tab.set_form(IntakeForm.from_dict(f.to_dict()))
+    check(tab._tags["background"].state == im.ST_EXTRACTED
+          and tab._tags["scope"].state == im.ST_INFERRED,
+          "畫面上的標籤跟資料一致")
+    tip = tab._tags["background"]._pill.toolTip()
+    check("T1-0024" in tip, "Extracted 的標籤 tooltip 列得出引文行號", tip[:60])
+    tab.box_background.setPlainText("我自己重寫的背景")
+    check(tab._tags["background"].state == im.ST_EDITED, "改了 Background -> Edited")
+    check(tab._tags["benefit_kpi"].state == im.ST_EXTRACTED,
+          "**只有改到的那一欄變**，KPI 仍是 Extracted")
+    tab.in_manager.setText("陳協理")
+    check(tab._tags["approving_manager"].state == im.ST_FILLED, "人工欄位填了 -> 已填")
+    tab.close()
+
+    # 負向控制：把「引文要對得回去」那道門拿掉，掰的引文就會被標成 Extracted。
+    orig = engine.evcheck.cited
+    engine.evcheck.cited = lambda items: list(items or [])
+    try:
+        p2, _ = _run_pipeline(want_intake=True)
+    finally:
+        engine.evcheck.cited = orig
+    check(p2.intake.field_state("scope") == im.ST_EXTRACTED,
+          "負向控制：拿掉本地驗證時，掰的引文真的會被當成 Extracted（上面那條會叫）")
+
+
 def main() -> int:
     # **一定要在任何測試之前建好。** `PipelineWorker` 本身是 QObject，
     # 在 QApplication 之前建立 QObject、之後才補上 QApplication，
@@ -470,6 +546,7 @@ def main() -> int:
     test_ui_visibility()
     test_request()
     test_roundtrip()
+    test_provenance()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

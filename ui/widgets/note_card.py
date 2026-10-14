@@ -92,7 +92,8 @@ class NoteCard(QFrame):
         self.btn_edit.setObjectName("Ghost")
         self.btn_edit.clicked.connect(self._toggle)
         self.btn_del = QPushButton(tr("刪除"))
-        self.btn_del.setObjectName("Ghost")
+        # 破壞性動作用 Danger：靜止時是紅字、沒有框，跟旁邊的「編輯」一眼分得開。
+        self.btn_del.setObjectName("Danger")
         self.btn_del.clicked.connect(lambda: self.removed.emit(self.note))
         foot.addWidget(self.btn_edit)
         foot.addWidget(self.btn_del)

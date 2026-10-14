@@ -25,15 +25,85 @@
 
 from __future__ import annotations
 
+import copy
+
+from core import i18n
+from core import intake as im
 from core.i18n import tr
 from core.intake import (IntakeForm, KPI_POINT_COUNT, pain_point_options,
                          scope_options)
 from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QLineEdit,
-                             QScrollArea, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                             QLineEdit, QScrollArea, QVBoxLayout, QWidget)
 
 from . import theme as T
-from .widgets.common import card, edit_box, hline, label, reading_column, spacer
+from .widgets.common import Pill, card, edit_box, hline, label, reading_column, spacer
+
+
+def _title(zh: str, en: str) -> str:
+    """欄位名稱：中文介面「背景 Background」，其他語系只有英文。
+
+    英文是公司範本的欄名（匯出一律用它），中文是給 HR 看懂的名字
+    （2026-10-14 UI/UX 審查：中英混排讓人看不出這一格要填什麼）。
+    兩者並列而不是二選一：使用者拿匯出的檔案去對時，對的是英文。
+    """
+    return "%s %s" % (zh, en) if i18n.current().startswith("zh") else en
+
+
+def _state_style(state: str):
+    """(文字, 前景, 背景, 說明)。顏色與 URD 欄位的來源色條同一套（§6.4）。"""
+    return {
+        im.ST_EXTRACTED: ("Extracted", T.GREEN, T.GREEN_SOFT,
+                          tr("受訪者講過，引文對得回逐字稿。")),
+        im.ST_INFERRED: ("Inferred", T.AMBER, T.AMBER_SOFT,
+                         tr("AI 整理或推導的，沒有一句對得回原文的引文。請過目。")),
+        im.ST_UNCONFIRMED: (tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT,
+                            tr("引文只對得回參考文件，不是受訪者講的。")),
+        im.ST_MISSING: ("Missing", T.GREY, T.GREY_SOFT,
+                        tr("訪談中沒有談到。")),
+        im.ST_EDITED: ("Edited", T.PRIMARY, T.PRIMARY_SOFT,
+                       tr("你改過這一欄。原本的出處仍保留在下面。")),
+        im.ST_UNKNOWN: (tr("未標來源"), T.TEXT_2, T.GREY_SOFT,
+                        tr("這份專案檔在來源標示上線之前產生，沒有出處紀錄。")),
+        im.ST_TODO: (tr("需要你填"), T.AMBER, T.AMBER_SOFT,
+                     tr("由送件的人填寫，AI 不會代填。")),
+        im.ST_FILLED: (tr("已填"), T.TEXT_2, T.GREY_SOFT, ""),
+    }.get(state, ("", T.TEXT_2, T.GREY_SOFT, ""))
+
+
+class StateTag(QWidget):
+    """欄位名稱旁的狀態標籤。tooltip 列出對得回原文的引文 —— 標 Extracted
+    卻看不到依據的話，那個綠標跟 AI 自己說的沒有兩樣。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent;")
+        self._lay = QHBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._pill = None
+        self.state = ""
+
+    def set_state(self, state: str, evidence=()):
+        from core.evidence import cited, unverified
+        self.state = state
+        text, fg, bg, desc = _state_style(state)
+        if self._pill is not None:
+            self._lay.removeWidget(self._pill)
+            self._pill.setParent(None)
+        self._pill = Pill(text, fg, bg, bold=state != im.ST_FILLED)
+        self._lay.addWidget(self._pill)
+        lines = [desc] if desc else []
+        good = cited(evidence)
+        if good:
+            lines.append("")
+            lines += ["%s　%s%s" % (e.line_ref, ("%s：" % e.speaker) if e.speaker else "",
+                                    e.quote) for e in good]
+        bad = unverified(evidence)
+        if bad:
+            lines.append("")
+            lines.append(tr("AI 另外引用了 %d 句話，在原文裡找不到，不列為出處。") % len(bad))
+        self._pill.setToolTip("\n".join(lines))
+        self.setVisible(bool(text))
 
 # 與 w_intake.py 用同一個字串。兩邊都是「清單之外的自填項」，
 # 換掉其中一個會讓同一份 .urdproj 在兩個入口顯示不一樣。
@@ -54,6 +124,7 @@ class IntakeTab(QWidget):
         self._scope_checks = {}
         self._pain_checks = {}
         self._kpi_boxes = []
+        self._tags = {}
         self._build()
 
     # ------------------------------------------------------------------
@@ -87,7 +158,8 @@ class IntakeTab(QWidget):
 
         cl.addWidget(label(tr("送 IT 的初步需求單"), "H2"))
         self.lb_intro = label(
-            tr("由同一份逐字稿整理。送出前請確認內容，並補上標示「需要你填」的兩欄。"),
+            tr("由同一份逐字稿整理。每一欄旁邊標著出處：Extracted 是受訪者講過的、"
+               "Inferred 是 AI 整理的，請過目。送出前補上「需要你填」的兩欄。"),
             "Muted")
         self.lb_intro.setWordWrap(True)
         cl.addWidget(self.lb_intro)
@@ -156,17 +228,40 @@ class IntakeTab(QWidget):
         self._place_cards(narrow=w < T.sp(self.NARROW_W))
 
     # -- 各區塊 ---------------------------------------------------------
-    def _head(self, cl, title: str, hint: str = "", gap: int = 0):
+    def _head(self, cl, title: str, hint: str = "", gap: int = 0, key: str = ""):
         """卡片標題是**視覺錨點**：深色、加粗、比內文大一階（H3）。
         說明用 Muted（不是 Faint）：它講的是這一格該填什麼，要讀得到。
-        `gap` 給同一張卡片裡的第二個區塊（Background 下面的 Request）。"""
+        `gap` 給同一張卡片裡的第二個區塊（Background 下面的 Request）。
+        `key` 有給的話，標題右邊掛一個來源標籤（`StateTag`）。"""
         if gap:
             cl.addWidget(spacer(gap))
-        cl.addWidget(label(title, "H3"))
+        row = QHBoxLayout()
+        row.setSpacing(T.S2)
+        t = label(title, "H3")
+        t.setWordWrap(True)
+        row.addWidget(t, 1)
+        if key:
+            row.addWidget(self._tag(key), 0, Qt.AlignTop)
+        cl.addLayout(row)
         if hint:
             h = label(hint, "Muted")
             h.setWordWrap(True)
             cl.addWidget(h)
+
+    def _tag(self, key: str) -> StateTag:
+        tag = StateTag()
+        self._tags[key] = tag
+        return tag
+
+    def _sub_label(self, text: str, key: str):
+        """卡片裡的小欄名（System wish date 底下那四格）＋狀態標籤。"""
+        row = QHBoxLayout()
+        row.setSpacing(T.S2)
+        lb = label(text, "Label")
+        lb.setWordWrap(True)
+        row.addWidget(lb, 1)
+        row.addWidget(self._tag(key), 0, Qt.AlignVCenter)
+        return row
 
     def _empty_note(self) -> "QWidget":
         """「訪談中沒有談到」。**留白不夠，要明講。**
@@ -181,7 +276,8 @@ class IntakeTab(QWidget):
         return lb
 
     def _section_background(self, cl):
-        self._head(cl, "Background", tr("為什麼需要做這件事，1–3 點業務脈絡。"))
+        self._head(cl, _title(tr("背景"), "Background"),
+                   tr("為什麼需要做這件事，1–3 點業務脈絡。"), key="background")
         # 1–3 點、每點一行，三行剛好；URD 欄位那條「至少 5 行」是給長段落的。
         self.box_background = edit_box("", rows=3, min_rows=3)
         self.box_background.textChanged.connect(self._on_edit)
@@ -192,7 +288,8 @@ class IntakeTab(QWidget):
         self.lb_bg_empty = self._empty_note()
         cl.addWidget(self.lb_bg_empty)
 
-        self._head(cl, "Request", tr("希望 IT 協助做什麼，每行一點。"), gap=T.S3)
+        self._head(cl, _title(tr("需求"), "Request"), tr("希望 IT 協助做什麼，每行一點。"),
+                   gap=T.S3, key="request")
         self.box_request = edit_box("", rows=3, min_rows=3)
         self.box_request.textChanged.connect(self._on_edit)
         self.box_request.setMaximumHeight(self.box_request.minimumHeight())
@@ -201,8 +298,8 @@ class IntakeTab(QWidget):
         cl.addWidget(self.lb_req_empty)
 
     def _section_scope(self, cl):
-        self._head(cl, "Scope",
-                   tr("影響到哪些人、哪些地區（組織範圍，不是 URD 的功能範圍）。"))
+        self._head(cl, _title(tr("範圍"), "Scope"),
+                   tr("影響到哪些人、哪些地區（組織範圍，不是 URD 的功能範圍）。"), key="scope")
         # 跟 System wish date 同寬（三分之一），一欄排下來才不會把英文切掉。
         self._scope_checks = self._checks(cl, scope_options(), cols=1)
         self.lb_scope_empty = self._empty_note()
@@ -213,7 +310,8 @@ class IntakeTab(QWidget):
         cl.addWidget(self.in_scope_other)
 
     def _section_pain(self, cl):
-        self._head(cl, "Pain-point", tr("現在的問題出在哪裡。"))
+        self._head(cl, _title(tr("痛點"), "Pain-point"), tr("現在的問題出在哪裡。"),
+                   key="pain_points")
         self._pain_checks = self._checks(cl, pain_point_options(), cols=1)
         self.lb_pain_empty = self._empty_note()
         cl.addWidget(self.lb_pain_empty)
@@ -244,8 +342,8 @@ class IntakeTab(QWidget):
         return out
 
     def _section_kpi(self, cl):
-        self._head(cl, "Benefit (KPI)",
-                   tr("量化指標：指標＋現況基準＋目標，最多三點。"))
+        self._head(cl, _title(tr("效益指標"), "Benefit (KPI)"),
+                   tr("量化指標：指標＋現況基準＋目標，最多三點。"), key="benefit_kpi")
         self._kpi_boxes = []
         for i in range(KPI_POINT_COUNT):
             box = QLineEdit()
@@ -258,7 +356,7 @@ class IntakeTab(QWidget):
         cl.addWidget(self.lb_kpi_empty)
 
     def _section_wish(self, cl):
-        self._head(cl, "System wish date",
+        self._head(cl, _title(tr("期望上線時間"), "System wish date"),
                    tr("照受訪者的說法記錄，例：Q4 2026、法規上路前。"))
         # placeholder **不要重複上面的 label** —— 那是視覺噪音，而且浪費掉
         # 唯一能告訴使用者「這一格該寫成什麼樣子」的位置。
@@ -268,9 +366,10 @@ class IntakeTab(QWidget):
         self.in_lifecycle = QLineEdit()
         self.in_lifecycle.setPlaceholderText(tr("例：2027 年 1 月，法規上路前"))
         self.in_lifecycle.textChanged.connect(self._on_edit)
-        cl.addWidget(label(tr("1. HRIS Integration"), "Label"))
+        cl.addLayout(self._sub_label(tr("1. HRIS Integration"), "wish_hris_integration"))
         cl.addWidget(self.in_hris)
-        cl.addWidget(label(tr("2. Life Cycle Implementation"), "Label"))
+        cl.addLayout(self._sub_label(tr("2. Life Cycle Implementation"),
+                                     "wish_lifecycle_implementation"))
         cl.addWidget(self.in_lifecycle)
 
         # --- 兩個人工欄位 ------------------------------------------------
@@ -293,9 +392,10 @@ class IntakeTab(QWidget):
         self.in_manager = QLineEdit()
         self.in_manager.setPlaceholderText(tr("誰核准這張單子"))
         self.in_manager.textChanged.connect(self._on_edit)
-        cl.addWidget(label(tr("Priority (High / Medium / Low)"), "Label"))
+        cl.addLayout(self._sub_label(_title(tr("優先級"), "Priority"), "wish_priority"))
         cl.addWidget(self.in_priority)
-        cl.addWidget(label(tr("Which manager approved this project"), "Label"))
+        cl.addLayout(self._sub_label(_title(tr("核准主管"), "Approving manager"),
+                                     "approving_manager"))
         cl.addWidget(self.in_manager)
 
     # -- 資料進出 -------------------------------------------------------
@@ -356,9 +456,19 @@ class IntakeTab(QWidget):
     def _on_edit(self, *_a):
         if self._loading:
             return
+        # 先記下改之前的值，`_collect()` 之後逐欄比對：**改到哪一欄就只有
+        # 那一欄變成 Edited**，其他欄位的 Extracted 綠標不受影響。
+        before = {k: copy.deepcopy(getattr(self.form, k)) for k in im.INTAKE_TRACED}
         self._collect()
+        for k, v in before.items():
+            if getattr(self.form, k) != v:
+                self.form.mark_edited(k)
         self._refresh_empty_notes()
         self.changed.emit()
+
+    def _refresh_tags(self):
+        for key, tag in self._tags.items():
+            tag.set_state(self.form.field_state(key), self.form.evidence_of(key))
 
     def _refresh_empty_notes(self):
         """哪幾欄是空的，就把「訪談中沒有談到」顯示出來。
@@ -373,3 +483,4 @@ class IntakeTab(QWidget):
         self.lb_scope_empty.setVisible(not f.scope)
         self.lb_pain_empty.setVisible(not f.pain_points)
         self.lb_kpi_empty.setVisible(not f.benefit_kpi)
+        self._refresh_tags()

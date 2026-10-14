@@ -111,6 +111,49 @@ def test_no_dead_buttons(win, app):
     check(not dead, "每一顆按鈕都有接線", "沒接線的：%s" % "、".join(dead[:6]))
 
 
+def _off_tier(buttons):
+    """objectName 不在 `theme.BUTTON_TIERS` 裡、又沒有自己的樣式表的按鈕。"""
+    from ui import theme as T
+    return ["%r(%s)" % (b.text(), b.objectName()) for b in buttons
+            if b.objectName() not in T.BUTTON_TIERS and not b.styleSheet()]
+
+
+def test_button_tiers(win, app):
+    """**每一顆按鈕都屬於四個層級之一**（2026-10-14 設計系統）。
+
+    拼錯的 objectName（`"Primay"`）不會拋錯，那顆按鈕只會悄悄退回預設的
+    白底樣式 —— 主要動作看起來跟「變更…」一樣，而截圖上看不出原因。
+    有自己樣式表的按鈕（例如 ⓘ）不在此限：那是刻意的特例。
+
+    另外守一條語意：**「移除」「刪除」一律是 Danger**。破壞性動作跟一般
+    按鈕長得一樣的話，「編輯」與「刪除」並排時只差在字。
+    """
+    print("\n[按鈕階層]")
+    from core.schema import SECTIONS
+    from core.i18n import tr
+    bad, danger_wrong = [], []
+    pages = [win.top, win.tab_analysis, win.tab_export, win.tab_transcript,
+             win.processing, win.upload, win.tab_intake]
+    for spec in SECTIONS:
+        win.tab_urd.show_section(spec.key)
+        app.processEvents()
+        pages.append(win.tab_urd)
+        bad += _off_tier(win.tab_urd.findChildren(QPushButton))
+    for page in pages:
+        bs = page.findChildren(QPushButton)
+        bad += _off_tier(bs)
+        for b in bs:
+            t = b.text()
+            if t in (tr("移除"), tr("刪除"), tr("刪除選取列")) and b.objectName() != "Danger":
+                danger_wrong.append(t)
+    check(not bad, "每一顆按鈕都屬於一個層級", "不在清單裡：%s" % "、".join(sorted(set(bad))[:6]))
+    check(not danger_wrong, "移除／刪除一律是 Danger", "、".join(danger_wrong))
+    # 負向控制：一顆拼錯 objectName 的按鈕，上面那條要叫得出來。
+    typo = QPushButton("x")
+    typo.setObjectName("Primay")
+    check(_off_tier([typo]) != [], "負向控制：拼錯的 objectName 會被抓到")
+
+
 def test_button_rows_line_up(win, app):
     """**同一列裡的次要按鈕必須一樣高。**
 
@@ -1379,6 +1422,7 @@ def main() -> int:
     win = _window(project)
 
     test_no_dead_buttons(win, app)
+    test_button_tiers(win, app)
     test_button_rows_line_up(win, app)
     test_disabled_pager(win, app)
     test_field_card(win, app)

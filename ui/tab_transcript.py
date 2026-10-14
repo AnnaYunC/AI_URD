@@ -8,12 +8,12 @@ from core.i18n import tr
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QTextCursor
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                             QTextBrowser, QVBoxLayout, QWidget)
+                             QSizePolicy, QTextBrowser, QVBoxLayout, QWidget)
 
 from core.schema import URDDocument
 from core.transcript import TranscriptDoc
 from . import theme as T
-from .widgets.common import label
+from .widgets.common import label, reading_column
 
 
 def _esc(s: str) -> str:
@@ -64,9 +64,15 @@ class TranscriptTab(QWidget):
         self._build()
 
     def _build(self):
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(T.S5, T.S4, T.S5, T.S4)
-        lay.setSpacing(T.S3)
+        # **一份要讀的文件，不是一塊滿版的文字區。** 1920 的螢幕上滿版的話，
+        # 一行逐字稿橫跨 1800px，讀完一句眼睛要從最右邊找回最左邊
+        # （2026-10-14 UI/UX 審查）。跟 Export 預覽同一個紙寬（`T.DOC_MAX`）。
+        # 搜尋列也放進同一欄：跟它要找的文字切齊，而不是飄在螢幕右緣。
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        holder, col, lay = reading_column(T.DOC_MAX, margin=T.S4, spacing=T.S3)
+        col.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        root.addWidget(holder)
 
         head = QHBoxLayout(); head.setSpacing(T.S3)
         self.title = label("Transcript", "H3")

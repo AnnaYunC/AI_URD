@@ -14,6 +14,7 @@ import json
 import os
 import traceback
 import threading
+from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
 from PyQt5.QtCore import QObject, pyqtSignal
@@ -231,6 +232,31 @@ def _urd_digest(doc: URDDocument, limit: int = 5000):
                      % (fs.label, f.source, f.confidence, mark(f.evidence),
                         brief[:220]))
     return _clip("\n".join(L), limit)
+
+
+def _quote_digest(doc: URDDocument, limit: int = 4000) -> str:
+    """P6 可以引用的原文：URD 裡**已經驗證過**的佐證，一行一句、去重。
+
+    為什麼不直接給逐字稿：P6 拿到的是收斂後的 URD 與事實摘要，逐字稿
+    整份塞進去會吃掉提示詞預算（`PROMPT_BUDGET`）；而這些句子已經通過
+    一次本地驗證，AI 照抄就對得回去。P6 回來之後**仍然再驗一次** ——
+    照抄也可能抄錯，提示詞不是保證（§4.3）。
+    """
+    seen, L = set(), []
+    items = []
+    for f in doc.fields.values():
+        items.extend(f.evidence)
+    for r in doc.requirements:
+        items.extend(r.evidence)
+    for e in evcheck.cited(items):
+        k = (e.line_ref, e.quote)
+        if not e.quote or k in seen:
+            continue
+        seen.add(k)
+        who = ("%s：" % e.speaker) if e.speaker else ""
+        L.append("[%s] %s%s" % (e.line_ref, who, e.quote))
+    text, _clipped = _clip("\n".join(L), limit)
+    return text or "（沒有可引用的原文）"
 
 
 def _facts_digest(facts: List[dict], iv_chunks: Optional[int] = None,
@@ -1055,6 +1081,7 @@ class PipelineWorker(QObject):
                 scope_options="\n".join("- " + o for o in intake_mod.scope_options()),
                 pain_point_options="\n".join(
                     "- " + o for o in intake_mod.pain_point_options()),
+                quotes=_quote_digest(doc),
                 output_lang=self.output_lang.prompt_name), "p6_intake")
         except InterruptedError:
             raise
@@ -1141,7 +1168,49 @@ class PipelineWorker(QObject):
                                   "已在本地清空（那兩欄由送件的人自己填）")
         form.wish_priority = ""
         form.approving_manager = ""
+        form.provenance = self._intake_provenance(doc, form, data.get("sources"))
         return form
+
+    def _intake_provenance(self, doc: URDDocument, form, raw) -> dict:
+        """每一欄的來源。**Extracted 要靠本地驗證掙來，不是 AI 說了算。**
+
+        規則（與 URD 欄位同一條鐵則 5，驗證走同一支 `verify_all()`）：
+
+        * 欄位是空的 -> missing（不管 AI 說了什麼）
+        * AI 說 extracted，而且至少一句引文**對得回訪談原文** -> extracted
+        * 對得回的引文全部來自參考文件 -> unconfirmed（文件說的是現況，
+          不是有人提出的要求，§11.5）
+        * 其餘一律 inferred —— 包含「AI 說 extracted 但引文一句都對不回去」，
+          那種情況要 log：那是唯一會發現模型在湊引文的管道
+
+        對不回去的引文**不刪**，標 `verified=False` 留著（§4.2a：使用者有權
+        知道 AI 的依據站不住腳），畫面只把對得回的那幾句當佐證。
+        """
+        from core import intake as intake_mod
+        raw = raw if isinstance(raw, dict) else {}
+        out, faked = {}, []
+        for key in intake_mod.INTAKE_TRACED:
+            val = getattr(form, key)
+            if not (val.strip() if isinstance(val, str) else val):
+                out[key] = {"source": intake_mod.ST_MISSING, "evidence": []}
+                continue
+            item = raw.get(key) if isinstance(raw.get(key), dict) else {}
+            claim = _norm_source(item.get("source"))
+            evs, _st = evcheck.verify_all(_ev(item.get("evidence")), self.docs)
+            good = evcheck.cited(evs)
+            if claim == schema.SRC_EXTRACTED and good:
+                kinds = doc.evidence_kinds(good)
+                src = (intake_mod.ST_UNCONFIRMED if kinds == {schema.SRC_KIND_DOCUMENT}
+                       else intake_mod.ST_EXTRACTED)
+            else:
+                if claim == schema.SRC_EXTRACTED:
+                    faked.append(key)
+                src = intake_mod.ST_INFERRED
+            out[key] = {"source": src, "evidence": [asdict(e) for e in evs]}
+        if faked:
+            self.log.emit("warn", "Intake Form：%s 標成 extracted 但引文對不回原文，"
+                                  "已降為 inferred" % "、".join(faked))
+        return out
 
     # -- P7 Solution Preview -----------------------------------------------
     def _run_solution(self, doc: URDDocument, urd_txt: str, facts_txt: str):
