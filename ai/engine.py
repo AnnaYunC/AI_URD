@@ -1276,8 +1276,11 @@ class PipelineWorker(QObject):
     def _build_solution(self, data: dict, constraints):
         """把 AI 回的內容收斂成 `SolutionPreview`。**三道本地守門。**
 
-        1. **`route` 只收詞彙表裡的 key**，認不出來落 `other` 並保留原文。
-           四選一猜錯的代價是使用者拿著「去找 IT」的結論去找 IT，
+        0. **路線在本地照分流順序決定**（`sol.decide()`）：AI 只回答四個是非題，
+           第一個「是」就是路線。第 2、3 題答「是」卻點不出清單裡的工具，改判為否
+           （`sol.gate_answers()`）；AI 自己挑的路線跟它的回答不一致時照順序改正並 log。
+        1. **（舊格式）`route` 只收詞彙表裡的 key**，認不出來落 `other` 並保留原文。
+           猜錯的代價是使用者拿著「去找 IT」的結論去找 IT，
            而那件事其實他自己就做得到。
         2. **所有自由文字都要清掉行號。** 這一區沒有任何點得回去的東西，
            印一個 `L0042` 等於宣稱有佐證（`core/solution.strip_refs()`）。
@@ -1303,21 +1306,73 @@ class PipelineWorker(QObject):
                     out.append(s)
             return out[:limit]
 
+        sc = sol.scheme()
         route_raw = _text_of(data.get("route")).strip()
-        route = sol.normalize(route_raw)
-        if route == sol.OTHER and route_raw:
-            self.log.emit("warn", "落地方式：模型回的「%s」不在詞彙表裡，"
-                                  "已標成歸不了類（原文保留在畫面上）" % route_raw)
 
-        secondary, seen = [], {route}
-        for x in _texts(data.get("secondary"), sol.MAX_SECONDARY + 2):
-            k = sol.normalize(x)
-            # `other` 不進次要路徑：主要路徑歸不了類還有原文可看，
-            # 次要路徑只會顯示成一顆寫著「歸不了類」的 pill，沒有任何資訊。
-            if k != sol.OTHER and k not in seen:
-                seen.add(k)
-                secondary.append(k)
-        secondary = secondary[:sol.MAX_SECONDARY]
+        # --- 數位方案分流：AI 回答四題，路線在本地照順序決定 ---------------
+        answers, reasons = {}, {}
+        raw_tri = data.get("triage")
+        if isinstance(raw_tri, dict):
+            raw_tri = [dict(v, route=k) if isinstance(v, dict) else {"route": k, "answer": v}
+                       for k, v in raw_tri.items()]
+        for i, t in enumerate(raw_tri if isinstance(raw_tri, list) else []):
+            if not isinstance(t, dict):
+                continue
+            key = ""
+            step = t.get("step")
+            try:
+                step = int(step)
+            except (TypeError, ValueError):
+                step = 0
+            if step:
+                key = next((r.key for r in sc.routes if r.step == step), "")
+            if not key and t.get("route"):
+                key = sol.normalize(_text_of(t.get("route")))
+            if not key and i < len(sc.routes):
+                key = sc.routes[i].key
+            if key not in sc.keys():
+                continue
+            answers[key] = sol.normalize_answer(t.get("answer"))
+            reasons[key] = _clean(_text_of(t.get("reason")).strip())
+
+        options, unknown = [], []
+        for x in _texts(data.get("options"), 12):
+            k = sol.normalize_option(x)
+            if k and k not in options:
+                options.append(k)
+            elif not k:
+                unknown.append(x)
+        if unknown:
+            self.log.emit("warn", "落地方式：模型點名了 %d 個清單外的工具（%s），已丟棄"
+                          % (len(unknown), "、".join(unknown[:3])))
+
+        if any(answers.values()):
+            flipped = sol.gate_answers(answers, options)
+            for k in flipped:
+                # 說得出「是」卻點不出是清單裡的哪一個 —— 那是猜的。
+                self.log.emit("warn", "落地方式：模型說「%s」可行，卻沒有點名清單裡的"
+                                      "任何一項，已改判為否" % sc.question(k))
+                reasons[k] = (reasons.get(k, "") + "（沒有點名清單裡的工具，改判為否）").strip()
+            route, secondary = sol.decide(answers)
+            picked = sol.normalize(route_raw) if route_raw else ""
+            if picked and picked not in (sol.OTHER, route):
+                self.log.emit("warn", "落地方式：模型挑的是「%s」，但照它自己的四題回答，"
+                                      "依分流順序應該是「%s」，已照順序改正"
+                              % (sc.label(picked), sc.label(route)))
+            route_raw = ""
+        else:
+            # 舊格式（只回 route、沒有四題）：仍然只收詞彙表裡的 key。
+            route = sol.normalize(route_raw)
+            if route == sol.OTHER and route_raw:
+                self.log.emit("warn", "落地方式：模型回的「%s」不在詞彙表裡，"
+                                      "已標成歸不了類（原文保留在畫面上）" % route_raw)
+            secondary = []
+            self.log.emit("warn", "落地方式：模型沒有回答分流的四個問題，只能照它挑的路線顯示")
+        triage = [{"route": r.key, "answer": answers.get(r.key, ""),
+                   "reason": reasons.get(r.key, "")}
+                  for r in sc.routes if r.key in answers]
+        # 只留屬於最後那條路線的點名（第 3 題的工具不會掛在第 1 條路線底下）。
+        options = [o for o in options if sc.option_route(o) == route]
 
         by_norm = {c.strip().lower(): c for c in constraints}
         picked, invented = [], []
@@ -1338,6 +1393,8 @@ class PipelineWorker(QObject):
 
         sp = sol.SolutionPreview(
             route=route,
+            triage=triage,
+            options=options,
             route_raw=route_raw if route == sol.OTHER else "",
             route_reason=_clean(_text_of(data.get("route_reason")).strip()),
             secondary=secondary,

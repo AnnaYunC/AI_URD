@@ -193,18 +193,67 @@ def test_route_gatekeeping():
           "詞彙表沒有 nature 欄位（那不是分類）")
 
 
-def test_secondary_drops_unknown(proj):
-    """次要路徑的清單外值要被丟掉（顯示成「歸不了類」的 pill 沒有資訊）。"""
-    print("\n[次要路徑]")
-    from ai import mockdata
+def test_triage(proj, logs):
+    """**數位方案分流：判斷交給 AI，順序在本地**（2026-10-14 使用者定案）。
+
+    mock 刻意扮演不聽話的模型（見 `ai/mockdata.SOLUTION` 的說明）。守五件事，
+    全部不拋錯：
+    1. 路線是「第一個『是』」—— 不是 AI 自己挑的那個（它挑了客製開發）。
+    2. 第 2、3 題答「是」卻點不出清單裡的工具 -> 改判為否。
+    3. 清單外的工具被丟掉；留下的點名只屬於最後那條路線。
+    4. 後面也答「是」的是「不足時彈性補位」的備選。
+    5. 四題都否 -> 回到需求釐清；舊專案檔的路徑 key 對得到新路線。
+    """
+    print("\n[數位方案分流]")
     from core import solution as sol
-    sec = proj.solution.secondary
-    check(all(k in sol.scheme().keys() for k in sec),
-          "次要路徑全部是合法 key", str(sec))
-    check(proj.solution.route not in sec, "次要路徑不會跟主要路徑重複")
-    raw = mockdata.SOLUTION["secondary"]
-    check(len(raw) > len(sec), "（負向控制）mock 的次要路徑確實有一項被丟掉",
-          "%d -> %d" % (len(raw), len(sec)))
+    sc = sol.scheme()
+    sp = proj.solution
+    check([r.step for r in sc.routes] == [1, 2, 3, 4], "四條路線依序 1–4",
+          str([r.key for r in sc.routes]))
+    check(sp.route == "existing_tool",
+          "**路線是第一個「是」**（第 3 題：使用既有工具），不是 AI 自己挑的客製開發",
+          sp.route)
+    check(any(lv == "warn" and "照順序改正" in m for lv, m in logs),
+          "AI 挑的路線跟它的回答不一致時 log 一則 warn")
+    q2 = next(t for t in sp.triage if t["route"] == "ai_self_serve")
+    check(q2["answer"] == sol.NO and any("改判為否" in m for _lv, m in logs),
+          "**第 2 題答「是」卻沒點名 AI 工具 -> 改判為否**", str(q2))
+    check(sp.options == ["process_automation"],
+          "清單外的工具丟掉，點名只留屬於這條路線的", str(sp.options))
+    check(sp.secondary == ["hrds_tool"], "後面也答「是」的成為備選", str(sp.secondary))
+    check(len(sp.triage) == 4 and all(t["reason"] for t in sp.triage),
+          "四題都有答案與理由")
+
+    check(sol.decide({k: sol.NO for k in sc.keys()}) == (sol.CLARIFY, []),
+          "四題都否 -> 回到需求釐清")
+    check(sol.decide({"it_system": sol.YES, "hrds_tool": sol.YES})[0] == "it_system",
+          "正式方案優先：第 1 題是「是」就不看後面")
+    old = sol.SolutionPreview.from_dict({"route": "self_serve"})
+    old2 = sol.SolutionPreview.from_dict({"route": "hrds_advisory"})
+    check(old.route == "ai_self_serve" and old2.route == sol.CLARIFY,
+          "舊專案檔的路徑 key 對到新路線", "%s / %s" % (old.route, old2.route))
+    for k in sc.keys() + [sol.CLARIFY]:
+        check(bool(sc.owner(k)) and bool(sc.next_step(k)), "%s 有 owner / next_step（查表）" % k)
+
+    # 負向控制：順序交給 AI（照它挑的路線）的話，第 1 條會叫。
+    orig = sol.decide
+    sol.decide = lambda answers: ("hrds_tool", [])
+    try:
+        p2, _ = _run(want_solution=True)
+    finally:
+        sol.decide = orig
+    check(p2.solution.route != "existing_tool",
+          "負向控制：不照順序決定時，路線真的會變（檢查量得到）", p2.solution.route)
+    # 負向控制：不檢查點名時，第 2 題的「是」會留下來，路線變成 AI 自助。
+    orig_g = sol.gate_answers
+    sol.gate_answers = lambda answers, options: []
+    try:
+        p3, _ = _run(want_solution=True)
+    finally:
+        sol.gate_answers = orig_g
+    check(p3.solution.route == "ai_self_serve",
+          "負向控制：不檢查點名時，空口說「AI 可以」就被採用了（上面那條會叫）",
+          p3.solution.route)
 
 
 def test_no_interview_no_preview():
@@ -282,8 +331,13 @@ def test_ui(proj):
     sc = sol.scheme()
     check(sc.next_step(proj.solution.route) in texts,
           "「下一步」出現在畫面上（誰做什麼寫在這裡，不是 pill）")
-    check("系統解" not in texts,
-          "**畫面上不再出現「系統解」**（那不是分類，使用者會讀成第五個選項）")
+    # 2026-10-14 起第 1 條路線就叫「正式系統改善（IT 系統解）」，所以守的是
+    # 那顆被拿掉的「系統解／非系統解」pill 不要回來。
+    check("非系統解" not in texts,
+          "**畫面上不出現「非系統解」**（那不是分類，使用者會讀成第五個選項）")
+    check(all(sc.question(k) in texts for k in sc.keys()) and "採用" in texts,
+          "分流的四題攤在畫面上，標得出採用的是哪一題")
+    check("流程自動化" in texts, "點名的既有工具顯示出來")
     # 負向控制：把 route 換成清單外的值，畫面要說「歸不了類」而不是硬挑一類。
     import copy
     bad = copy.deepcopy(proj.solution)
@@ -321,7 +375,7 @@ def main() -> int:
     test_no_line_refs(proj)
     test_constraints_closed_list(proj, logs)
     test_route_gatekeeping()
-    test_secondary_drops_unknown(proj)
+    test_triage(proj, logs)
     test_no_interview_no_preview()
     test_handoff(proj)
     test_roundtrip(proj)

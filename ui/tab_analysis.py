@@ -798,22 +798,41 @@ class AnalysisTab(QWidget):
         # 詞彙、而且這一段不進匯出的文件本體。
         lang = i18n.current()
 
-        # --- 結論卡片 ---
+        # --- 結論卡片：路線、點名的工具／階段、下一步 ---
         head, hl = card(padding=T.S4, spacing=T.S2)
         row = QHBoxLayout(); row.setSpacing(T.S2)
-        known = sp.route in sc.keys()
-        if known:
-            # **只有一顆 pill：類別。** 「系統解」不是分類，使用者讀成第五個
-            # 選項（2026-09-23 回報）；誰做什麼寫在下一步那一行。
+        known = sp.route in sc.keys() or sp.route == sol.CLARIFY
+        if sp.route in sc.keys():
+            # 路線編號＋名稱（靛色，不借 Extracted 的綠或 Inferred 的琥珀）＋一句標籤
+            # （IT 系統解／HRDS 已開發…）。「該找誰」寫在下一步那一行。
+            row.addWidget(Pill(tr("路線 %d") % sc.step_of(sp.route), "#FFFFFF", T.INDIGO))
             row.addWidget(Pill(sc.label(sp.route, lang), T.INDIGO, T.INDIGO_SOFT))
+            if sc.tag(sp.route, lang):
+                row.addWidget(Pill.plain(sc.tag(sp.route, lang)))
+        elif sp.route == sol.CLARIFY:
+            row.addWidget(Pill(sc.label(sp.route, lang), T.TEXT_2, T.GREY_SOFT))
+            row.addWidget(Pill.plain(sc.tag(sp.route, lang)))
         else:
-            # AI 挑了清單外的值。**明講歸不了類並附上原文**，不要硬塞一個
-            # 看起來合理的分類 —— 四選一猜錯，使用者會照著去找錯的人。
+            # AI 挑了清單外的值（舊格式）。**明講歸不了類並附上原文**，不要硬塞
+            # 一個看起來合理的分類 —— 猜錯的話使用者會照著去找錯的人。
             row.addWidget(Pill(tr("歸不了類"), T.TEXT_2, T.GREY_SOFT, bold=False))
             if sp.route_raw:
                 row.addWidget(Pill.plain(tr("AI 回的是「%s」") % sp.route_raw))
         row.addStretch(1)
         hl.addLayout(row)
+        if sp.options:
+            # 點名的工具／改善類型。只會是清單裡的項目（engine 已經過濾）。
+            opt = QHBoxLayout(); opt.setSpacing(T.S1)
+            opt.addWidget(label(tr("可用："), "Faint"))
+            for o in sp.options:
+                opt.addWidget(Pill(sc.option_label(o, lang), T.PRIMARY, T.PRIMARY_SOFT, bold=False))
+            opt.addStretch(1)
+            hl.addLayout(opt)
+        phases = sc.phases(sp.route, lang)
+        if phases:
+            ph = label(tr("進行方式：%s") % "　→　".join(phases), "Faint")
+            ph.setWordWrap(True)
+            hl.addWidget(ph)
         if sp.route_reason:
             hl.addWidget(_summary(sp.route_reason, 2))
         if known and sc.next_step(sp.route, lang):
@@ -821,11 +840,16 @@ class AnalysisTab(QWidget):
             nxt.setWordWrap(True)
             hl.addWidget(nxt)
         if sp.secondary:
-            sec = label(tr("也可能涉及：%s")
+            # 後面也答「是」的路線：不足時彈性補位的備選（整體原則第二條）。
+            sec = label(tr("不足時的備選：%s")
                         % "、".join(sc.label(k, lang) for k in sp.secondary), "Faint")
             sec.setWordWrap(True)
             hl.addWidget(sec)
         self.sol_holder.addWidget(head)
+
+        # --- 分流判斷：四題、各自的答案與理由 ---
+        if sp.triage:
+            self.sol_holder.addWidget(self._triage_card(sp, sc, lang))
 
         for title, items in (
                 (tr("建議的做法"), sp.approach),
@@ -837,6 +861,67 @@ class AnalysisTab(QWidget):
             self.sol_holder.addWidget(self._sub_header(title))
             for it in items:
                 self.sol_holder.addWidget(self._bullet(it))
+
+    def _triage_card(self, sp, sc, lang) -> QWidget:
+        """數位方案分流的四題。**路線是程式照順序決定的**（`core/solution.decide`），
+        這一張把那個判斷攤開：每一題 AI 答是或否、為什麼，第一個「是」標「採用」，
+        後面的「是」標「備選」。使用者看得到「為什麼不是正式系統」，才判斷得了
+        這個結論站不站得住。"""
+        from core import solution as sol
+        f = _framed("Triage", T.SURFACE, T.BORDER, T.R_CARD)
+        l = QVBoxLayout(f)
+        l.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
+        l.setSpacing(T.S2)
+        cap = _caption(tr("分流判斷（依序，第一個「是」就是路線）"))
+        principles = sc.principles_for(lang)
+        cap.setToolTip(chr(10).join(principles))
+        l.addWidget(cap)
+        if principles:
+            short = "　·　".join(p.split("：")[0].split(":")[0] for p in principles)
+            pl = label(short, "Faint")
+            pl.setToolTip(chr(10).join(principles))
+            l.addWidget(pl)
+        by = {t["route"]: t for t in sp.triage}
+        decided = False
+        for r in sc.routes:
+            t = by.get(r.key)
+            if t is None:
+                continue
+            ans = t.get("answer", "")
+            rw = QHBoxLayout(); rw.setSpacing(T.S2)
+            badge = NumberBadge(r.step, T.sp(20))
+            is_pick = ans == sol.YES and r.key == sp.route
+            badge.set_state("done" if is_pick else ("active" if ans == sol.YES else "idle"))
+            rw.addWidget(badge, 0, Qt.AlignTop)
+            col = QVBoxLayout(); col.setSpacing(2)
+            top = QHBoxLayout(); top.setSpacing(T.S2)
+            q = QLabel(sc.question(r.key, lang))
+            q.setWordWrap(True)
+            q.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;" % (T.TEXT, T.FS_SM))
+            top.addWidget(q, 1)
+            if ans == sol.YES:
+                top.addWidget(Pill(tr("是"), T.GREEN, T.GREEN_SOFT))
+            elif ans == sol.NO:
+                top.addWidget(Pill(tr("否"), T.TEXT_2, T.GREY_SOFT, bold=False))
+            if is_pick:
+                top.addWidget(Pill(tr("採用"), "#FFFFFF", T.INDIGO))
+            elif ans == sol.YES and decided:
+                top.addWidget(Pill.plain(tr("備選")))
+            col.addLayout(top)
+            if t.get("reason"):
+                rs = QLabel(t["reason"])
+                rs.setWordWrap(True)
+                rs.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
+                col.addWidget(rs)
+            rw.addLayout(col, 1)
+            l.addLayout(rw)
+            if is_pick:
+                decided = True
+        if sp.route == sol.CLARIFY:
+            end = label(tr("四題都是「否」：先回到需求釐清，不急著選解法。"), "Faint")
+            end.setWordWrap(True)
+            l.addWidget(end)
+        return f
 
     @staticmethod
     def _bullet(text: str) -> QWidget:

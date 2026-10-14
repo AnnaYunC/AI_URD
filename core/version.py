@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-10-14.9"
+BUILD = "2026-10-14.10"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "URD 欄位與需求也能 Revert 回 AI 版本；Intake 的「還原」統一改叫 Revert"
+BUILD_NOTE = "可能解法整合數位方案分流：四題依序判斷（正式系統→AI 自助→既有工具→客製開發），路線由程式照順序決定"
 
 
 def git_head() -> str:

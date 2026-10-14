@@ -1099,10 +1099,12 @@ CHECKS = [
 
     # --- 2026-09-21：Solution Preview（落地路徑）---
     ("config/solution_scheme.json", "hrds_tool", "四條落地路徑的詞彙表外置"),
-    ("config/solution_scheme.json", "HRDS 開發",
-     "第二類叫「開發」不叫「小工具」—— RP 是 HRDS 開發的系統（2026-09-23）"),
-    ("config/solution_scheme.json", "User 自己可動手",
-     "四類的軸是「誰動手」"),
+    # 2026-10-14：四類改成「數位方案分流」（取代 2026-09-23 的「誰動手」）。
+    ("config/solution_scheme.json", "\"question\": \"是否可走正式系統改善？\"",
+     "分流第 1 題：正式方案優先"),
+    ("config/solution_scheme.json", "\"key\": \"existing_tool\"", "路線 3：使用既有工具"),
+    ("config/solution_scheme.json", "\"aliases\": [\"hrds_advisory\"]",
+     "舊的顧問服務對到「回到需求釐清」"),
     ("tools/uitest_solution.py", "詞彙表沒有 nature 欄位",
      "「系統解」不會再長回來（它不是分類）"),
     ("config/env_constraints.json", "constraints",
@@ -1132,6 +1134,12 @@ CHECKS = [
     ("ai/mockdata.py", "SOLUTION = {", "mock 有落地路徑假資料（扮演不聽話的模型）"),
     ("tools/uitest_solution.py", "def test_never_in_urd",
      "「絕對不進 URD」有回歸測試"),
+    ("core/solution.py", "def decide(answers", "分流的順序在本地決定"),
+    ("core/solution.py", "def gate_answers", "說「有工具」卻點不出清單裡的就改判為否"),
+    ("ai/engine.py", "sol.decide(answers)", "engine 用本地順序決定路線"),
+    ("ai/prompts/p7_solution.md", "四題都要回答", "提示詞要求依序回答四題"),
+    ("ui/tab_analysis.py", "def _triage_card", "畫面攤開分流的四題"),
+    ("tools/uitest_solution.py", "def test_triage", "有工具在守分流"),
     ("tools/uitest_solution.py", "def test_constraints_closed_list",
      "「不准編造公司限制」有回歸測試"),
 
