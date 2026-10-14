@@ -1188,6 +1188,12 @@ CHECKS = [
     ("tools/uitest_editing.py", "def test_button_tiers", "有工具在守按鈕階層"),
     ("ui/theme.py", "def arrow_image", "下拉箭頭是畫出來的 chevron（border 三角形在 Fusion 上是一條槓）"),
     ("ui/tab_analysis.py", "class _CappedBody", "有行寬上限的內文用上限後的寬度量高度"),
+    # --- 2026-10-14：SaaS 對照審查 P0（關閉不可以靜悄悄丟掉變更） ---
+    ("ui/app.py", "def _ask_unsaved", "尚未儲存時三個選項：儲存／不儲存／取消"),
+    ("ui/app.py", "elif not self._confirm_discard(tr(\"有尚未儲存的變更", "關閉視窗前會問"),
+    ("ui/app.py", "QShortcut(QKeySequence.Save", "Ctrl+S 存檔"),
+    ("ui/app.py", "old._handing_over = True", "換縮放／語言重建視窗時不誤問"),
+    ("tools/uitest_editing.py", "def test_unsaved_guard", "有工具在守關閉前的確認"),
 ]
 
 

@@ -29,6 +29,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+# 驗收工具會改東西再關視窗；關閉前的「尚未儲存」對話框會讓它卡住不動。
+os.environ.setdefault("URD_STUDIO_NO_CLOSE_PROMPT", "1")
 
 # 這幾支的輸出含 ⓘ ⋮ ✓ 這類字元，而 Windows 主控台預設是 cp950，
 # 印下去會直接拋 UnicodeEncodeError —— 驗收工具不該因為終端機編碼而失敗。

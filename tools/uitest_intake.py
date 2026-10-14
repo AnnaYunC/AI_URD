@@ -27,6 +27,8 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+# 驗收工具會改東西再關視窗；關閉前的「尚未儲存」對話框會讓它卡住不動。
+os.environ.setdefault("URD_STUDIO_NO_CLOSE_PROMPT", "1")
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -35,6 +35,12 @@ from .widgets.common import ElidedLabel, hline, label
 
 PAGE_UPLOAD, PAGE_PROCESSING, PAGE_WORKBENCH, PAGE_INTAKE = 0, 1, 2, 3
 
+# 關閉／開新檔／開舊檔之前，有沒存的變更要不要問。**只有驗收工具會把它關掉**：
+# 它們會改東西再 `win.close()`，而一個 modal 對話框會讓整支工具卡住不動。
+# 正式程式永遠是 True —— 關掉視窗時靜悄悄丟掉使用者改了半小時的內容，
+# 是這個工具最不能發生的事（2026-10-14 SaaS 對照審查的 P0）。
+CONFIRM_UNSAVED = os.environ.get("URD_STUDIO_NO_CLOSE_PROMPT") != "1"
+
 
 class TopBar(QFrame):
     def __init__(self, parent=None):
@@ -194,6 +200,8 @@ def rebuild_window(old: "MainWindow", factor: float, ui_lang: str = ""):
     new.setGeometry(geo)
     if old in _WINDOWS:
         _WINDOWS.remove(old)
+    # 專案已經搬到新視窗，舊視窗關掉不該再問「要不要存」。
+    old._handing_over = True
     old.close()
     old.deleteLater()
     return new
@@ -234,7 +242,11 @@ class MainWindow(QMainWindow):
         # 不是對的，維持固定的基準像素值即可。
         self.resize(1440, 900)
         self.setMinimumSize(1100, 700)
+        self._handing_over = False
         self._build()
+        # Ctrl+S：每一個桌面程式的存檔鍵。以前只有 TopBar 的 Save 按得到，
+        # 而那顆按鈕在 Upload 頁是藏起來的 —— 鍵盤使用者根本不知道怎麼存。
+        QShortcut(QKeySequence.Save, self, activated=self._save_shortcut)
         # Ctrl + / Ctrl - 是所有桌面應用的通用約定，使用者不必先找到設定選單
         QShortcut(QKeySequence.ZoomIn, self, activated=lambda: self._step_scale(+1))
         QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self._step_scale(+1))
@@ -850,27 +862,81 @@ class MainWindow(QMainWindow):
         self._load_project()
         self._goto(PAGE_WORKBENCH)
 
-    def _confirm_discard(self, message: str) -> bool:
-        dirty = bool(self.project and self.project.dirty) or \
+    def has_unsaved(self) -> bool:
+        return bool(self.project and self.project.dirty) or \
             bool(self.active_kind == "intake" and self.intake.dirty)
-        if not dirty:
-            return True
-        r = QMessageBox.question(self, tr("尚未儲存"), message,
-                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        return r == QMessageBox.Yes
 
-    def _save(self):
-        if self.active_kind == "intake":
-            path = self.intake.save()
-            self.top.btn_save.setText("Save")
-            self.top.set_identity(self.intake.form.meta.title or tr("Intake Form"))
-            self.processing.append_log("info", tr("已儲存：%s") % path)
-            return
-        if not self.project:
-            return
-        path = self.project.save()
+    def _ask_unsaved(self, message: str) -> str:
+        """問使用者有沒存的變更怎麼辦。回傳 "save" / "discard" / "cancel"。
+
+        **三個選項，不是兩個。** 以前只有「是／否」：使用者想要的通常是
+        「先存再繼續」，而那個選項不存在，只好按取消、去按 Save、再重來一次。
+        預設鍵是「儲存」—— 按 Enter 的人不該因此丟掉東西。
+        """
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(tr("尚未儲存"))
+        box.setText(message)
+        b_save = box.addButton(tr("儲存"), QMessageBox.AcceptRole)
+        b_drop = box.addButton(tr("不儲存"), QMessageBox.DestructiveRole)
+        box.addButton(tr("取消"), QMessageBox.RejectRole)
+        # 按鈕階層照 theme.BUTTON_TIERS：預設的「儲存」是主要動作，
+        # 會丟東西的「不儲存」用 Danger —— 三顆長得一樣的話，
+        # 預設鍵是哪一顆、哪一顆會丟資料，都看不出來。
+        # addButton() 時已經套過一次樣式，改了 objectName 要重新套才會生效。
+        for b, name in ((b_save, "Primary"), (b_drop, "Danger")):
+            b.setObjectName(name)
+            b.style().unpolish(b)
+            b.style().polish(b)
+        box.setDefaultButton(b_save)
+        box.exec_()
+        hit = box.clickedButton()
+        if hit is b_save:
+            return "save"
+        if hit is b_drop:
+            return "discard"
+        return "cancel"
+
+    def _confirm_discard(self, message: str) -> bool:
+        """可以繼續（開新檔、開別的檔、關掉）的話回 True。"""
+        if not CONFIRM_UNSAVED or not self.has_unsaved():
+            return True
+        choice = self._ask_unsaved(message)
+        if choice == "save":
+            return self._save()
+        return choice == "discard"
+
+    def _save_shortcut(self):
+        """Ctrl+S。沒有東西可存的時候（Upload 頁、什麼都還沒開）安靜地不做事。"""
+        if self.project is not None or self.active_kind == "intake":
+            self._save()
+
+    def _save(self) -> bool:
+        """存檔。回傳有沒有存成功 —— 關閉前的「儲存」要靠它決定能不能關。
+
+        **寫不進去要講出來。** 以前例外會直接往上拋：按 Save 沒反應、
+        關閉時選「儲存」則可能在沒存到的情況下照樣關掉。
+        """
+        try:
+            if self.active_kind == "intake":
+                path = self.intake.save()
+                if not path:
+                    return False
+                self.top.btn_save.setText("Save")
+                self.top.set_identity(self.intake.form.meta.title or tr("Intake Form"))
+                self.processing.append_log("info", tr("已儲存：%s") % path)
+                return True
+            if not self.project:
+                return False
+            path = self.project.save()
+        except Exception as e:                                  # noqa: BLE001
+            QMessageBox.warning(self, tr("儲存失敗"),
+                                tr("檔案沒有存進去，變更還在畫面上：\n%s: %s")
+                                % (type(e).__name__, e))
+            return False
         self.top.btn_save.setText("Save")
         self.processing.append_log("info", tr("已儲存：%s") % path)
+        return True
 
     def _new(self):
         if not self._confirm_discard(tr("目前的變更尚未儲存，確定要開始新的分析？")):
@@ -936,6 +1002,23 @@ class MainWindow(QMainWindow):
         self.tab_export.export_strategy()
 
     def closeEvent(self, e):
+        """關掉之前先問兩件事：分析還在跑嗎、有沒有沒存的變更。
+
+        兩件都是「關掉就回不來」：一次分析十幾到二十分鐘，改過的欄位沒存就
+        不見了。以前這裡只負責停掉背景工作，兩件都不問。
+        """
+        if CONFIRM_UNSAVED and not self._handing_over:
+            if self.thread is not None and self.thread.isRunning():
+                r = QMessageBox.question(
+                    self, tr("分析還在進行"),
+                    tr("關掉視窗會中斷這次分析，已經跑的部分不會留下來。確定要關閉嗎？"),
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if r != QMessageBox.Yes:
+                    e.ignore()
+                    return
+            elif not self._confirm_discard(tr("有尚未儲存的變更。關閉前要先儲存嗎？")):
+                e.ignore()
+                return
         if self.worker:
             self.worker.cancel()
         self._stop_thread()

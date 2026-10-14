@@ -29,6 +29,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+# 驗收工具會改東西再關視窗；關閉前的「尚未儲存」對話框會讓它卡住不動。
+os.environ.setdefault("URD_STUDIO_NO_CLOSE_PROMPT", "1")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 # 這幾支的輸出含 ⓘ ⋮ ✓ 這類字元，而 Windows 主控台預設是 cp950，
@@ -152,6 +154,79 @@ def test_button_tiers(win, app):
     typo = QPushButton("x")
     typo.setObjectName("Primay")
     check(_off_tier([typo]) != [], "負向控制：拼錯的 objectName 會被抓到")
+
+
+def test_unsaved_guard(project, app):
+    """**關掉視窗不可以靜悄悄丟掉沒存的變更**（2026-10-14 SaaS 對照審查 P0）。
+
+    以前 `closeEvent` 只停背景工作，改了半小時的欄位一關就沒了，不拋錯、
+    不留痕跡。這裡把對話框換成假的回答，逐一驗三個選項與存檔失敗。
+    """
+    print("\n[關閉前問有沒有存]")
+    import tempfile
+    from PyQt5.QtGui import QKeySequence
+    from PyQt5.QtWidgets import QShortcut
+    import ui.app as app_mod
+
+    keep = app_mod.CONFIRM_UNSAVED, project.path, project.dirty
+    app_mod.CONFIRM_UNSAVED = True
+    tmp = tempfile.mkdtemp()
+    alive = []
+    try:
+        # 共用同一份 project（其他測試也要用），存檔路徑導到暫存目錄，結束後還原。
+        p = project
+        p.path = os.path.join(tmp, "x.urdproj")
+        w = _window(p); alive.append(w)
+        asked = []
+        # 關掉的視窗**要一直留著參照**：被 Python 回收時，它排在事件迴圈裡
+        # 的延後呼叫（QTimer.singleShot）會打到已刪除的物件，整個行程 segfault。
+
+        def answer(choice):
+            def f(msg):
+                asked.append(msg)
+                return choice
+            return f
+
+        w.project.dirty = False
+        w._ask_unsaved = answer("cancel")
+        check(w.close() and not asked, "沒有變更時直接關，不問")
+        w = _window(p); alive.append(w)
+        w.project.dirty = True
+        w._ask_unsaved = answer("cancel")
+        check(not w.close() and w.isVisible(), "有變更、選「取消」-> 視窗留著")
+        w._ask_unsaved = answer("save")
+        check(w.close() and os.path.exists(p.path) and not w.project.dirty,
+              "選「儲存」-> 真的存進檔案，然後關掉")
+        w = _window(p); alive.append(w)
+        w.project.dirty = True
+        import types
+
+        def boom(*_a, **_k):
+            raise OSError("disk full")
+        # 換掉的是 ui.app 模組裡的 QMessageBox 名稱，**不要直接改 Qt 類別本身**：
+        # 在 sip 包裝的類別上指派屬性，實測會讓之後的 Qt 呼叫 segfault。
+        orig_save, orig_mb = w.project.save, app_mod.QMessageBox
+        w.project.save = boom
+        app_mod.QMessageBox = types.SimpleNamespace(warning=lambda *a, **k: None)
+        w._ask_unsaved = answer("save")
+        try:
+            check(not w.close() and w.isVisible(),
+                  "**存檔失敗 -> 不關**（不然選了「儲存」反而把東西弄丟）")
+        finally:
+            w.project.save, app_mod.QMessageBox = orig_save, orig_mb
+        w._ask_unsaved = answer("discard")
+        check(w.close(), "選「不儲存」-> 照使用者的意思關掉")
+        keys = [s.key() for s in w.findChildren(QShortcut)]
+        check(QKeySequence(QKeySequence.Save) in keys, "有 Ctrl+S")
+
+        # 負向控制：把守門關掉，有變更也照樣關 —— 上面那幾條真的在測守門。
+        app_mod.CONFIRM_UNSAVED = False
+        w = _window(p); alive.append(w)
+        w.project.dirty = True
+        w._ask_unsaved = answer("cancel")
+        check(w.close(), "負向控制：沒有守門時，有變更也會直接關掉")
+    finally:
+        app_mod.CONFIRM_UNSAVED, project.path, project.dirty = keep
 
 
 def test_button_rows_line_up(win, app):
@@ -1423,6 +1498,7 @@ def main() -> int:
 
     test_no_dead_buttons(win, app)
     test_button_tiers(win, app)
+    test_unsaved_guard(project, app)
     test_button_rows_line_up(win, app)
     test_disabled_pager(win, app)
     test_field_card(win, app)
