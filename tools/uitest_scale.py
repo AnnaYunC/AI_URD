@@ -269,8 +269,12 @@ def audit_english_fits(app):
             win.project.doc.meta.output_lang = "en"
             ex.refresh_offlang()
             ex.refresh_confirmation()
+            # 進階選項預設收起，收起來的元件 `isVisibleTo()` 是假的 —— 不打開
+            # 就等於語言下拉與翻譯鈕從來沒被稽核過（上面那段講的同一件事）。
+            ex.set_advanced(True)
             QApplication.processEvents()
-            audit(ex, "Export（警語都打開）")
+            audit(ex, "Export（警語與進階選項都打開）")
+            ex.set_advanced(False)
 
             for tab, nm in ((win.tab_analysis, "Analysis"),
                             (win.tab_transcript, "Transcript"),

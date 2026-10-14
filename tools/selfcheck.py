@@ -1229,6 +1229,17 @@ CHECKS = [
     ("core/aspect.py", "def ask(self, key: str", "面向帶建議詢問對象"),
     ("config/aspect_scheme.json", "\"ask_en\"", "建議詢問對象有英文"),
     ("tools/uitest_analysis.py", "def test_page_structure", "有工具在守分析頁結構與導覽"),
+    # --- 2026-10-14：Export 左欄改成控制面板、回饋代碼帶 URD 編號 ---
+    ("ui/w_export.py", "def _segments", "格式是一列分段按鈕"),
+    ("ui/theme.py", "QPushButton#Segment[pos=\"first\"]", "分段按鈕的樣式"),
+    ("ui/theme.py", "\"Segment\": \"secondary\"", "分段按鈕在按鈕層級清單裡"),
+    ("ui/w_export.py", "def set_advanced", "URD 進階選項可收合"),
+    ("ui/w_export.py", "def _refresh_adv_summary", "收起來時有一行狀態摘要"),
+    ("ui/w_export.py", "QFrame#DocBlock QWidget#Clear", "卡片的透明一律帶選擇器"),
+    ("tools/uitest_editing.py", "def test_export_panel", "有工具在守 Export 控制面板"),
+    ("tools/uitest_scale.py", "ex.set_advanced(True)", "縮放稽核會打開進階選項再量"),
+    ("core/feedback.py", "\"outcome\", \"urd\")", "回饋代碼第八段是 URD 編號"),
+    ("core/feedback.py", "urd_id=getattr(getattr(worker", "失敗時的代碼也帶 URD 編號"),
 ]
 
 

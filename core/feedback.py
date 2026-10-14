@@ -10,17 +10,25 @@
 runs 資料夾名稱（AI 品質問題只能靠 `runs/<時間>/` 重現）、
 這一次跑了多久、產出幾條需求、失敗在哪一步。
 
-格式固定是用 ` | ` 分隔的七段，順序不可以改 —— 分流 Excel 用欄位位置拆它
+格式固定是用 ` | ` 分隔的八段，順序不可以改 —— 分流 Excel 用欄位位置拆它
 （`docs/UAT表單設計說明.xlsx` 的「回饋代碼」工作表）：
 
-    版本 | 情境 | 輸出語言 | runs 資料夾 | 耗時 | 需求數 | 結果
-    2026-09-23.6 | S1+S4+S6 | zh-TW | 20261007_143200 | 18min | 12REQ | ok
+    版本 | 情境 | 輸出語言 | runs 資料夾 | 耗時 | 需求數 | 結果 | URD 編號
+    2026-09-23.6 | S1+S4+S6 | zh-TW | 20261007_143200 | 18min | 12REQ | ok | URD-329B74F6
 
-拿不到的段落一律寫 `-`，**段數永遠是七**。少一段的話 Excel 拆出來整排錯位，
+拿不到的段落一律寫 `-`，**段數永遠是八**。少一段的話 Excel 拆出來整排錯位，
 而且不會報錯。
+
+**URD 編號是 2026-10-14 加的第八段，加在最後面**（使用者回報：開發者對不回
+是哪一份 URD）。Excel 的拆法是固定位移（`MID(..., 1201, 200)` 取第七段），
+接在後面不會讓前七欄錯位，舊的七段代碼也照樣拆得開。
+它就是 TopBar 上那顆 `URD-xxxxxxxx`，存在 `.urdproj` 裡，看到它就找得到
+那一份專案檔與它的 runs。
 
 **這一行不含任何會議內容**：沒有專案名稱、沒有檔名、沒有人名。
 它會被貼進一份記名的表單，而表單說明明寫了不收逐字稿與 URD 內文。
+**所以第八段是編號而不是 URD 名稱** —— 專案名稱常常就寫著要改的業務
+（「Offer 核准流程數位化」），那正是表單說不收的東西。
 """
 
 from __future__ import annotations
@@ -32,7 +40,7 @@ from typing import Iterable, List, Optional
 from .version import BUILD
 
 SEP = " | "
-FIELDS = ("version", "scenario", "lang", "run", "minutes", "requirements", "outcome")
+FIELDS = ("version", "scenario", "lang", "run", "minutes", "requirements", "outcome", "urd")
 _RUN_FMT = "%Y%m%d_%H%M%S"
 
 # 情境代碼與表單上的選項一一對應（docs/UAT回饋架構.md §1.3）。
@@ -88,7 +96,7 @@ def run_minutes(run_dir: str) -> Optional[int]:
 
 def build(*, kinds: Iterable[str], intake: bool = False, output_lang: str = "",
           run_dir: str = "", requirements: Optional[int] = None,
-          outcome: str = "ok", minutes: Optional[int] = None) -> str:
+          outcome: str = "ok", minutes: Optional[int] = None, urd_id: str = "") -> str:
     """組出一行回饋代碼。所有參數都是純資料，方便在沒有 Qt 的地方驗。"""
     mins = minutes if minutes is not None else run_minutes(run_dir)
     run = os.path.basename(os.path.normpath(run_dir)) if run_dir else ""
@@ -100,6 +108,7 @@ def build(*, kinds: Iterable[str], intake: bool = False, output_lang: str = "",
         ("%dmin" % mins) if mins is not None else "-",
         ("%dREQ" % requirements) if requirements is not None else "-",
         _clean(outcome) or "-",
+        urd_id or "-",
     ]
     return SEP.join(_clean(p) or "-" for p in parts)
 
@@ -116,7 +125,8 @@ def from_project(project) -> str:
                  output_lang=getattr(doc.meta, "output_lang", ""),
                  run_dir=getattr(project, "run_dir", "") or "",
                  requirements=len(doc.requirements),
-                 outcome="ok")
+                 outcome="ok",
+                 urd_id=getattr(doc.meta, "urd_id", "") or "")
 
 
 def from_worker(worker, failed_step: str = "") -> str:
@@ -137,7 +147,8 @@ def from_worker(worker, failed_step: str = "") -> str:
                  output_lang=str(ol or ""),
                  run_dir=getattr(worker, "run_dir", "") or "",
                  requirements=None,
-                 outcome="fail@" + (failed_step or "?"))
+                 outcome="fail@" + (failed_step or "?"),
+                 urd_id=getattr(getattr(worker, "meta", None), "urd_id", "") or "")
 
 
 FORMS_FILE = "feedback_forms.json"
@@ -164,7 +175,7 @@ def form_url(kind: str) -> str:
 
 
 def parse(code: str) -> dict:
-    """反向：一行代碼 -> 七個欄位。給分流與驗收工具用。"""
+    """反向：一行代碼 -> 八個欄位（舊的七段代碼第八段補 `-`）。給分流與驗收工具用。"""
     parts = [p.strip() for p in (code or "").split("|")]
     parts += ["-"] * (len(FIELDS) - len(parts))
     return dict(zip(FIELDS, parts[:len(FIELDS)]))

@@ -327,7 +327,7 @@ def palette():
 BUTTON_TIERS = {
     "Primary": "primary",
     "": "secondary", "Secondary": "secondary", "Pill": "secondary",
-    "PillPrimary": "secondary", "Ghost": "secondary",
+    "PillPrimary": "secondary", "Ghost": "secondary", "Segment": "secondary",
     "Link": "tertiary",
     "Danger": "destructive",
 }
@@ -517,6 +517,25 @@ QPushButton#Pill:disabled {
 QPushButton#Pill:checked {
     color: %(primary)s; border-color: %(ring)s; background: %(primary_soft)s; font-weight: 600;
 }
+/* 分段按鈕（Export 的格式列）：一列相連的小按鈕，可以複選。
+   相鄰的兩顆只畫一條邊線（非第一顆不畫左框），頭尾才有圓角。 */
+QPushButton#Segment {
+    background: %(surface)s; color: %(text2)s; border: 1px solid %(border)s; border-left: none;
+    border-radius: 0px; padding: 5px 2px; font-size: %(fs_sm)dpx; min-width: 0px;
+}
+QPushButton#Segment[pos="first"], QPushButton#Segment[pos="only"] {
+    border-left: 1px solid %(border)s;
+    border-top-left-radius: %(r_input)dpx; border-bottom-left-radius: %(r_input)dpx;
+}
+QPushButton#Segment[pos="last"], QPushButton#Segment[pos="only"] {
+    border-top-right-radius: %(r_input)dpx; border-bottom-right-radius: %(r_input)dpx;
+}
+QPushButton#Segment:hover:enabled { background: %(grey_soft)s; }
+QPushButton#Segment:checked { background: %(primary_soft)s; color: %(primary)s; font-weight: 600; }
+QPushButton#Segment:disabled { color: %(text_dis)s; background: %(surface)s; }
+QPushButton#Segment:checked:disabled { background: %(grey_soft)s; color: %(text3)s; }
+QPushButton#Segment[kbFocus="true"] { background: %(primary_soft)s; color: %(primary)s; }
+
 QPushButton#PillPrimary {
     border-radius: %(r_pill)dpx; padding: 4px 12px; font-size: %(fs_sm)dpx;
     color: %(primary)s; border-color: %(ring)s; background: %(primary_soft)s; font-weight: 600;

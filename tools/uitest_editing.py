@@ -1248,6 +1248,58 @@ def test_export_defaults(win):
     check(not on, "三個選項預設都不勾", "被勾起來的：%s" % on)
 
 
+def test_export_panel(win, app):
+    """**左欄是匯出控制面板，不是設定說明書**（2026-10-14 UI/UX 審查）。
+
+    守五件事，全部不拋錯：
+    1. 每份文件的格式排成**一列**（分段按鈕），不是兩列的格線。
+    2. 選項的長說明**不在畫面上**（在 tooltip），左欄沒有大段灰字。
+    3. URD 的進階選項預設收起，但**收起來時有一行摘要講出現在的狀態** ——
+       收起來的設定不可以變成藏起來的設定（匯出的是哪個語言要看得到）。
+    4. 交接註記變灰時講得出為什麼（只有那時候才出現）。
+    5. 匯出鈕不在捲動區裡：不管左欄多長，它永遠看得到。
+    """
+    print("\n[Export 左欄是控制面板]")
+    from PyQt5.QtWidgets import QLabel, QScrollArea
+    from ui.w_export import options
+    ex = win.tab_export
+    win.tabs.setCurrentWidget(ex)
+    app.processEvents()
+    for doc in ("urd", "intake"):
+        ys = {b.mapTo(ex, b.rect().topLeft()).y() for b in ex.fmt.get(doc, {}).values()}
+        check(len(ys) <= 1, "%s 的格式排成一列" % doc, str(sorted(ys)))
+        check(all(b.objectName() == "Segment" for b in ex.fmt.get(doc, {}).values()),
+              "%s 的格式是分段按鈕" % doc)
+    check(ex.adv.isHidden(), "URD 的進階選項預設收起")
+    shown = [lb.text() for lb in ex.findChildren(QLabel) if lb.isVisibleTo(ex)]
+    descs = [d for _k, _n, d, _df in options()]
+    check(not [d for d in descs if d in shown],
+          "選項的長說明不印在畫面上", str([d for d in descs if d in shown]))
+    check(all(ex.opts[k].toolTip() == d for k, _n, d, _df in options()),
+          "說明在 tooltip 裡（hover 拿得到）")
+    s0 = ex.lb_adv.text()
+    check(not ex.lb_adv.isHidden() and "原文" in s0, "收起來時有摘要，講得出匯出的是原文", s0)
+    ex.opts["evidence"].setChecked(True)
+    check(ex.lb_adv.text() != s0 and "1" in ex.lb_adv.text(),
+          "**勾了附加內容，摘要跟著變**（收起來也看得到）", ex.lb_adv.text())
+    ex.opts["evidence"].setChecked(False)
+    ex.set_advanced(True)
+    check(not ex.adv.isHidden() and ex.lb_adv.isHidden() and "收起" in ex.btn_adv.text(),
+          "展開之後摘要收起、按鈕改寫「收起」", ex.btn_adv.text())
+    md = ex.fmt["urd"]["md"]
+    md.setChecked(False)
+    check(not ex.lb_handoff.isHidden(), "沒勾 MD 時，交接註記底下講為什麼是灰的")
+    md.setChecked(True)
+    check(ex.lb_handoff.isHidden(), "勾了 MD 就不需要那句")
+    md.setChecked(False)
+    ex.set_advanced(False)
+
+    def in_scroll(w):
+        return any(sa.isAncestorOf(w) for sa in ex.findChildren(QScrollArea))
+    check(in_scroll(ex.checks["urd"]), "（量尺本身：卡片裡的勾選框確實在捲動區裡）")
+    check(not in_scroll(ex.btn), "**匯出鈕不在捲動區裡**，永遠看得到")
+
+
 def test_export_documents(win):
     """Export 頁的主軸是**文件**，格式是每份文件自己的屬性（2026-09-22）。
 
@@ -1382,7 +1434,14 @@ def test_feedback_code(win, project, app):
 
     code = win.tab_export.feedback_code()
     f = feedback.parse(code)
-    check(len(code.split("|")) == len(feedback.FIELDS), "代碼固定七段", code)
+    check(len(code.split("|")) == len(feedback.FIELDS) == 8, "代碼固定八段", code)
+    # 第八段是 URD 編號（2026-10-14 使用者回報：開發者對不回是哪一份 URD）。
+    check(f["urd"] == project.doc.meta.urd_id and f["urd"].startswith("URD-"),
+          "**第八段是 URD 編號**（TopBar 上那一顆）", f["urd"])
+    old = "2026-10-13.1 | S1 | zh-TW | 20261013_143200 | 18min | 12REQ | ok"
+    of = feedback.parse(old)
+    check(of["outcome"] == "ok" and of["urd"] == "-",
+          "舊的七段代碼照樣拆得開（第八段補 -、前七段不錯位）", str(of))
     check(f["version"] == BUILD, "第一段是版本戳記", f["version"])
     check(f["scenario"] == "S1", "單份逐字稿 -> S1", f["scenario"])
     check(f["requirements"] == "%dREQ" % len(project.doc.requirements),
@@ -1403,9 +1462,10 @@ def test_feedback_code(win, project, app):
         got = "+".join(feedback.scenario_codes(kinds, intake))
         check(got == want, "情境 %s%s -> %s" % (kinds, "+intake" if intake else "", want), got)
 
-    check(len(feedback.build(kinds=[], run_dir="").split("|")) == 7,
-          "什麼都拿不到時仍然是七段（寫 -）")
-    check(len(feedback.build(kinds=["interview"], outcome="fail@a|b").split("|")) == 7,
+    check(len(feedback.build(kinds=[], run_dir="").split("|")) == len(feedback.FIELDS),
+          "什麼都拿不到時仍然是八段（寫 -）")
+    check(len(feedback.build(kinds=["interview"], outcome="fail@a|b").split("|"))
+          == len(feedback.FIELDS),
           "段落裡有 | 也不會多拆一段")
 
     # 失敗路徑：還沒有 Project，只有 worker。它的 output_lang 是 Language 物件，
@@ -1421,7 +1481,8 @@ def test_feedback_code(win, project, app):
                         attachments=[att], want_intake=True)
     fc = feedback.from_worker(wk, "Extract")
     ff = feedback.parse(fc)
-    check(len(fc.split("|")) == 7, "失敗時的代碼也是七段", fc)
+    check(len(fc.split("|")) == len(feedback.FIELDS), "失敗時的代碼也是八段", fc)
+    check(ff["urd"] == wk.meta.urd_id, "失敗時也帶得出 URD 編號", ff["urd"])
     check(ff["lang"] == project.doc.meta.output_lang, "失敗時的輸出語言是代碼，不是物件", ff["lang"])
     check(ff["scenario"] == "S1+S4+S6", "失敗時的情境從 worker 的輸入判定", ff["scenario"])
     check(ff["outcome"] == "fail@Extract" and ff["requirements"] == "-",
@@ -1715,6 +1776,7 @@ def main() -> int:
     test_panel_labels(win)
     test_export_defaults(win)
     test_export_documents(win)
+    test_export_panel(win, app)
     test_processing_reset_restores_everything(app)
     test_cancel_message_is_translatable(app)
     test_feedback_code(win, project, app)

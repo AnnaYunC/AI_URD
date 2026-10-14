@@ -96,11 +96,13 @@ def formats():
     """
     # 第三欄是格式標籤的 tooltip：第一次用的人不知道 JSON、Markdown 是什麼，
     # 但它也不值得在畫面上佔五行。
+    # 名稱用短的（MD 不寫 Markdown）：一份文件的格式排成**一列**分段按鈕，
+    # 五個要擠進 346px。全名寫在 tooltip 的第一行。
     return [
         ("docx", "DOCX", tr("Word 文件，可再編輯")),
         ("pdf", "PDF", tr("列印與歸檔用")),
         ("html", "HTML", tr("自包含單檔，可直接寄信或用瀏覽器開啟")),
-        ("md", "Markdown", tr("純文字格式，供下游 AI 產出 PRD 使用")),
+        ("md", "MD", "Markdown — " + tr("純文字格式，供下游 AI 產出 PRD 使用")),
         ("json", "JSON", tr("機器可讀，供下游程式使用")),
     ]
 
@@ -183,32 +185,31 @@ class ExportPage(QWidget):
         lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
         lay.setSpacing(T.S4)
 
-        # ---- 左：要匯出的文件 ----
-        # 一份文件一個區塊，各自勾選、各自只顯示自己支援的格式
-        # （2026-09-22 重做，理由見 `documents()`）。
+        # ---- 左：匯出控制面板 ----
+        # 2026-10-14 UI/UX 審查：左欄讀起來像「設定說明書」。現在只放**做決定
+        # 需要的東西**：每份文件一張卡片（勾選＋一列格式），URD 的內容選項與
+        # 語言收進卡片裡的「進階選項」，長說明一律進 tooltip。
+        # **內容選項與語言放在 URD 卡片裡，不做成全頁層級的區塊**：它們只作用在
+        # URD，放成全頁層級會讓人以為 Intake 與追問表也套用（2026-09-22 使用者
+        # 回報過同一類問題：「放在 FORMAT 不對、放在 OPTIONS 也不對」）。
         left = QWidget(); left.setFixedWidth(left_w)
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(T.S3)
+        ll.setSpacing(T.S2)
+        ll.addWidget(self._row_label(tr("輸出文件")))
 
         for key, title, desc in documents():
             block, bl = self._block(key, title, desc)
             if key == "urd":
                 self._build_urd_body(bl)
             elif key == "intake":
-                bl.addWidget(self._row_label(tr("格式")))
-                bl.addLayout(self._chips("intake", intake_formats(), "docx"))
-            else:
-                bl.addWidget(self._row_label(tr("格式")))
-                bl.addWidget(label(tr("Word（固定）"), "Faint"))
+                bl.addWidget(self._segments("intake", intake_formats(), "docx"))
             ll.addWidget(block)
 
         ll.addStretch(1)
 
         # **左欄要包捲動區**，理由與 Upload 頁一模一樣：字級調到「特大」時，
-        # 三個文件區塊需要的高度會超過視窗，Qt 就把每一列
-        # 壓到 minimum 以下且不報錯。實測加上第六種格式（訪談大綱）之後，
-        # 縮放 1.3 就會踩到 —— 六個格式名稱全部從 26px 被壓成 20px。
+        # 文件區塊需要的高度會超過視窗，Qt 就把每一列壓到 minimum 以下且不報錯。
         # tools/uitest_scale.py 就是在守這件事。
         left_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
@@ -217,46 +218,70 @@ class ExportPage(QWidget):
         left_scroll.setFixedWidth(left_w + T.sp(14))  # 留捲軸寬度，免得橫向溢出
         left_scroll.setWidget(left)
 
-        # **匯出鈕釘在左欄底部，不跟著捲動。** 三個文件區塊加起來比 1440x900
-        # 的視窗高，放在捲動區裡的話，主要動作要捲到底才看得到
-        # （2026-09-22 改版時截圖抓到的）。
+        # ---- 釘在底部、不跟著捲動的那一段 ----
+        # 匯出前要看一眼的兩則提醒 → 存到哪 → 匯出鈕 → 結果。**匯出鈕永遠看得到**
+        # （2026-09-22 改版時截圖抓到：放在捲動區裡要捲到底才看得到）。
         left_col = QWidget()
         lc = QVBoxLayout(left_col)
         lc.setContentsMargins(0, 0, 0, 0)
         lc.setSpacing(T.S2)
         lc.addWidget(left_scroll, 1)
-        self.btn = QPushButton()
-        self.btn.setObjectName("Primary")
-        self.btn.clicked.connect(self._export)
-        lc.addWidget(self.btn)
-        # **「檔案會存到哪」只在這一刻有人在意。**
-        # 所以根位置的設定入口放在這裡，而不是右上角的選單裡：它是一次性
-        # 設定，不值得佔用每次都要看的畫面，但「檔案跑去哪了」這個疑問
-        # 正好在按下匯出的前後發生（§UX：just-in-time）。
+        lc.addWidget(hline())
+
+        # 複核提醒：**只在有東西要複核時出現**，一行字＋「查看」。
+        # 「只算這 N 項」仍然是看得到的字（2026-09-04 使用者回報兩次：hover 才
+        # 看得到＝等於沒有），長的解釋在 tooltip 與「查看」的對話框裡。
+        self.row_confirm = QWidget()
+        rc = QHBoxLayout(self.row_confirm)
+        rc.setContentsMargins(0, 0, 0, 0); rc.setSpacing(T.S2)
+        self.lb_confirm = label("", "Faint")
+        self.lb_confirm.setWordWrap(True)
+        rc.addWidget(self.lb_confirm, 1)
+        self.btn_pending = link_button(tr("查看"))
+        self.btn_pending.clicked.connect(self._show_pending)
+        self.btn_pending.setVisible(False)
+        rc.addWidget(self.btn_pending, 0, Qt.AlignTop)
+        lc.addWidget(self.row_confirm)
+        # **輸出語言沒被遵守，要在匯出之前就看得到**（2026-09-17 實測：
+        # output_lang=en 的 URD，Appendix 整段是中文，畫面卻一切正常）。
+        self.row_offlang = QWidget()
+        ro = QHBoxLayout(self.row_offlang)
+        ro.setContentsMargins(0, 0, 0, 0); ro.setSpacing(T.S2)
+        self.lb_offlang = label("", "Faint")
+        self.lb_offlang.setWordWrap(True)
+        ro.addWidget(self.lb_offlang, 1)
+        self.btn_offlang = link_button(tr("查看"))
+        self.btn_offlang.clicked.connect(self._show_offlang)
+        ro.addWidget(self.btn_offlang, 0, Qt.AlignTop)
+        self.row_offlang.setVisible(False)
+        self.lb_offlang.setVisible(False)
+        self.btn_offlang.setVisible(False)
+        lc.addWidget(self.row_offlang)
+
+        # **「檔案會存到哪」只在這一刻有人在意**（§UX：just-in-time），所以
+        # 根位置的設定入口在匯出鈕正上方，而不是右上角的選單裡。
         # 整個程式只有這一個入口 —— 兩個地方改同一件事就是兩份真相。
         loc = QHBoxLayout(); loc.setContentsMargins(0, 0, 0, 0); loc.setSpacing(T.S2)
-        self.loc_label = label("", "Faint")
-        self.loc_label.setWordWrap(True)
+        self.loc_label = ElidedLabel("")
+        self.loc_label.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
         loc.addWidget(self.loc_label, 1)
         self.btn_loc = link_button(tr("變更…"))
         self.btn_loc.clicked.connect(self.change_location.emit)
         loc.addWidget(self.btn_loc)
         lc.addLayout(loc)
 
+        self.btn = QPushButton()
+        self.btn.setObjectName("Primary")
+        self.btn.clicked.connect(self._export)
+        lc.addWidget(self.btn)
+
         self.status = StatusLine()
         lc.addWidget(self.status)
-        # **回饋代碼放在這裡，因為「交出去之後」就是填使用回饋的那一刻。**
-        # UAT 的使用回饋表單要的是「這一次」的版本、素材與執行紀錄，而使用者
-        # 匯出完、檔案寄出去之前，正好就站在這一頁（§UX：just-in-time）。
-        # 它跟上面的存放位置是同一種東西：一次性、低頻、但在這一刻剛好需要，
-        # 所以同樣做成一行淡字＋一顆 Ghost 鈕，不跟匯出鈕搶注意力。
-        # **次要功能收成最底下一列純文字按鈕**（2026-10-14 UI/UX 審查：左欄
-        # 資訊太密）。以前是兩列外框按鈕＋一句說明，視覺重量跟匯出設定差不多；
-        # 現在一條分隔線隔開，三顆都是 Link 層級，說明移進 tooltip。
-        # **單獨的「複製回饋代碼」仍然留著**：表單已經開著、或要貼第二次的人，
+        # **回饋三顆留在頁尾、維持三顆獨立的 Link**（不收進「更多」選單）：
+        # UAT 的表單說明（`docs/UAT回饋架構.md`）與已經發出去的表單副標題都寫著
+        # 「Export 頁左下角按『填使用回饋』」—— 收進選單等於要所有表單重發一次。
+        # 單獨的「複製回饋代碼」仍然留著：表單已經開著、或要貼第二次的人，
         # 不需要再開一個分頁（2026-10-13 使用者回報）。
-        lc.addWidget(spacer(T.S1))
-        lc.addWidget(hline())
         fb = QHBoxLayout(); fb.setContentsMargins(0, 0, 0, 0); fb.setSpacing(0)
         self.btn_fb = link_button(tr("複製回饋代碼"),
                                   tr("填使用回饋表單時，第一題貼上回饋代碼"))
@@ -331,38 +356,44 @@ class ExportPage(QWidget):
 
     # -- 文件區塊 ---------------------------------------------------------
     def _block(self, key: str, title: str, desc: str):
-        """一份文件的區塊：勾選框＋名稱＋（說明）＋縮排的內容。
+        """一份文件的卡片：勾選框＋名稱（＋右側的固定格式）＋縮排的內容。
 
-        點區塊的任何地方（不是按鈕的地方）都會把右邊的預覽換成這份文件 ——
+        點卡片的任何地方（不是按鈕的地方）都會把右邊的預覽換成這份文件 ——
         以前右邊只預覽得到 URD，Intake 與追問表要匯出之後才看得到長什麼樣。
+        **說明不印在卡片上**，放在名稱的 tooltip（2026-10-14 UI/UX 審查：
+        大段灰字讓左欄像說明書）。
         """
         f = ClickableFrame()
         f.setObjectName("DocBlock")
         f.clicked.connect(lambda k=key: self._focus(k))
         lay = QVBoxLayout(f)
-        lay.setContentsMargins(T.S4, T.S3, T.S4, T.S4)
+        lay.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
         lay.setSpacing(T.S2)
         head = QHBoxLayout(); head.setSpacing(T.S2)
         chk = QCheckBox()
         chk.stateChanged.connect(lambda _s, k=key: self._on_doc_toggled(k))
-        head.addWidget(chk, 0, Qt.AlignTop)
-        col = QVBoxLayout(); col.setSpacing(1)
+        head.addWidget(chk, 0, Qt.AlignVCenter)
         n = QLabel(title)
         n.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
-        col.addWidget(n)
         if desc:
-            d = QLabel(desc)
-            d.setWordWrap(True)
-            d.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
-            col.addWidget(d)
-        head.addLayout(col, 1)
+            n.setToolTip(desc)
+            chk.setToolTip(desc)
+        head.addWidget(n, 1)
+        if key == "qa":
+            # 只出 Word（要填這份表的是用人主管與受訪者），不給選。
+            fixed = QLabel(tr("Word"))
+            fixed.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
+            fixed.setToolTip(desc)
+            head.addWidget(fixed, 0, Qt.AlignVCenter)
         lay.addLayout(head)
-        body = QWidget(); body.setStyleSheet("background:transparent;")
+        body = QWidget()
+        body.setObjectName("Clear")
         bl = QVBoxLayout(body)
         # 內容縮排到勾選框後面，讀起來才是「這份文件的」設定
         bl.setContentsMargins(T.sp(26), 0, 0, 0)
         bl.setSpacing(T.S2)
         lay.addWidget(body)
+        body.setVisible(key != "qa")
         self.checks[key] = chk
         self._blocks[key] = f
         self._bodies[key] = body
@@ -378,104 +409,130 @@ class ExportPage(QWidget):
         f.setStyleSheet(
             "QFrame#DocBlock { background:%s; border:%dpx solid %s; border-radius:%dpx; }"
             "QFrame#DocBlock QLabel { background: transparent; border: none; }"
+            # 卡片裡的容器與勾選框要透明（不然是全域的灰底），但**一律帶選擇器**：
+            # 不帶選擇器的「透明」會連分段按鈕的選取底色一起蓋掉
+            # （`theme.primary_button_qss()` 的說明，同一個坑）。
+            "QFrame#DocBlock QWidget#Clear, QFrame#DocBlock QCheckBox"
+            " { background: transparent; }"
             % (T.SURFACE, 2 if on else 1, T.PRIMARY if on else T.BORDER, T.R_CARD))
 
     @staticmethod
     def _row_label(text: str) -> QLabel:
         # 小標要比底下的說明文字**深、大一階**，掃視時才找得到每一組從哪裡開始。
-        # 以前是 11px 灰字，跟選項下面的灰色說明分不出層級（2026-10-13 UI/UX 審查）。
         lb = QLabel(text)
         lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_SM, T.TEXT))
         return lb
 
-    def _chips(self, doc_key: str, fmts, default: str) -> QGridLayout:
-        """可複選的格式標籤。每列三個；至少要留一個（見 `_on_fmt_toggled`）。"""
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(T.S1)
-        grid.setVerticalSpacing(T.S1)
+    def _segments(self, doc_key: str, fmts, default: str) -> QWidget:
+        """格式：**一列分段按鈕**，可以複選（一次匯出好幾種格式）。
+
+        以前是每列三顆的 Pill 格線，五種格式佔兩列、跟內容選項擠在一起。
+        至少要留一個（見 `_on_fmt_toggled`）。`Segment` 是 `BUTTON_TIERS`
+        裡的次要層級。
+        """
+        w = QWidget()
+        w.setObjectName("Clear")
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(0)
         self.fmt[doc_key] = {}
+        n = len(fmts)
         for i, (k, name, tip) in enumerate(fmts):
             b = QPushButton(name)
             b.setToolTip(tip)
-            b.setObjectName("Pill")
+            b.setObjectName("Segment")
+            b.setProperty("pos", "only" if n == 1 else
+                          "first" if i == 0 else "last" if i == n - 1 else "mid")
             b.setCheckable(True)
             b.setChecked(k == default)
+            b.setCursor(Qt.PointingHandCursor)
             b.toggled.connect(lambda on, d=doc_key, kk=k: self._on_fmt_toggled(d, kk, on))
             self.fmt[doc_key][k] = b
-            grid.addWidget(b, i // 3, i % 3)
-        for c in range(3):
-            grid.setColumnStretch(c, 1)
-        return grid
+            h.addWidget(b, 1)
+        return w
 
     def _build_urd_body(self, bl):
-        bl.addWidget(self._row_label(tr("格式")))
-        bl.addLayout(self._chips("urd", formats(), "docx"))
+        bl.addWidget(self._segments("urd", formats(), "docx"))
 
-        bl.addWidget(spacer(T.S1))
-        bl.addWidget(self._row_label(tr("內容")))
+        # --- 進階選項（收合）----------------------------------------------
+        # 收起來時旁邊一行摘要講出**現在的狀態**（匯出的是哪個語言、帶了哪些附加
+        # 內容）—— 不然收起來的設定等於藏起來的設定，使用者會匯出一份
+        # 不知道是什麼語言的檔案。按鈕文字寫「按下去會發生什麼」（§6.5a）。
+        adv_head = QHBoxLayout(); adv_head.setSpacing(T.S2)
+        self.btn_adv = link_button(tr("顯示進階選項"))
+        self.btn_adv.clicked.connect(lambda: self.set_advanced(self.adv.isHidden()))
+        adv_head.addWidget(self.btn_adv, 0, Qt.AlignLeft | Qt.AlignTop)
+        self.lb_adv = ElidedLabel("")
+        self.lb_adv.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
+        adv_head.addWidget(self.lb_adv, 1, Qt.AlignVCenter)
+        adv_head.addStretch(0)
+        bl.addLayout(adv_head)
+
+        self.adv = QWidget()
+        self.adv.setObjectName("Clear")
+        al = QVBoxLayout(self.adv)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(T.S2)
+        al.addWidget(self._row_label(tr("內容")))
         for key, name, desc, default in options():
             chk = QCheckBox(name)
             chk.setChecked(default)
+            # 說明只在 tooltip：三個選項的名字本身就講得出它是什麼。
             chk.setToolTip(desc)
             chk.stateChanged.connect(self._refresh_preview)
+            chk.stateChanged.connect(self._refresh_adv_summary)
             self.opts[key] = chk
-            bl.addWidget(chk)
-            # **說明另起一個會換行的標籤**，不要塞進 QCheckBox 的文字裡 ——
-            # QCheckBox 不會換行也不會截斷，放不下就直接被切掉。
-            d = QLabel(desc)
-            d.setWordWrap(True)
-            d.setStyleSheet("color:%s; font-size:%dpx; margin-left:%dpx;"
-                            % (T.TEXT_3, T.FS_XS, T.sp(22)))
-            bl.addWidget(d)
+            al.addWidget(chk)
+        # 交接註記變灰時**要講為什麼**（只在 MD 裡）—— 只有那個時候才出現。
+        self.lb_handoff = label(tr("要先勾 MD 格式"), "Faint")
+        self.lb_handoff.setStyleSheet("color:%s; font-size:%dpx; margin-left:%dpx;"
+                                      % (T.TEXT_3, T.FS_XS, T.sp(26)))
+        al.addWidget(self.lb_handoff)
 
         # --- 語言 ---------------------------------------------------------
         # **翻譯是這份 URD 的視圖，不是另一份文件**（docs/設計_翻譯視圖.md），
-        # 而且只作用在 URD —— 所以收進 URD 的區塊。範圍寫在畫面上、一行就夠
-        # （2026-09-17 使用者問過翻的是什麼；2026-09-18 回報太長），
-        # 理由在翻譯鈕的 tooltip。
-        bl.addWidget(spacer(T.S1))
-        bl.addWidget(self._row_label(tr("語言")))
+        # 而且只作用在 URD —— 所以收進 URD 的卡片。範圍寫在畫面上、一行就夠
+        # （2026-09-17 使用者問過翻的是什麼），理由在翻譯鈕的 tooltip。
+        al.addWidget(spacer(T.S1))
+        al.addWidget(self._row_label(tr("語言")))
         self.lb_scope = label(
             tr("翻譯 URD 內容與版面標籤；逐字稿與佐證引文保留原文。"), "Faint")
         self.lb_scope.setWordWrap(True)
-        bl.addWidget(self.lb_scope)
+        al.addWidget(self.lb_scope)
         self.lang_combo = QComboBox()
         self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
-        bl.addWidget(self.lang_combo)
+        al.addWidget(self.lang_combo)
         self.lb_lang = label("", "Faint")
         self.lb_lang.setWordWrap(True)
-        bl.addWidget(self.lb_lang)
+        al.addWidget(self.lb_lang)
         self.btn_translate = QPushButton(tr("翻譯"))
         self.btn_translate.setObjectName("Pill")
         self.btn_translate.clicked.connect(
             lambda: self.translate_requested.emit(self._target_lang()))
-        bl.addWidget(self.btn_translate, 0, Qt.AlignLeft)
+        al.addWidget(self.btn_translate, 0, Qt.AlignLeft)
+        self.adv.setVisible(False)
+        bl.addWidget(self.adv)
 
-        # --- 複核與語言守門 ------------------------------------------------
-        # 只針對「真正需要複核」的內容給守門，不是逼使用者對整份文件逐格
-        # 點頭（見 core.completeness.confirmation_needed_stats）。
-        bl.addWidget(spacer(T.S1))
-        self.lb_confirm = label("", "Faint")
-        self.lb_confirm.setWordWrap(True)
-        bl.addWidget(self.lb_confirm)
-        # **「是哪幾項」要按得到，不能只放在 tooltip 裡**（2026-09-04 回報兩次；
-        # hover 才看得到 ＝ 等於沒有）。
-        self.btn_pending = QPushButton(tr("查看待複核清單"))
-        self.btn_pending.setObjectName("Pill")
-        self.btn_pending.clicked.connect(self._show_pending)
-        self.btn_pending.setVisible(False)
-        bl.addWidget(self.btn_pending, 0, Qt.AlignLeft)
-        # **輸出語言沒被遵守，要在匯出之前就看得到**（2026-09-17 實測：
-        # output_lang=en 的 URD，Appendix 整段是中文，畫面卻一切正常）。
-        self.lb_offlang = label("", "Faint")
-        self.lb_offlang.setWordWrap(True)
-        self.lb_offlang.setVisible(False)
-        bl.addWidget(self.lb_offlang)
-        self.btn_offlang = QPushButton(tr("查看不是目標語言的段落"))
-        self.btn_offlang.setObjectName("Pill")
-        self.btn_offlang.clicked.connect(self._show_offlang)
-        self.btn_offlang.setVisible(False)
-        bl.addWidget(self.btn_offlang, 0, Qt.AlignLeft)
+    def set_advanced(self, on: bool):
+        self.adv.setVisible(on)
+        self.btn_adv.setText(tr("收起進階選項") if on else tr("顯示進階選項"))
+        self._refresh_adv_summary()
+
+    def _refresh_adv_summary(self, *_a):
+        """收起來時那一行摘要：語言＋帶了哪些附加內容。展開時不需要它。"""
+        if not hasattr(self, "lb_adv"):
+            return
+        parts = []
+        if self.project:
+            parts.append(tr("%s翻譯") % self._lang_name(self.lang) if self.lang
+                         else tr("原文"))
+        extra = [name for k, name, _d, _df in options()
+                 if k in self.opts and self.opts[k].isChecked() and self.opts[k].isEnabled()]
+        parts.append(tr("含 %d 項附加內容") % len(extra) if extra else tr("不含附加內容"))
+        text = "　·　".join(parts)
+        self.lb_adv.setText(text)
+        self.lb_adv.setToolTip("\n".join(extra))
+        self.lb_adv.setVisible(self.adv.isHidden())
 
     # -- 互動 -------------------------------------------------------------
     def _focus(self, key: str):
@@ -507,11 +564,13 @@ class ExportPage(QWidget):
         self._refresh_btn()
 
     def _sync_options(self):
-        """PRD 交接註記只在 Markdown 裡，沒勾 Markdown 就變灰。"""
+        """PRD 交接註記只在 Markdown 裡，沒勾 Markdown 就變灰，並講為什麼。"""
         h = self.opts.get("handoff")
         md = self.fmt.get("urd", {}).get("md")
         if h is not None and md is not None:
             h.setEnabled(md.isChecked())
+            self.lb_handoff.setVisible(not md.isChecked())
+        self._refresh_adv_summary()
 
     def _selected(self, doc_key: str) -> list:
         """這份文件要輸出的格式；沒勾文件或區塊被藏起來時是空的。"""
@@ -576,7 +635,7 @@ class ExportPage(QWidget):
             folder = self.project.folder() if self.project else workspace_dir()
         except Exception:                                      # noqa: BLE001
             folder = workspace_dir()
-        self.loc_label.setText(tr("檔案會存到資料夾：%s") % os.path.basename(folder))
+        self.loc_label.setText(tr("存到：%s") % os.path.basename(folder))
         self.loc_label.setToolTip(folder)
         self.btn_loc.setToolTip(tr("變更所有專案資料夾的存放位置（一次設定，之後沿用）"))
 
@@ -585,24 +644,26 @@ class ExportPage(QWidget):
         它是本地決定性計算，不快取，成本可忽略。"""
         if not self.project:
             self.lb_confirm.setText("")
+            self.row_confirm.setVisible(False)
             return
         st = confirmation_needed_stats(self.project.doc)
         self._pending = list(st.pending)
         if st.at_risk == 0:
+            # 沒事就不佔位置。文字照樣設好（測試與 tooltip 讀得到），整列收起來。
             self.lb_confirm.setText(tr("沒有 AI 推導或僅文件佐證的內容需要複核。"))
             self.lb_confirm.setToolTip("")
             self.btn_pending.setVisible(False)
-            self.lb_confirm.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
+            self.row_confirm.setVisible(False)
             return
+        self.row_confirm.setVisible(True)
         # 第二句是**看得到的**，不是 tooltip：使用者以為壞掉的原因就是
         # 「我明明按了確認，數字卻不動」——那句「只算這些」必須在他按之前
         # 就讀得到，事後 hover 才解釋等於沒解釋。
         self.lb_confirm.setText(
-            tr("%d/%d 項 AI 推導或僅文件佐證的內容已確認\n"
-               "（只算這 %d 項，確認其他欄位不會讓數字變動）")
+            tr("待複核：已確認 %d / %d 項（只算這 %d 項 AI 推導或僅文件佐證的內容）")
             % (st.reviewed, st.at_risk, st.at_risk))
         self.btn_pending.setVisible(bool(st.pending))
-        self.btn_pending.setText(tr("查看待複核的 %d 項") % len(st.pending))
+        self.btn_pending.setText(tr("查看"))
         # **把「是哪幾項」講出來。** 只給 0/10 的話，使用者只能亂點一通，
         # 而且會發現點了半天數字不動——因為他確認的東西根本不在這份名單裡
         # （2026-09-04 回報）。順帶解釋為什麼這個數字跟右上角的 Inferred
@@ -622,7 +683,7 @@ class ExportPage(QWidget):
                 tip.append(tr("…另外還有 %d 項") % (len(st.pending) - 12))
         self.lb_confirm.setToolTip("\n".join(tip))
         self.lb_confirm.setStyleSheet(
-            "color:%s; font-size:%dpx;" % (T.TEXT_3 if st.reviewed else T.AMBER, T.FS_XS))
+            "color:%s; font-size:%dpx;" % (T.TEXT_3 if not st.pending else T.AMBER, T.FS_XS))
 
     def refresh_offlang(self):
         """「有幾段內容不是目標語言」。每次進這頁或文件有異動都重算。
@@ -632,6 +693,7 @@ class ExportPage(QWidget):
         """
         self._offlang = []
         if not self.project:
+            self.row_offlang.setVisible(False)
             self.lb_offlang.setVisible(False)
             self.btn_offlang.setVisible(False)
             return
@@ -640,14 +702,15 @@ class ExportPage(QWidget):
         except Exception:                                  # noqa: BLE001
             self._offlang = []                             # 檢查壞掉不該擋住匯出
         n = len(self._offlang)
+        self.row_offlang.setVisible(bool(n))
         self.lb_offlang.setVisible(bool(n))
         self.btn_offlang.setVisible(bool(n))
         if not n:
             return
         self.lb_offlang.setText(
-            tr("⚠ 有 %d 段內容不是「%s」——\nAI 沒有遵守輸出語言。"
-               "這幾段會原樣印進匯出的檔案裡。")
+            tr("有 %d 段內容不是「%s」，會原樣印進匯出的檔案。")
             % (n, self._lang_name(self.project.doc.meta.output_lang)))
+        self.lb_offlang.setToolTip(tr("AI 沒有遵守輸出語言。按「查看」看是哪幾段、怎麼修。"))
         self.lb_offlang.setStyleSheet(
             "color:%s; font-size:%dpx;" % (T.AMBER, T.FS_XS))
 
@@ -784,7 +847,9 @@ class ExportPage(QWidget):
                 self.btn_translate.setVisible(False)
         self.btn_translate.setToolTip(self._translate_tip(tgt, name))
         self.lb_lang.setText(self._lang_note())
+        self.lb_lang.setVisible(bool(self.lb_lang.text()))
         self._refresh_preview_tag()
+        self._refresh_adv_summary()
 
     def _translate_tip(self, tgt: str, name: str) -> str:
         # **理由寫在這裡，不寫在畫面上。** 卡片上那一行只說「引文保留原文」，
@@ -819,7 +884,8 @@ class ExportPage(QWidget):
                     note = tr("✓ %s版已就緒。") % self._lang_name(
                         self._target_lang()) + note
                 return note
-            return tr("目前：原文（%s）。") % self._lang_name(doc.meta.output_lang)
+            # 下拉本身已經寫著「原文（繁體中文）」，再講一次是重複。
+            return ""
         st = tr_mod.status(doc, self.lang)
         head = tr("目前：%s翻譯。選「原文」可切回。") % self._lang_name(self.lang)
         if st["missing"] or st["stale"]:
@@ -851,6 +917,8 @@ class ExportPage(QWidget):
     def _on_lang_changed(self):
         self.lang = self.lang_combo.currentData() or ""
         self.lb_lang.setText(self._lang_note())
+        self.lb_lang.setVisible(bool(self.lb_lang.text()))
+        self._refresh_adv_summary()
         self._refresh_preview_tag()
         self._refresh_preview()
 
