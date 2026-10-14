@@ -658,9 +658,9 @@ def test_actionable():
     texts = " ".join(_labels(tab.sug_holder))
     s0 = next(s for s in sugs if s.remedy)
     check(s0.remedy in texts and s0.impact in texts, "建議卡片印得出影響與建議補充")
-    n_caps = texts.count("建議補充")
+    n_caps = texts.count("建議寫入 URD")
     check(n_caps == sum(1 for s in sugs if s.remedy),
-          "沒有 remedy 的卡片不印空的「建議補充」標題",
+          "沒有 remedy 的卡片不印空的「建議寫入 URD」標題",
           "%d 個標題、%d 則有內容" % (n_caps, sum(1 for s in sugs if s.remedy)))
     check(not tab.findChildren(QCheckBox), "**分析頁沒有任何勾選框**（題目是問號，不是開關）",
           "%d 個" % len(tab.findChildren(QCheckBox)))
@@ -755,8 +755,8 @@ def test_page_structure():
           "Primary「從第一個問題開始修正」跳到最嚴重那一則指的地方", str(jumps[-1:]))
 
     cards = " ".join(_labels(tab.sug_holder))
-    check(cards.count("為什麼需要修正") == len(sugs),
-          "每一張修正卡片都有「為什麼需要修正」", "%d / %d" % (cards.count("為什麼需要修正"), len(sugs)))
+    check(cards.count("問題說明") == len(sugs),
+          "每一張修正卡片都有「問題說明」", "%d / %d" % (cards.count("問題說明"), len(sugs)))
     out = " ".join(_labels(tab.outline_holder))
     check("目的：補齊" in out and "建議詢問對象：" in out,
           "追問清單每一組講得出目的與該問誰", out[:80])
@@ -771,6 +771,143 @@ def test_page_structure():
     finally:
         AnalysisTab._section_top = orig
     check(broken, "負向控制：位置量錯時捲動值真的不會動（檢查量得到）")
+    tab.close()
+
+
+def test_workbench():
+    """**AI Analysis 是工作台，不是報告**（2026-10-14 第二輪 UI/UX 建議）。
+
+    守六件事，全部不拋錯：
+    1. 狀態橫幅：一句結論＋顏色跟著結論走（有 High 就是紅）。
+    2. 建議下一步：三步各有一顆會動的按鈕；沒有可能解法時第 3 步不出現。
+    3. 長文字先給摘要，真的被截斷才有「展開」，按下去看得到全文。
+    4. 追問清單是 checklist：「標記已問」改得到狀態、存進專案檔、讓專案變成
+       有未存的變更；**「已回答」不是手動的**。
+    5. 回填的追問表每一題各自標「已回答／已放入 URD」（本地算的）。
+    6. 寬度：整頁 ANALYSIS_MAX，第 2–4 節 CARD_MAX。
+    """
+    print("\n[AI 審查與修正工作台]")
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtWidgets import QApplication, QLabel, QPushButton
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    from core.schema import Evidence, SRC_KIND_INTERVIEW, SRC_KIND_QA, Source
+    from core.transcript import Line, TranscriptDoc
+    from ui import theme as T
+    from ui.tab_analysis import AnalysisTab, _QuestionRow
+    from ui.widgets.common import Expandable
+
+    p = _mock_project()["p"]
+    doc = p.doc
+    tab = AnalysisTab()
+    tab.setAttribute(Qt.WA_DontShowOnScreen, True)
+    tab.resize(1440, 900)
+    tab.show()
+    changed = []
+    tab.asked_changed.connect(lambda: changed.append(1))
+    tab.set_document(doc, None, p.docs(), asked=p.asked)
+    for _ in range(4):
+        app.processEvents()
+
+    # 1. 橫幅
+    check(tab.banner_kind == "high" and "提交 URD" in tab.lb_status.text(),
+          "有 High 問題 -> 紅色橫幅，一句話講要先補幾項", tab.lb_status.text())
+    check("High" in tab.lb_status_sub.text() and "/ 100" in tab.lb_status_sub.text(),
+          "橫幅第二行是總分與各嚴重度的數量", tab.lb_status_sub.text())
+    check(all(b.objectName() == "Step" for b in tab._nav.values())
+          and not tab._nav["overview"].icon().isNull(),
+          "頁首是流程導覽（Step 按鈕＋畫出來的序號）")
+
+    # 2. 建議下一步
+    check("High" in tab.lb_step1.text() and tab.btn_fix_first.objectName() == "Primary",
+          "第 1 步：補 High 問題，一顆 Primary", tab.lb_step1.text())
+    check(tab.btn_next_outline.receivers(tab.btn_next_outline.clicked) > 0,
+          "第 2 步：產生追問表的按鈕有接線")
+    check(tab.step3.isHidden(), "沒有可能解法時，第 3 步不出現")
+
+    # 3. 摘要＋展開
+    exps = [e for e in tab.findChildren(Expandable) if e.isVisibleTo(tab)]
+    clamped = [e for e in exps if e.short.clamped]
+    check(bool(exps), "長文字走摘要元件（%d 個）" % len(exps))
+    check(all(not e.btn.isHidden() for e in clamped)
+          and all(e.btn.isHidden() for e in exps if not e.short.clamped),
+          "**真的被截斷才有「展開」**，放得下的不給一顆沒作用的按鈕",
+          "%d 個被截斷" % len(clamped))
+    long = Expandable("很長的一段說明。" * 40, 2)
+    long.setAttribute(Qt.WA_DontShowOnScreen, True)
+    long.resize(400, 200)
+    long.show()
+    app.processEvents()
+    check(long.short.clamped and not long.btn.isHidden(), "長文字會被截斷並出現「展開」")
+    long.btn.click()
+    check(long.is_expanded() and "收起" in long.btn.text(), "按「展開」看得到全文")
+    long.close()
+    short = Expandable("一行就講完。", 2)
+    short.setAttribute(Qt.WA_DontShowOnScreen, True)
+    short.resize(400, 200)
+    short.show()
+    app.processEvents()
+    check(not short.short.clamped and short.btn.isHidden()
+          and short.short.height() < short.short.budget(),
+          "**放得下的短文字不留兩行的空白**，也沒有「展開」",
+          "高 %d / 預算 %d" % (short.short.height(), short.short.budget()))
+    short.close()
+
+    # 4. checklist
+    rows = tab.findChildren(_QuestionRow)
+    from export.render import outline_gaps
+    check(len(rows) == len(outline_gaps(doc)) + len(doc.analysis.strategy),
+          "每一題（必問＋AI 建議）都是一列 checklist", str(len(rows)))
+    r0 = rows[0]
+    check(not r0.asked and "未問" in " ".join(l.text() for l in r0.findChildren(QLabel)),
+          "預設是「未問」")
+    r0.btn_ask.click()
+    app.processEvents()
+    check(r0.asked and r0.key in p.asked and changed,
+          "**按「標記已問」-> 狀態變、寫進 Project.asked、通知有未存的變更**",
+          str(p.asked[:1]))
+    check("已問 1 /" in tab.lb_outline_sub.text(), "節首的進度跟著動", tab.lb_outline_sub.text())
+    d = p.to_dict()
+    check(d.get("asked") == p.asked, "存檔時帶著「已問」的標記", str(d.get("asked")))
+    r0.btn_ask.click()
+    check(not r0.asked and r0.key not in p.asked, "再按一次取消")
+    check(not any(b.text() in ("標記已回答", "已回答") for b in tab.findChildren(QPushButton)),
+          "**沒有手動的「已回答」**（只從回填的表算）")
+
+    # 5. 回填的追問表：每一題的狀態
+    qa = TranscriptDoc(filename="追問表.docx", kind="qa", source_id="Q1")
+    qa.lines = [Line(ref="Q1-0001", speaker="林PM", text="Q-01 KPI？ → 兩天以內"),
+                Line(ref="Q1-0002", speaker="林PM", text="Q-02 誰核准？ → 處長")]
+    doc.sources = [Source(id="T1", kind=SRC_KIND_INTERVIEW, title="t.txt"),
+                   Source(id="Q1", kind=SRC_KIND_QA, title="追問表.docx")]
+    f = next(iter(doc.fields.values()))
+    f.evidence.append(Evidence(source_id="Q1", line_ref="Q1-0001", quote="兩天以內", verified=True))
+    tab.set_document(doc, None, {"Q1": qa})
+    pills = [l.text() for l in tab.findChildren(QLabel)]
+    check(pills.count("已放入 URD") == 1 and pills.count("已回答") == 1,
+          "回填的每一題各自標「已放入 URD」或「已回答」（本地算的）",
+          "%d / %d" % (pills.count("已放入 URD"), pills.count("已回答")))
+
+    # 6. 寬度
+    check(tab.column.maximumWidth() == T.ANALYSIS_MAX
+          and dict(tab._sections)["fixes"].maximumWidth() == T.CARD_MAX,
+          "整頁 %d、長文字的節 %d" % (T.ANALYSIS_MAX, T.CARD_MAX))
+
+    # 負向控制：「標記已問」沒有寫回專案的 list 時，上面那條會叫。
+    orig = AnalysisTab._toggle_asked
+
+    def broken(self, row):
+        row.set_asked(not row.asked)
+    AnalysisTab._toggle_asked = broken
+    try:
+        t2 = AnalysisTab()
+        lst = []
+        t2.set_document(_mock_project()["p"].doc, asked=lst)
+        rr = t2.findChildren(_QuestionRow)[0]
+        rr.btn_ask.click()
+        caught = rr.asked and rr.key not in lst
+    finally:
+        AnalysisTab._toggle_asked = orig
+    check(caught, "負向控制：沒寫回專案時，畫面變了但專案沒記住（檢查量得到）")
     tab.close()
 
 
@@ -800,6 +937,7 @@ def main() -> int:
     test_detail_needs_main_flow()
     test_actionable()
     test_page_structure()
+    test_workbench()
 
     print()
     if FAILED:

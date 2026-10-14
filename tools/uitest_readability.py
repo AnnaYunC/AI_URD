@@ -396,7 +396,7 @@ def sweep(app, scale: float, width: int, height: int) -> list:
     win.tabs.setCurrentWidget(win.tab_analysis)
     QApplication.processEvents()
     bad += audit_column(win, "Analysis", win.tab_analysis.column,
-                        T.READ_MAX_WIDE, MAX_CHARS_WIDE)
+                        T.ANALYSIS_MAX, MAX_CHARS_WIDE)
 
     win.tabs.setCurrentWidget(win.tab_urd)
     QApplication.processEvents()

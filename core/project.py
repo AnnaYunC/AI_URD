@@ -608,6 +608,12 @@ class Project:
     # 它的內容沒有任何佐證，所以絕對不進 `URDDocument`（見 `core/solution.py`
     # 開頭，以及 selfcheck 的 `_contract_solution_not_in_urd`）。
     solution: Optional["SolutionPreview"] = None   # noqa: F821
+    # 追問清單裡使用者手動標「已問」的題目（2026-10-14 使用者要求）。
+    # 鍵是 `ui/tab_analysis.question_key()`。**只有「已問」是手動的**：
+    # 「已回答／已放入 URD」只從回填的追問表本地算（2026-10-14 使用者選擇，
+    # 不做第二份真相）。存在專案檔裡，跟這一次執行的題目一起走；
+    # 下一輪重跑會產生新的題目，舊的標記自然對不上 —— 那是對的，鐵則 13。
+    asked: List[str] = field(default_factory=list)
     path: Optional[str] = None
     run_dir: str = ""
     dirty: bool = False
@@ -645,6 +651,7 @@ class Project:
             # 舊檔與「沒勾」的新檔因此長得一模一樣，讀取端只有一條路。
             **({"intake": self.intake.to_dict()} if self.intake is not None else {}),
             **({"solution": self.solution.to_dict()} if self.solution is not None else {}),
+            **({"asked": list(self.asked)} if self.asked else {}),
         }
 
     def default_filename(self) -> str:
@@ -709,6 +716,7 @@ class Project:
             others=[TranscriptDoc.from_dict(x) for x in d.get("others", [])],
             intake=intake_obj,
             solution=solution_obj,
+            asked=[str(x) for x in (d.get("asked") or []) if str(x).strip()],
             path=path,
             run_dir=d.get("run_dir", ""),
         )

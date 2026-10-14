@@ -174,6 +174,13 @@ FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL = _BASE_FONT
 FS_READ = _BASE_FONT_READ
 READ_MAX, READ_MAX_WIDE = _BASE_READ_MAX, _BASE_READ_MAX_WIDE
 DOC_MAX = _BASE_DOC_MAX
+# AI Analysis 工作台（2026-10-14）：整頁 1200（要放分數環＋2×2 分項＋下一步），
+# 長文字卡片 1040（修正卡片、追問清單、可能解法）。卡片裡的段落仍然各自
+# 封頂在 READ_MAX —— 卡片寬是版面，行寬是閱讀，兩件事。
+_BASE_ANALYSIS_MAX = 1200
+_BASE_CARD_MAX = 1040
+ANALYSIS_MAX = _BASE_ANALYSIS_MAX
+CARD_MAX = _BASE_CARD_MAX
 READ_MAX_ROOMY, READ_STEP = _BASE_READ_MAX_ROOMY, _BASE_READ_STEP
 PAPER_MAX, PAPER_STEP = _BASE_PAPER_MAX, _BASE_PAPER_STEP
 EVIDENCE_W, EVIDENCE_W_MAX = _BASE_EVIDENCE_W, _BASE_EVIDENCE_W_MAX
@@ -210,7 +217,7 @@ def apply_scale(factor: float) -> float:
     global FS_XS, FS_SM, FS_MD, FS_LG, FS_XL, FS_XXL
     global FS_READ, READ_MAX, READ_MAX_WIDE, EVIDENCE_W, EVIDENCE_W_MAX
     global EVIDENCE_W_MIN
-    global READ_MAX_ROOMY, READ_STEP, PAPER_MAX, PAPER_STEP, DOC_MAX
+    global READ_MAX_ROOMY, READ_STEP, PAPER_MAX, PAPER_STEP, DOC_MAX, ANALYSIS_MAX, CARD_MAX
 
     UI_SCALE = max(0.8, min(2.0, float(factor or 1.0)))
     S1, S2, S3, S4, S5, S6 = (sp(v) for v in _BASE_SPACING)
@@ -226,6 +233,8 @@ def apply_scale(factor: float) -> float:
     READ_MAX_ROOMY, READ_STEP = sp(_BASE_READ_MAX_ROOMY), sp(_BASE_READ_STEP)
     PAPER_MAX, PAPER_STEP = sp(_BASE_PAPER_MAX), sp(_BASE_PAPER_STEP)
     DOC_MAX = sp(_BASE_DOC_MAX)
+    ANALYSIS_MAX = sp(_BASE_ANALYSIS_MAX)
+    CARD_MAX = sp(_BASE_CARD_MAX)
     return UI_SCALE
 
 # **微軟正黑體排第一，不是 Noto Sans TC**（2026-09-04 使用者指定）。
@@ -328,6 +337,7 @@ BUTTON_TIERS = {
     "Primary": "primary",
     "": "secondary", "Secondary": "secondary", "Pill": "secondary",
     "PillPrimary": "secondary", "Ghost": "secondary", "Segment": "secondary",
+    "Step": "secondary",
     "Link": "tertiary",
     "Danger": "destructive",
 }
@@ -535,6 +545,19 @@ QPushButton#Segment:checked { background: %(primary_soft)s; color: %(primary)s; 
 QPushButton#Segment:disabled { color: %(text_dis)s; background: %(surface)s; }
 QPushButton#Segment:checked:disabled { background: %(grey_soft)s; color: %(text3)s; }
 QPushButton#Segment[kbFocus="true"] { background: %(primary_soft)s; color: %(primary)s; }
+
+/* 流程導覽（AI Analysis 頁首的 ① ② ③ ④）。目前那一步是實心主色，
+   一眼看得出「我在哪一步」；其他是透明底灰字。數字是 QPainter 畫的圖示
+   （`common.number_qicon`），不是字型字元。 */
+QPushButton#Step {
+    background: transparent; color: %(text2)s; border: 1px solid transparent;
+    border-radius: %(r_pill)dpx; padding: 6px 14px 6px 10px; font-size: %(fs_md)dpx;
+}
+QPushButton#Step:hover:enabled { background: %(grey_soft)s; color: %(text)s; }
+/* **選中態不加粗**：寬度是用一般字重量的，加粗之後英文會被切掉
+   （「Priority fixe」，2026-10-14 實測；分頁列 §8 同一個坑）。實心底色就夠明顯。 */
+QPushButton#Step:checked { background: %(primary)s; color: #FFFFFF; }
+QPushButton#Step[kbFocus="true"] { border: 1px solid %(primary)s; }
 
 QPushButton#PillPrimary {
     border-radius: %(r_pill)dpx; padding: 4px 12px; font-size: %(fs_sm)dpx;

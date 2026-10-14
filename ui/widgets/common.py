@@ -248,6 +248,10 @@ def forward_text_clicks(root, on_click):
 
 
 class ClampedLabel(QLabel):
+    # 截斷狀態改變時發出（True = 有被截斷）。`Expandable` 靠它決定「展開」
+    # 要不要出現 —— 全文本來就放得下時，那顆鈕按了什麼都不會變。
+    clamp_changed = pyqtSignal(bool)
+
     """最多顯示 N 行，超過就截斷加 `…`，全文放 tooltip。
 
     為什麼需要它：需求清單的列高是固定的（表格要能一眼掃完），而描述長度
@@ -264,6 +268,10 @@ class ClampedLabel(QLabel):
         self._full = str(text or "")
         self._lines = max(1, int(lines))
         self._busy = False
+        self.clamped = False
+        # True：沒被截斷時縮到內容實際的高度（`Expandable` 用）。需求清單要
+        # 固定列高，所以預設 False。
+        self.shrink = False
         self.setWordWrap(True)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setToolTip(self._full)
@@ -304,6 +312,11 @@ class ClampedLabel(QLabel):
         self._busy = True
         try:
             w = max(1, self.width())
+            if self.shrink:
+                # QLabel 的 heightForWidth 會被自己的最小／最大高度夾住 ——
+                # 上一輪 setFixedHeight 過的話，一行字也量成兩行。先放開再量。
+                self.setMinimumHeight(0)
+                self.setMaximumHeight(16777215)
             budget = self.budget()
             self.setFixedHeight(budget)
             text = self._full
@@ -320,6 +333,14 @@ class ClampedLabel(QLabel):
                     else:
                         hi = mid - 1
                 super().setText(text[:lo].rstrip() + "\u2026")
+            was, self.clamped = self.clamped, super().text() != text
+            if self.shrink and not self.clamped:
+                # heightForWidth 至少回傳 minimumHeight（剛剛設成兩行的預算），
+                # 所以要先放開再量，一行字才量得到一行的高度。
+                self.setMinimumHeight(0)
+                self.setFixedHeight(max(1, self.heightForWidth(w)))
+            if was != self.clamped:
+                self.clamp_changed.emit(self.clamped)
         finally:
             self._busy = False
 
@@ -793,6 +814,82 @@ def paint_status(p, w: float, h: float, kind: str, color: str = ""):
         p.setFont(f)
         p.setPen(c)
         p.drawText(rect, Qt.AlignCenter, glyph)
+
+
+def number_qicon(n: int, fg: str, bg: str, size: int = 18):
+    """圓形數字圖示（流程導覽的 ① ② ③ ④）。**畫的，不是字型字元** ——
+    圈圈數字在不同機器的字型裡長得不一樣，有的甚至沒有（CLAUDE.md 第六條）。"""
+    from PyQt5.QtGui import QIcon, QPixmap
+    s2 = size * 2
+    pm = QPixmap(s2, s2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(bg))
+    p.drawEllipse(QRectF(1.0, 1.0, s2 - 2.0, s2 - 2.0))
+    f = QFont()
+    f.setPixelSize(int(s2 * 0.58))
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QColor(fg))
+    p.drawText(QRectF(0, 0, s2, s2), Qt.AlignCenter, str(n))
+    p.end()
+    pm.setDevicePixelRatio(2.0)
+    return QIcon(pm)
+
+
+class Expandable(QWidget):
+    """長文字預設只顯示前幾行，按「展開」看全文（2026-10-14：AI Analysis
+    從「報告」改成「工作台」—— 原因、影響、評語都先給摘要）。
+
+    摘要用 `ClampedLabel`（量得出真的放不放得下），全文用呼叫端給的
+    `full_factory`（AI Analysis 用它自己的 `_read`：真行距＋行寬上限）。
+    **「展開」只在真的被截斷時出現**：全文本來就放得下，那顆鈕按了什麼都
+    不會變，只是多一個雜訊。按鈕文字寫按下去會發生什麼（§6.5a）。
+    """
+
+    def __init__(self, text: str, lines: int = 2, full_factory=None,
+                 max_width: int = 0, color: str = "", size: int = 0, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(T.S1)
+        self.short = ClampedLabel(text, lines)
+        self.short.shrink = True
+        self.short.setStyleSheet("color:%s; font-size:%dpx;"
+                                 % (color or T.TEXT, size or T.FS_MD))
+        if max_width:
+            self.short.setMaximumWidth(max_width)
+        lay.addWidget(self.short)
+        self.full = full_factory(text) if full_factory else body_text(text)
+        self.full.setVisible(False)
+        lay.addWidget(self.full)
+        self.btn = link_button(tr("展開"))
+        self.btn.setVisible(False)
+        self.btn.clicked.connect(self.toggle)
+        lay.addWidget(self.btn, 0, Qt.AlignLeft)
+        self.short.clamp_changed.connect(self._on_clamp)
+        # ClampedLabel 在自己的建構子裡就截斷過一次了 —— 那一次的訊號發在接線
+        # 之前，不補讀的話「展開」永遠不會出現（驗收實測）。
+        self._on_clamp(self.short.clamped)
+
+    def _on_clamp(self, clamped: bool):
+        if self.full.isHidden():
+            self.btn.setVisible(clamped)
+
+    def is_expanded(self) -> bool:
+        return not self.full.isHidden()
+
+    def toggle(self):
+        open_ = self.full.isHidden()
+        self.full.setVisible(open_)
+        self.short.setVisible(not open_)
+        self.btn.setText(tr("收起") if open_ else tr("展開"))
+        self.btn.setVisible(open_ or self.short.clamped)
+
+    def text(self) -> str:
+        return self.short.fullText()
 
 
 def status_qicon(kind: str, color: str = "", size: int = 16):

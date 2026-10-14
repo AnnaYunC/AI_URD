@@ -339,6 +339,8 @@ class MainWindow(QMainWindow):
         self.tab_urd.changed.connect(self._on_doc_changed)
         self.tab_analysis.jump_requested.connect(self._jump_to_field)
         self.tab_analysis.export_strategy.connect(self._export_strategy)
+        # 追問清單的「已問」標記存在專案檔裡，改了就是一筆沒存的變更。
+        self.tab_analysis.asked_changed.connect(self._on_doc_changed)
         self.tab_export.exported.connect(self._on_exported)
         self._exported = False
         return tabs
@@ -633,7 +635,8 @@ class MainWindow(QMainWindow):
         failed = 0
         for name, fn in (
                 ("AI Analysis", lambda: self.tab_analysis.set_document(
-                    doc, getattr(self.project, "solution", None), self.project.docs())),
+                    doc, getattr(self.project, "solution", None), self.project.docs(),
+                    asked=self.project.asked)),
                 ("URD", lambda: self.tab_urd.set_document(doc, self.project.docs())),
                 # 走 docs() 而不是 project.transcript：第二輪以後的逐字稿、
                 # 參考附件與回填的追問表都在 others 裡，只傳主逐字稿的話
