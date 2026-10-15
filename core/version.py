@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-10-15.5"
+BUILD = "2026-10-15.6"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "Appendix 整節移除（Open Questions／Assumptions／Glossary，舊專案檔讀回來也會丟掉）；三則 ⓘ 改寫；Intake 勾選說明改成「需要提單給 IT 再勾」"
+BUILD_NOTE = "Upload 參考資料的 ⓘ 改成：只有參考資料也會產出 URD 草稿，但全部標「未經訪談確認」"
 
 
 def git_head() -> str:

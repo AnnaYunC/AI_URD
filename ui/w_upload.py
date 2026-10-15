@@ -317,7 +317,7 @@ class UploadPage(QWidget):
                                  "Overline"))
         # 「參考資料只當佐證」收成 ⓘ（2026-10-14 使用者：說明文字太多）。以前刻意
         # 留在畫面上，是因為 hover 才看得到等於沒有；`InfoDot` 點一下也會出現。
-        self.ref_hint = InfoDot(tr("參考資料只當佐證，不會單獨產生需求。"))
+        self.ref_hint = InfoDot(tr("只有參考資料也會產出 URD 草稿，但全部標「未經訪談確認」，要訪談後才算數。"))
         ref_head.addWidget(self.ref_hint, 0, Qt.AlignVCenter)
         ref_head.addStretch(1)
         self.btn_add_ref = QPushButton(tr("加入參考資料"))
