@@ -606,7 +606,13 @@ class MiniBar(QWidget):
         self.meta = label("", "Faint")
         self.meta.setWordWrap(True)
         self.meta.setVisible(False)
-        lay.addWidget(self.meta)
+        # meta 與它旁邊的連結（AI Analysis 的「待補 N 項」）同一行。
+        self._meta_row = QHBoxLayout()
+        self._meta_row.setContentsMargins(0, 0, 0, 0)
+        self._meta_row.setSpacing(T.sp(8))
+        self._meta_row.addWidget(self.meta)
+        self._meta_row.addStretch(1)
+        lay.addLayout(self._meta_row)
 
     def set_value(self, v: int):
         self._v = v
@@ -635,6 +641,10 @@ class MiniBar(QWidget):
 
     def help_visible(self) -> bool:
         return self.info.popup_visible()
+
+    def add_meta_widget(self, w: QWidget):
+        """放在 meta 那一行、緊接在文字後面（例如「待補 N 項」）。"""
+        self._meta_row.insertWidget(self._meta_row.count() - 1, w, 0, Qt.AlignVCenter)
 
     def set_meta(self, text: str):
         self.meta.setText(text or "")
@@ -928,23 +938,24 @@ class IconPill(QFrame):
     否則淡色底（狀態，例如類型）。跟 `Pill` 同高，一列裡排起來才整齊。"""
 
     def __init__(self, glyph: str, text: str, fg: str, bg: str = "", outline: bool = False,
-                 parent=None):
+                 parent=None, small: bool = False):
         super().__init__(parent)
+        fs = T.FS_XS if small else T.FS_SM
         self.setObjectName("IconPill")
         border = "1px solid %s" % T.BORDER if outline else "none"
         self.setStyleSheet(
             "QFrame#IconPill { background:%s; border:%s; border-radius:%dpx; }"
             "QFrame#IconPill QLabel { background: transparent; border: none; color:%s;"
             " font-size:%dpx; }"
-            % (T.SURFACE if outline else bg, border, T.R_PILL, fg, T.FS_SM))
+            % (T.SURFACE if outline else bg, border, T.R_PILL, fg, fs))
         f = QFont(self.font())
-        f.setPixelSize(T.FS_SM)
+        f.setPixelSize(fs)
         fm = QFontMetrics(f)
-        self.setFixedHeight(fm.height() + T.sp(7))
+        self.setFixedHeight(fm.height() + T.sp(5 if small else 7))
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(T.sp(8), 0, T.sp(10), 0)
-        lay.setSpacing(T.sp(4))
-        self.icon = Glyph(glyph, fg, T.sp(13))
+        lay.setContentsMargins(T.sp(6 if small else 8), 0, T.sp(8 if small else 10), 0)
+        lay.setSpacing(T.sp(3 if small else 4))
+        self.icon = Glyph(glyph, fg, T.sp(11 if small else 13))
         lay.addWidget(self.icon, 0, Qt.AlignVCenter)
         self.lb = QLabel(text)
         self.lb.setFont(f)

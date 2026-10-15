@@ -547,7 +547,7 @@ CHECKS = [
     ("ai/prompts/p4_review.md", "完全不計分", "doc-only 不計入訪談品質"),
     ("core/schema.py", "target_subscore", "Suggestion 帶得動子項"),
     ("ui/widgets/common.py", "def set_meta", "MiniBar 講得出這個數字是誰算的"),
-    ("ui/tab_analysis.py", "本地計算 · 每次跑都一樣", "本地子項在畫面上標明"),
+    ("ui/tab_analysis.py", "return tr(\"本地計算\")", "本地子項在畫面上標明"),
     ("ui/tab_analysis.py", "self.show_checklist(sub=k)", "分數與補齊清單是雙向的（待補 N 項點了就篩）"),
     ("ui/tab_analysis.py", "self._items = cl.build(doc)", "畫面上的補齊清單與匯出的追問表同一份資料（含必問缺口與 Q-ID）"),
     ("ui/tab_analysis.py", "本次沒有訪談逐字稿", "沒有訪談時不給訪談品質分數"),

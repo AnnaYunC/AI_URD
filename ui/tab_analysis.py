@@ -25,7 +25,7 @@
     其他由使用者自己勾，存在專案檔（`Project.asked`）。
   * 「已回答／已放入 URD」**不是手動的**，只從回填的追問表本地算，而且掛在
     回填的那一份表的題目上（見 `_fill_answered`）。
-* 寬度：整頁 `ANALYSIS_MAX`（1200），第 2–4 節的卡片 `CARD_MAX`（1040），
+* 寬度：整頁 `ANALYSIS_MAX` 與每一節 `CARD_MAX` 同寬（1040，2026-10-15 對齊），
   卡片裡的段落仍封頂在 `READ_MAX`（行寬是閱讀，卡片寬是版面）。
 
 **匯出的檔案仍然叫「追問表」**：它是補齊清單裡「問 Stakeholders」的那一半。
@@ -287,19 +287,21 @@ class _Bar(QWidget):
 
 
 def _type_pill(action: str) -> IconPill:
-    """類型：只有兩種，顏色（藍／靛）＋圖示（鉛筆／對話框）一起講。"""
+    """類型：只有兩種，顏色（藍／靛）＋圖示（鉛筆／對話框）一起講。
+    清單裡是小一號（`small`）：標籤是補充資訊，不能搶標題（2026-10-15 使用者）。"""
     if action == ACTION_ASK:
-        p = IconPill("ask", tr("問 Stakeholders"), T.INDIGO, T.INDIGO_SOFT)
+        p = IconPill("ask", tr("問 Stakeholders"), T.INDIGO, T.INDIGO_SOFT, small=True)
         p.setToolTip(tr("素材裡沒有答案，要回頭問人。會出現在匯出的追問表"))
     else:
-        p = IconPill("edit", tr("修正 URD"), T.PRIMARY, T.PRIMARY_SOFT)
+        p = IconPill("edit", tr("修正 URD"), T.PRIMARY, T.PRIMARY_SOFT, small=True)
         p.setToolTip(tr("素材裡已經有答案，只是 URD 沒寫好，自己改"))
     return p
 
 
 def _sub_pill(key: str) -> IconPill:
     """對應評分：白底框線＋圖示（類別，不是狀態，所以不上底色）。"""
-    p = IconPill(SUBSCORE_GLYPH.get(key, "other"), _subscore_short(key), T.TEXT_2, outline=True)
+    p = IconPill(SUBSCORE_GLYPH.get(key, "other"), _subscore_short(key), T.TEXT_2, outline=True,
+                 small=True)
     p.setToolTip(tr("這一項在補哪一項評分的扣分"))
     return p
 
@@ -319,7 +321,7 @@ class _CheckRow(QFrame):
 
     def __init__(self, it, texts: dict, done: bool, auto: bool, show_sub: bool,
                  show_aspect: bool, aspect_label: str, on_toggle, on_jump, on_copy,
-                 on_swap):
+                 on_swap, show_sev: bool = True):
         super().__init__()
         self.item = it
         self.key = it.key
@@ -343,6 +345,15 @@ class _CheckRow(QFrame):
         l.addWidget(self.box, 0, Qt.AlignTop)
 
         col = QVBoxLayout(); col.setSpacing(T.S1)
+        # **標題列：Q-ID 貼在標題前面**（2026-10-15 使用者：標籤太顯眼、看不到標題）。
+        # 標籤移到最下面一列、小一號 —— 掃清單時眼睛先落在「要做什麼」。
+        head = QHBoxLayout(); head.setSpacing(T.S2)
+        if it.qid:
+            self.lb_qid = QLabel(it.qid)
+            self.lb_qid.setToolTip(tr("與匯出的追問表同一個編號"))
+            self.lb_qid.setStyleSheet("QLabel { color:%s; font-size:%dpx; font-weight:600; }"
+                                      % (T.TEXT_3, T.FS_MD))
+            head.addWidget(self.lb_qid, 0, Qt.AlignTop)
         self.lb_title = QLabel(texts["title"])
         self.lb_title.setWordWrap(True)
         self.lb_title.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -351,20 +362,8 @@ class _CheckRow(QFrame):
         self.lb_title.setFont(f)
         self.lb_title.setStyleSheet("QLabel { font-size:%dpx; font-weight:600; color:%s; }"
                                     % (T.FS_MD, T.TEXT_3 if done else T.TEXT))
-        col.addWidget(self.lb_title)
-        chips = QHBoxLayout(); chips.setSpacing(T.S2)
-        chips.addWidget(Pill.severity(it.severity))
-        chips.addWidget(_type_pill(it.action))
-        if show_sub:
-            chips.addWidget(_sub_pill(it.subscore))
-        if it.qid:
-            self.lb_qid = QLabel(it.qid)
-            self.lb_qid.setToolTip(tr("與匯出的追問表同一個編號"))
-            self.lb_qid.setStyleSheet("QLabel { color:%s; font-size:%dpx; font-weight:600; }"
-                                      % (T.TEXT_2, T.FS_SM))
-            chips.addWidget(self.lb_qid, 0, Qt.AlignVCenter)
-        chips.addStretch(1)
-        col.addLayout(chips)
+        head.addWidget(self.lb_title, 1)
+        col.addLayout(head)
         if texts.get("action"):
             act = QLabel("<b>%s</b>%s" % (escape(texts["action_cap"]), escape(texts["action"])))
             act.setTextFormat(Qt.RichText)
@@ -384,6 +383,16 @@ class _CheckRow(QFrame):
             why.setToolTip(texts.get("why_full") or texts["why"])
             why.setStyleSheet("QLabel { color:%s; font-size:%dpx; }" % (T.TEXT_2, T.FS_SM))
             col.addWidget(why)
+        # 標籤列（最下面）。依重要性排列時不印重要性：分組標題已經寫了 High／Medium。
+        chips = QHBoxLayout(); chips.setSpacing(T.S1)
+        chips.setContentsMargins(0, 2, 0, 0)
+        if show_sev:
+            chips.addWidget(Pill.severity(it.severity))
+        chips.addWidget(_type_pill(it.action))
+        if show_sub:
+            chips.addWidget(_sub_pill(it.subscore))
+        chips.addStretch(1)
+        col.addLayout(chips)
         l.addLayout(col, 1)
 
         acts = QVBoxLayout(); acts.setSpacing(0)
@@ -463,7 +472,8 @@ class AnalysisTab(QWidget):
         # **沒有頁首大標**（2026-10-15）：跟 URD 分頁一樣，畫面從第一節的標題
         # 開始，序號在左邊的導覽列。導讀是這一節的 ⓘ（`lb_intro`）。
         titles = {k: bilingual(zh, en) for k, zh, en in nav_items()}
-        _w, sl0, self.lb_intro = self._section(lay, "overview", titles["overview"], "")
+        _w, sl0, self.lb_intro = self._section(lay, "overview", titles["overview"], "",
+                                               narrow=True)
 
         # 沒有訪談時的替代卡片
         self.no_iv, nl = card(padding=T.S5, spacing=T.S2)
@@ -496,14 +506,14 @@ class AnalysisTab(QWidget):
             bar.set_glyph(SUBSCORE_GLYPH[key])
             bar.set_help(tr(SUBSCORE_HELP.get(key, desc)))
             self.bars[key] = bar
-            cell = QVBoxLayout(); cell.setSpacing(0)
-            cell.addWidget(bar)
             # 「待補 N 項」：點了把補齊清單篩成這一項（分數 → 清單是雙向的）。
+            # 跟「AI 評估／本地計算」同一行。
             lk = link_button("", tr("在補齊清單裡只看這一項的扣分"))
+            lk.setStyleSheet("QPushButton#Link { padding: 0px 4px; }")
             lk.clicked.connect(lambda _c=False, k=key: self.show_checklist(sub=k))
-            cell.addWidget(lk, 0, Qt.AlignLeft)
+            bar.add_meta_widget(lk)
             self.bar_links[key] = lk
-            grid.addLayout(cell, i // 2, i % 2)
+            grid.addWidget(bar, i // 2, i % 2)
         grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
         # 評分依據在每一項的 ⓘ 裡（點一下開小視窗）。舊版另有一顆「查看評分
         # 依據」把四段一次攤開 —— ⓘ 改成小視窗之後它就是重複的入口。
@@ -800,7 +810,7 @@ class AnalysisTab(QWidget):
             self.bars[key].set_value(v)
             self.bars[key].set_meta(self._meta_for(key, v, n_all))
             lk = self.bar_links[key]
-            lk.setText(tr("待補 %d 項") % n_open if n_open else "")
+            lk.setText(tr("待補 %d 項 ›") % n_open if n_open else "")
             lk.setVisible(bool(n_open))
         # 勾選框跟著重算（自動勾的那幾項）。清單本身沒變，不必整個重建。
         stale = False
@@ -1226,7 +1236,8 @@ class AnalysisTab(QWidget):
                               show_aspect=self._group != "aspect",
                               aspect_label=sc.label(it.aspect, ui_lang),
                               on_toggle=self._toggle_done, on_jump=self._jump_item,
-                              on_copy=self._copy, on_swap=self._swap_action)
+                              on_copy=self._copy, on_swap=self._swap_action,
+                              show_sev=self._group != "sev")
                 self._rows.append(r)
                 self.check_holder.addWidget(r)
         self._refresh_chips()
@@ -1324,7 +1335,9 @@ class AnalysisTab(QWidget):
 
     def _meta_for(self, key: str, value: int, n_items: int) -> str:
         if key in LOCAL_SUBSCORES:
-            return tr("本地計算 · 每次跑都一樣")
+            # 短寫：跟「待補 N 項」同一行，長了會換行、把隔壁那一格的標題擠歪。
+            # 「本地計算」本身就講了它跟 AI 評的分數不同：跑幾次都一樣。
+            return tr("本地計算")
         if n_items:
             return tr("AI 評估")
         if value < SCORE_GOOD:

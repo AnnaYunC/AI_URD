@@ -191,7 +191,9 @@ DOC_MAX = _BASE_DOC_MAX
 # AI Analysis 工作台（2026-10-14）：整頁 1200（要放分數環＋2×2 分項＋下一步），
 # 長文字卡片 1040（修正卡片、追問清單、可能解法）。卡片裡的段落仍然各自
 # 封頂在 READ_MAX —— 卡片寬是版面，行寬是閱讀，兩件事。
-_BASE_ANALYSIS_MAX = 1200
+# 2026-10-15：跟 CARD_MAX 一樣寬。原本 1200，審查總覽比下面幾節寬 160px、右緣對不齊
+# （使用者回報）。整頁跟卡片同寬，每一節的左右緣自然切齊。
+_BASE_ANALYSIS_MAX = 1040
 _BASE_CARD_MAX = 1040
 ANALYSIS_MAX = _BASE_ANALYSIS_MAX
 CARD_MAX = _BASE_CARD_MAX
