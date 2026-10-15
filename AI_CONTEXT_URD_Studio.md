@@ -84,6 +84,11 @@ build `2026-10-15.8`。使用者要求把兩節合成一張 checklist，目的�
 | 頁面 | AI Analysis 從四節變三節：審查總覽 → 補齊清單 → 可能解法 |
 | 舊專案檔 | `Analysis.migrate()`：舊版「加入追問清單」留下的補問（`origin="user"`）併回原建議並改成 ask |
 
+**Business KPI 空白**（build `2026-10-15.9`）：它是選填欄位，改成必填會讓 Coverage 與
+`n/6 Sections Filled` 一起掉，所以不改；但它是量化程度最直接的證據，空著時補齊清單
+另外列一項（本地判斷，對應「KPI 量化程度」、Medium、問 Stakeholders，`checklist._kpi_gap`）。
+兩張流程圖維持選填：AI 會依敘述畫，空著代表敘述本身不夠，那會在別的項目扣分。
+
 **沒做**：「略過」（標成不處理並寫原因）—— 使用者決定先不做。
 **未驗證**：真實 t-Genie 會不會照新格式回 `action`／`question`（只能在公司環境看 response）；
 沒照做時每則建議都會落成「修正 URD」，追問表只剩 AI 的 strategy 與本地缺口。

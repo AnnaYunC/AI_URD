@@ -59,6 +59,8 @@ LABELS: Dict[str, Dict[str, str]] = {
             "as evidence. Please verify this field before relying on it.",
     },
     "gap_no_content":    {ZH: "目前完全沒有內容", EN: "No content at all yet"},
+    "gap_kpi_empty":     {ZH: "選填欄位，但沒有它就無法證明改善成效",
+                          EN: "Optional, but without it nobody can show the change worked"},
     "ask_about":         {ZH: "請說明「%s」：%s", EN: "Please describe \"%s\": %s"},
     "src_interview":     {ZH: "訪談逐字稿", EN: "Interview transcript"},
     "src_qa":            {ZH: "追問表", EN: "Follow-up sheet"},

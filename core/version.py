@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-10-15.8"
+BUILD = "2026-10-15.9"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "AI Analysis：優先修正與追問清單合成一張補齊清單（對應評分／類型／重要性／面向，可篩選、可勾選、可改類型）"
+BUILD_NOTE = "補齊清單：Business KPI 空著時另外列一項（對應 KPI 量化程度、Medium、問 Stakeholders），完整度分數不變"
 
 
 def git_head() -> str:

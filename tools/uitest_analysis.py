@@ -626,9 +626,11 @@ def test_checklist():
           and all(i.severity in cl.SEV_ORDER for i in items),
           "每一項都帶對應評分／類型／重要性")
     gaps = [i for i in items if i.origin == cl.ORIGIN_GAP]
-    check(gaps and all(g.subscore == "coverage" and g.is_ask for g in gaps),
+    check(gaps and all(g.subscore == "coverage" and g.is_ask for g in gaps
+                       if g.field_key != cl.KPI_FIELD),
           "缺口一律對應完整度、類型是問 Stakeholders（本地）")
-    check(all(g.severity == ("high" if g.gap_kind == "missing" else "medium") for g in gaps),
+    check(all(g.severity == ("high" if g.gap_kind == "missing" else "medium") for g in gaps
+              if g.field_key != cl.KPI_FIELD),
           "缺口的重要性是本地規則：空白 high、只有文件佐證 medium")
     check({i.action for i in items} == {ACTION_ASK, ACTION_EDIT},
           "這份測試資料兩種類型都有（不然下面驗不到）")
@@ -752,6 +754,25 @@ def test_checklist():
     check(broken, "負向控制：自動判斷壞掉時勾選框真的不會勾（檢查量得到）")
     doc.fields[edit_it.field_key].status = "ai_draft"
     tab.close()
+
+    # 8. Business KPI 空白：選填欄位，但另外列一項（量化程度、medium、問人）
+    kf = doc.fields["business_kpi"]
+    saved = kf.value
+    kf.value = []
+    kpi = next((i for i in cl.build(doc) if i.field_key == "business_kpi"), None)
+    check(kpi is not None and kpi.subscore == "quantification" and kpi.severity == "medium"
+          and kpi.is_ask,
+          "**Business KPI 空著 -> 列一項（對應 KPI 量化程度、Medium、問 Stakeholders）**")
+    check(any(q["field_key"] == "business_kpi" for q in render.outline_questions(doc)),
+          "它也在匯出的追問表裡")
+    from core import completeness
+    cov_empty = completeness.local_coverage(doc)
+    kf.value = saved
+    check(completeness.local_coverage(doc) == cov_empty,
+          "完整度分數不受影響（KPI 仍是選填）")
+    check(not any(i.field_key == "business_kpi" and i.origin == cl.ORIGIN_GAP
+                  for i in cl.build(doc)),
+          "負向控制：KPI 有內容時這一項就不在（檢查量得到）")
 
     # 6. 舊專案檔
     a = Analysis(suggestions=[Suggestion(title="例外核准路徑未定義")],

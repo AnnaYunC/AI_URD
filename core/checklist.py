@@ -17,6 +17,11 @@
 | 本地缺口（`render.outline_gaps`） | **本地** | 一律 ask | 一律 coverage | 空白 high、只有文件佐證 medium |
 | AI 修正建議（`Suggestion`） | AI | AI 判斷，可手動改 | AI | AI |
 | AI 追問（`StrategyItem`） | AI | 預設 ask，可手動改 | AI，沒給就「其他」 | AI，沒給就 medium |
+| Business KPI 空白 | **本地** | ask | quantification | medium |
+
+Business KPI 是選填欄位，空著不算完整度的缺口（改成必填會讓 Coverage 與
+`n/6 Sections Filled` 一起掉）。但它是「量化程度」最直接的證據，所以空著時
+另外列一項（2026-10-15 使用者同意）。
 
 **必問仍然是本地算的**（鐵則 6）：同一份 URD 跑幾次，這一層都一樣。
 
@@ -103,6 +108,28 @@ def _section_title(value: str) -> str:
     return next((sp.title for sp in SECTIONS if sp.key == k), str(value or ""))
 
 
+KPI_FIELD = "business_kpi"
+
+
+def _kpi_gap(doc: URDDocument) -> Optional[Item]:
+    """Business KPI 空著時的那一項（本地判斷）。欄位本身不存在就不列。"""
+    from core import aspect as asp
+    from export.render import LBL
+    spec_sec = next((sp for sp in SECTIONS for f in sp.fields if f.key == KPI_FIELD), None)
+    if spec_sec is None:
+        return None
+    fs = next(f for f in spec_sec.fields if f.key == KPI_FIELD)
+    f = doc.fields.get(KPI_FIELD)
+    if f is not None and not f.is_empty():
+        return None
+    return Item(key="c:gap:%s|%s" % (spec_sec.title, KPI_FIELD), origin=ORIGIN_GAP,
+                action=ACTION_ASK, severity=SEV_MEDIUM, subscore="quantification",
+                aspect=asp.of_field(KPI_FIELD, spec_sec.key), title=fs.label,
+                detail=LBL(doc, "gap_kpi_empty"), section=spec_sec.key,
+                field_key=KPI_FIELD, section_title=spec_sec.title, field_label=fs.label,
+                gap_kind="missing")
+
+
 def _gap_for(gaps: dict, s):
     """這則建議指到的欄位是不是一項本地缺口。"""
     return gaps.get(str(s.target_field or "").strip())
@@ -145,6 +172,11 @@ def build(doc: URDDocument) -> List[Item]:
         items.append(it)
         if it.field_key:
             gaps[it.field_key] = it
+
+    kpi = _kpi_gap(doc)
+    if kpi is not None:
+        items.append(kpi)
+        gaps[kpi.field_key] = kpi
 
     a = doc.analysis
     ask_questions = set()

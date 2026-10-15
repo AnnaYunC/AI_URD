@@ -1145,6 +1145,7 @@ CHECKS = [
     ("ai/engine.py", "def _norm_action", "AI 回的類型收斂成 edit／ask"),
     ("ai/prompts/p4_review.md", "**`action` 是必填**", "P4 要求每則建議標類型"),
     ("core/schema.py", "def migrate(self)", "舊版的補問併回原建議"),
+    ("core/checklist.py", "def _kpi_gap", "Business KPI 空著時另外列一項（量化程度）"),
     ("ui/tab_analysis.py", "def _ai_card", "導入 AI 可能性帶高中低"),
     ("core/schema.py", "    origin: str = \"\"", "追問題目分得出 AI 建議或使用者補問"),
     ("export/render.py", "return len(qs), gap, len(qs) - gap - user, user", "補問不算進 AI 建議"),
