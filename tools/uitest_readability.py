@@ -486,10 +486,16 @@ def tip_control() -> int:
     probe = _QL("Background")
     probe.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
     probe.show()
-    probe.raise_()
-    probe.activateWindow()
-    QTest.qWait(150)
-    c = _tip_contrast(probe, "說明說明")
+    # 這個行程的視窗不一定馬上拿到焦點（主測試的視窗還開著），提示框就不會出現
+    # —— 實測五次有一次是 None。**畫不出來就重試**，不要把「沒量到」當成「沒抓到」。
+    c = None
+    for _ in range(5):
+        probe.raise_()
+        probe.activateWindow()
+        QTest.qWait(250)
+        c = _tip_contrast(probe, "說明說明")
+        if c is not None:
+            break
     print("TIP_CONTROL", c)
     return 0
 

@@ -317,13 +317,13 @@ class UploadPage(QWidget):
                                  "Overline"))
         # 「參考資料只當佐證」收成 ⓘ（2026-10-14 使用者：說明文字太多）。以前刻意
         # 留在畫面上，是因為 hover 才看得到等於沒有；`InfoDot` 點一下也會出現。
-        self.ref_hint = InfoDot(tr("只有參考資料也會產出 URD 草稿，但全部標「未經訪談確認」，要訪談後才算數。"))
+        self.ref_hint = InfoDot(tr("只有參考資料也會產出 URD 草稿；標成「現況記載」的內容要訪談後才算數。"))
         ref_head.addWidget(self.ref_hint, 0, Qt.AlignVCenter)
         ref_head.addStretch(1)
         self.btn_add_ref = QPushButton(tr("加入參考資料"))
         self.btn_add_ref.setObjectName("Pill")
         self.btn_add_ref.setToolTip(
-            tr("舊 SOP、表單、流程說明，或需求單、email、舊的 URD。支援 %s。\n"
+            tr("SOP、表單、流程說明、需求單、email、URD，新舊都可以。支援 %s。\n"
                "加進來之後每一份要選「現況記載」還是「有人提出的需求」。\n"
                "掃描成圖片的 PDF 讀不到文字，請改附可複製文字的版本。")
             % "、".join(att.ACCEPT))
@@ -670,7 +670,7 @@ class UploadPage(QWidget):
             kind_cb.setToolTip(
                 tr("現況記載：SOP、欄位清單、法規 —— 只當佐證，不會產生需求，\n"
                    "　　　　　欄位會標「未經訪談確認」。\n"
-                   "有人提出的需求：需求單、email、舊的 URD、提需求的簡報 ——\n"
+                   "有人提出的需求：需求單、email、URD、提需求的簡報 ——\n"
                    "　　　　　裡面寫的痛點與期望會照實擷取，算訪談級佐證。"))
             kind_cb.setFixedWidth(T.sp(132))
             kind_cb.currentIndexChanged.connect(

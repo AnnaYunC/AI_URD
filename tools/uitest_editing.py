@@ -1491,7 +1491,7 @@ def test_processing_reset_restores_everything(app):
           "基準：按鈕是 Cancel", base["cancel_text"])
 
     page.set_failed("已取消")
-    page.set_feedback_code("2026-01-01.1 | S1 | zh-TW | - | - | - | fail@Extract")
+    page.set_feedback_code("- | 2026-01-01.1 | fail@Extract | S1 | -")
     app.processEvents()
     hurt = snapshot()
     check(hurt != base, "前提：set_failed 真的改變了畫面（不然這條沒有意義）")
@@ -1540,7 +1540,7 @@ def test_feedback_code(win, project, app):
     `core/feedback.py` 組成一行，Export 頁一鍵複製。
 
     守四件事，全部不拋錯：
-    1. **段數永遠是七**。分流 Excel 用欄位位置拆，少一段整排錯位。
+    1. **段數永遠是五、順序固定**。分流 Excel 用欄位位置拆，少一段整排錯位。
     2. **情境代碼要對**。只有參考資料的執行若被標成 S1，那一組回饋會跟
        「有訪談」的混在一起看 —— 正好是最需要分開看的那一組。
     3. **不含會議內容**。它要被貼進記名表單，而表單明寫不收 URD 內文。
@@ -1552,20 +1552,27 @@ def test_feedback_code(win, project, app):
 
     code = win.tab_export.feedback_code()
     f = feedback.parse(code)
-    check(len(code.split("|")) == len(feedback.FIELDS) == 8, "代碼固定八段", code)
-    # 第八段是 URD 編號（2026-10-14 使用者回報：開發者對不回是哪一份 URD）。
-    check(f["urd"] == project.doc.meta.urd_id and f["urd"].startswith("URD-"),
-          "**第八段是 URD 編號**（TopBar 上那一顆）", f["urd"])
+    parts = [x.strip() for x in code.split("|")]
+    check(len(parts) == len(feedback.FIELDS) == 5, "代碼固定五段", code)
+    # 2026-10-15 使用者：照閱讀順序排 —— 哪一份 → 哪一版 → 結果 → 素材 → 去哪裡查。
+    check(parts[0] == project.doc.meta.urd_id and parts[0].startswith("URD-")
+          and parts[1] == BUILD and parts[2] == "ok",
+          "**順序：URD 編號 → 版本 → 結果 → 情境 → runs**", code)
+    check(f["scenario"] == "S1", "單份逐字稿 -> S1（中文輸出不寫語言）", f["scenario"])
+    check(f["run"] not in ("", "-"), "帶著 runs 資料夾名稱", f["run"])
+    check("min" not in code and "REQ" not in code,
+          "**只留特別的資訊**：沒有耗時與需求數", code)
+    check(feedback.parse(feedback.build(kinds=["interview"], output_lang="en"))["scenario"]
+          == "S1+en", "輸出語言不是中文時才出現，接在情境後面")
     old = "2026-10-13.1 | S1 | zh-TW | 20261013_143200 | 18min | 12REQ | ok"
     of = feedback.parse(old)
-    check(of["outcome"] == "ok" and of["urd"] == "-",
-          "舊的七段代碼照樣拆得開（第八段補 -、前七段不錯位）", str(of))
-    check(f["version"] == BUILD, "第一段是版本戳記", f["version"])
-    check(f["scenario"] == "S1", "單份逐字稿 -> S1", f["scenario"])
-    check(f["requirements"] == "%dREQ" % len(project.doc.requirements),
-          "需求數與文件一致", f["requirements"])
-    check(f["outcome"] == "ok", "成功的執行標 ok", f["outcome"])
-    check(f["run"] not in ("", "-"), "帶著 runs 資料夾名稱", f["run"])
+    check(of["outcome"] == "ok" and of["urd"] == "-" and of["version"] == "2026-10-13.1"
+          and of["run"] == "20261013_143200",
+          "舊的七段代碼照樣拆得開（換算成新欄位）", str(of))
+    old8 = old + " | URD-11112222"
+    check(feedback.parse(old8)["urd"] == "URD-11112222", "舊的八段代碼帶得出 URD 編號")
+    check(feedback.parse("2026-10-13.1 | S2 | en | r | 3min | 1REQ | ok")["scenario"] == "S2+en",
+          "舊代碼裡的英文輸出也換算成新的寫法")
     title = project.doc.meta.title
     check(title and title not in code, "代碼不含專案名稱（會議內容）", code)
 
@@ -1581,7 +1588,7 @@ def test_feedback_code(win, project, app):
         check(got == want, "情境 %s%s -> %s" % (kinds, "+intake" if intake else "", want), got)
 
     check(len(feedback.build(kinds=[], run_dir="").split("|")) == len(feedback.FIELDS),
-          "什麼都拿不到時仍然是八段（寫 -）")
+          "什麼都拿不到時仍然是五段（寫 -）")
     check(len(feedback.build(kinds=["interview"], outcome="fail@a|b").split("|"))
           == len(feedback.FIELDS),
           "段落裡有 | 也不會多拆一段")
@@ -1599,12 +1606,11 @@ def test_feedback_code(win, project, app):
                         attachments=[att], want_intake=True)
     fc = feedback.from_worker(wk, "Extract")
     ff = feedback.parse(fc)
-    check(len(fc.split("|")) == len(feedback.FIELDS), "失敗時的代碼也是八段", fc)
+    check(len(fc.split("|")) == len(feedback.FIELDS), "失敗時的代碼也是五段", fc)
     check(ff["urd"] == wk.meta.urd_id, "失敗時也帶得出 URD 編號", ff["urd"])
-    check(ff["lang"] == project.doc.meta.output_lang, "失敗時的輸出語言是代碼，不是物件", ff["lang"])
+    check("Language" not in fc and "<" not in fc, "失敗時的輸出語言是代碼，不是物件", fc)
     check(ff["scenario"] == "S1+S4+S6", "失敗時的情境從 worker 的輸入判定", ff["scenario"])
-    check(ff["outcome"] == "fail@Extract" and ff["requirements"] == "-",
-          "失敗時標出停在哪一步、需求數寫 -", fc)
+    check(ff["outcome"] == "fail@Extract", "失敗時標出停在哪一步", fc)
 
     app.clipboard().setText("")
     # 設定了表單網址時這顆鈕也會開瀏覽器；驗收不可以真的開。
@@ -1635,7 +1641,7 @@ def test_feedback_code(win, project, app):
     orig = feedback.scenario_codes
     feedback.scenario_codes = lambda kinds, intake=False: ["S1"]
     try:
-        bad = feedback.build(kinds=["document"]).split(" | ")[1]
+        bad = feedback.parse(feedback.build(kinds=["document"]))["scenario"]
     finally:
         feedback.scenario_codes = orig
     check(bad != "S3", "負向控制：情境判斷壞掉時，S3 那一條檢查真的會抓到")
@@ -1685,7 +1691,7 @@ def test_feedback_forms(win, app):
         check(opened[-1:] == [url_b], "「回報問題」開的是表單 B", str(opened))
 
         pp = win.processing
-        pp.set_feedback_code("2026-01-01.1 | S1 | zh-TW | - | - | - | fail@Extract")
+        pp.set_feedback_code("- | 2026-01-01.1 | fail@Extract | S1 | -")
         check(not pp.btn_fb.isHidden() and not pp.btn_issue.isHidden(),
               "失敗時「複製回饋代碼」與「回報問題」兩顆都在")
         app.clipboard().setText("")
@@ -1695,7 +1701,7 @@ def test_feedback_forms(win, app):
         app.clipboard().setText("")
         pp.btn_issue.click(); app.processEvents()
         check(opened[-1:] == [url_b], "失敗時的「回報問題」開的是表單 B", str(opened))
-        check(app.clipboard().text().endswith("fail@Extract"), "失敗時代碼也先複製了")
+        check(feedback.parse(app.clipboard().text())["outcome"] == "fail@Extract", "失敗時代碼也先複製了")
         pp.reset()
         check(pp.btn_issue.isHidden(), "reset 之後「回報問題」也收起來")
 
