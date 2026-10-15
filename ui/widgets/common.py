@@ -584,6 +584,7 @@ class MiniBar(QWidget):
         self.info = InlineInfo(self.lb)
         self.val = label("0", "Label")
         self.val.setAlignment(Qt.AlignRight)
+        self._row = row
         row.addWidget(self.lb, 1)
         row.addWidget(self.val, 0, Qt.AlignTop)
         lay.addLayout(row)
@@ -612,6 +613,13 @@ class MiniBar(QWidget):
         # 與 ScoreRing 一致：分數一定帶滿分，不讓使用者自己猜基準。
         self.val.setText("%d / 100" % v)
         self.bar.set_value(v)
+
+    def set_glyph(self, kind: str):
+        """名稱前的分類圖示（補齊清單裡同一項用同一個圖示）。"""
+        g = Glyph(kind, T.TEXT_2, T.sp(16))
+        self.glyph = g
+        self._row.insertWidget(0, g, 0, Qt.AlignVCenter)
+        self._row.insertSpacing(1, T.sp(6))
 
     def set_help(self, text: str):
         """設定說明。空字串就不顯示圖示 —— 一個點了沒反應的 ⓘ 比沒有更糟。"""
@@ -781,6 +789,170 @@ def paint_status(p, w: float, h: float, kind: str, color: str = ""):
         p.setFont(f)
         p.setPen(c)
         p.drawText(rect, Qt.AlignCenter, glyph)
+
+
+# --------------------------------------------------------------------------
+# 分類圖示（2026-10-15 使用者：用小圖示把四項評分對到補齊清單、把解法路線分開）
+#
+# **顏色只表示狀態，類別用圖示**（Linear／GitHub／Lighthouse 同一個做法）：
+# 畫面上已經有三組狀態色（重要性、分數高低、類型），再給四項評分各一個顏色，
+# 琥珀色的點就分不出是 Medium 還是「量化程度」。這些圖示一律單色線條。
+# QPainter 畫（不用字型字元、不用 SVG：鐵則見 CLAUDE.md 第六條）。
+# 座標以 16×16 為準，畫的時候等比放大。
+GLYPHS = ("cov", "spec", "quant", "tobe", "other", "edit", "ask",
+          "sys", "ai", "tool", "build", "clarify")
+
+
+def paint_glyph(p: QPainter, w: float, kind: str, color: str):
+    from PyQt5.QtGui import QPainterPath
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(w / 16.0, w / 16.0)
+    pen = QPen(QColor(color), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+
+    def path(*pts, close=False):
+        pp = QPainterPath(QPointF(*pts[0]))
+        for x, y in pts[1:]:
+            pp.lineTo(x, y)
+        if close:
+            pp.closeSubpath()
+        p.drawPath(pp)
+
+    if kind == "cov":            # 網格：欄位一格一格填滿
+        for x, y in ((2.5, 2.5), (9, 2.5), (2.5, 9)):
+            p.drawRoundedRect(QRectF(x, y, 4.5, 4.5), 1, 1)
+        p.setPen(QPen(QColor(color), 1.6, Qt.DotLine, Qt.RoundCap))
+        p.drawRoundedRect(QRectF(9, 9, 4.5, 4.5), 1, 1)
+    elif kind == "spec":         # 靶心：講得夠具體
+        p.drawEllipse(QPointF(8, 8), 5.5, 5.5)
+        p.drawEllipse(QPointF(8, 8), 2.0, 2.0)
+    elif kind == "quant":        # 長條：數字
+        path((2.5, 13.5), (13.5, 13.5))
+        path((4.5, 13.5), (4.5, 10))
+        path((8, 13.5), (8, 6.5))
+        path((11.5, 13.5), (11.5, 3))
+    elif kind == "tobe":         # 旗子：目標
+        path((3.5, 14), (3.5, 2.5))
+        path((3.5, 3), (12, 3), (10, 5.8), (12, 8.6), (3.5, 8.6))
+    elif kind == "edit":         # 鉛筆：自己改
+        path((10.5, 2.8), (13.2, 5.5), (6, 12.7), (2.7, 13.3), (3.3, 10), close=True)
+    elif kind == "ask":          # 對話框：問人
+        path((2.5, 3.5), (13.5, 3.5), (13.5, 10.5), (7.5, 10.5), (4.5, 13), (4.5, 10.5),
+             (2.5, 10.5), close=True)
+    elif kind == "sys":          # 伺服器：正式系統
+        p.drawRoundedRect(QRectF(2.5, 2.5, 11, 4.5), 1, 1)
+        p.drawRoundedRect(QRectF(2.5, 9, 11, 4.5), 1, 1)
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(5, 4.75), 0.8, 0.8)
+        p.drawEllipse(QPointF(5, 11.25), 0.8, 0.8)
+    elif kind == "ai":           # 四角星：AI
+        path((8, 2), (9.4, 6.6), (14, 8), (9.4, 9.4), (8, 14), (6.6, 9.4), (2, 8), (6.6, 6.6),
+             close=True)
+    elif kind == "tool":         # 扳手：既有工具
+        pp = QPainterPath(QPointF(10.2, 2.6))
+        pp.cubicTo(7.8, 1.9, 5.6, 4.4, 6.3, 6.7)
+        pp.lineTo(2.6, 10.4)
+        pp.cubicTo(1.7, 11.3, 3.0, 13.4, 4.6, 12.4)
+        pp.lineTo(8.3, 8.7)
+        pp.cubicTo(10.6, 9.4, 13.1, 7.2, 12.4, 4.8)
+        pp.lineTo(10.6, 6.6)
+        pp.lineTo(9.0, 7.0)
+        pp.lineTo(9.4, 5.4)
+        pp.closeSubpath()
+        p.drawPath(pp)
+    elif kind == "build":        # 程式碼括號：客製開發
+        path((5.5, 4.5), (2, 8), (5.5, 11.5))
+        path((10.5, 4.5), (14, 8), (10.5, 11.5))
+        path((9, 3), (7, 13))
+    elif kind == "clarify":      # 問號：回到需求釐清
+        p.drawEllipse(QPointF(8, 8), 6, 6)
+        pp = QPainterPath(QPointF(6.2, 6.3))
+        pp.cubicTo(6.2, 4.4, 9.8, 4.4, 9.8, 6.3)
+        pp.cubicTo(9.8, 7.4, 8.0, 7.6, 8.0, 9.2)
+        p.drawPath(pp)
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(8, 11.6), 0.9, 0.9)
+    else:                        # other：三個點
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        for x in (4, 8, 12):
+            p.drawEllipse(QPointF(x, 8), 1.0, 1.0)
+    p.restore()
+
+
+_GLYPH_PM = {}
+
+
+def glyph_pixmap(kind: str, color: str, size: int):
+    """畫成兩倍解析度的 QPixmap（高 DPI 上不糊）。給按鈕的 setIcon 用。"""
+    key = (kind, color, size)
+    if key not in _GLYPH_PM:
+        from PyQt5.QtGui import QPixmap
+        pm = QPixmap(size * 2, size * 2)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        paint_glyph(p, float(size * 2), kind, color)
+        p.end()
+        pm.setDevicePixelRatio(2.0)
+        _GLYPH_PM[key] = pm
+    return _GLYPH_PM[key]
+
+
+def glyph_icon(kind: str, color: str, size: int):
+    from PyQt5.QtGui import QIcon
+    return QIcon(glyph_pixmap(kind, color, size))
+
+
+class Glyph(QWidget):
+    """一個分類圖示（單色線條）。"""
+
+    def __init__(self, kind: str, color: str = "", size: int = 0, parent=None):
+        super().__init__(parent)
+        self.kind = kind
+        self.color = color or T.TEXT_2
+        size = size or T.sp(16)
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        paint_glyph(p, float(self.width()), self.kind, self.color)
+        p.end()
+
+
+class IconPill(QFrame):
+    """圖示＋文字的標籤。`outline=True`：白底框線（類別，例如對應評分）；
+    否則淡色底（狀態，例如類型）。跟 `Pill` 同高，一列裡排起來才整齊。"""
+
+    def __init__(self, glyph: str, text: str, fg: str, bg: str = "", outline: bool = False,
+                 parent=None):
+        super().__init__(parent)
+        self.setObjectName("IconPill")
+        border = "1px solid %s" % T.BORDER if outline else "none"
+        self.setStyleSheet(
+            "QFrame#IconPill { background:%s; border:%s; border-radius:%dpx; }"
+            "QFrame#IconPill QLabel { background: transparent; border: none; color:%s;"
+            " font-size:%dpx; }"
+            % (T.SURFACE if outline else bg, border, T.R_PILL, fg, T.FS_SM))
+        f = QFont(self.font())
+        f.setPixelSize(T.FS_SM)
+        fm = QFontMetrics(f)
+        self.setFixedHeight(fm.height() + T.sp(7))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(T.sp(8), 0, T.sp(10), 0)
+        lay.setSpacing(T.sp(4))
+        self.icon = Glyph(glyph, fg, T.sp(13))
+        lay.addWidget(self.icon, 0, Qt.AlignVCenter)
+        self.lb = QLabel(text)
+        self.lb.setFont(f)
+        lay.addWidget(self.lb, 0, Qt.AlignVCenter)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def text(self) -> str:
+        return self.lb.text()
 
 
 def _paint_info(p: QPainter, w: float, color: str):

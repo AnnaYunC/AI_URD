@@ -371,6 +371,36 @@ def test_processing_rows():
           "兩個都勾就兩列都出現")
 
 
+def test_route_card():
+    """可能解法的結論卡片：一個路線名稱＋一行「誰來做」＋路線圖示，
+    **不印「可用：…」那一列**（2026-10-15 使用者：三個標籤太多）。"""
+    print("\n[可能解法：路線卡片]")
+    from PyQt5.QtWidgets import QApplication, QLabel
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+    from core import solution as sol
+    from core.schema import Meta, URDDocument
+    from ui import tab_analysis as TA
+    from ui.widgets.common import Glyph
+    sc = sol.scheme()
+    keys = [r.key for r in sc.routes]
+    tri = [{"route": k, "answer": "yes" if i == 0 else "no", "reason": "r%d" % i}
+           for i, k in enumerate(keys)]
+    sp = sol.SolutionPreview.from_dict({"route": keys[0], "options": ["it_change"],
+                                        "triage": tri})
+    tab = TA.AnalysisTab()
+    tab.set_document(URDDocument.blank(Meta(title="t")), sp)
+    words = [l.text() for l in tab.sol_wrap.findChildren(QLabel)]
+    check(sc.label(keys[0]) in words and sc.tag(keys[0]) in words,
+          "路線名稱與「誰來做」都在", str(words[:6]))
+    check(sc.tag("it_system") == "HRDS 協助，IT 開發", "正式系統改善：HRDS 協助，IT 開發",
+          sc.tag("it_system"))
+    check(not any(w.startswith("可用") for w in words)
+          and "IT System Change" not in words, "**不印「可用：…」**")
+    kinds = [g.kind for g in tab.sol_wrap.findChildren(Glyph)]
+    check(all(TA.ROUTE_GLYPH[k] in kinds for k in keys),
+          "分流判斷的每一條路線都有自己的圖示", str(kinds))
+
+
 def main() -> int:
     _app()
     proj = test_opt_in()
@@ -385,6 +415,7 @@ def main() -> int:
     test_roundtrip(proj)
     test_ui(proj)
     test_processing_rows()
+    test_route_card()
     print()
     if FAILED:
         print("失敗 %d 項：" % len(FAILED))

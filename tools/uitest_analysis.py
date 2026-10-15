@@ -774,6 +774,36 @@ def test_checklist():
                   for i in cl.build(doc)),
           "負向控制：KPI 有內容時這一項就不在（檢查量得到）")
 
+    # 9. 圖示：同一項評分在評分條、清單標籤用同一個圖示；路線各一個圖示
+    from ui import tab_analysis as TA
+    from ui.widgets.common import Glyph, IconPill
+    t3 = AnalysisTab()
+    t3.set_document(doc, None, p.docs(), asked=[])
+
+    def consistent(tab):
+        bars = {k: b.glyph.kind for k, b in tab.bars.items()}
+        rows = [(r.item.subscore, pl.icon.kind) for r in _rows(tab)
+                for pl in r.findChildren(IconPill) if pl.icon.kind in TA.SUBSCORE_GLYPH.values()
+                and pl.icon.kind not in ("edit", "ask")]
+        return bool(rows) and all(bars.get(sub, TA.SUBSCORE_GLYPH["other"]) == g
+                                  for sub, g in rows if sub in bars)
+    check(consistent(t3), "**同一項評分：評分條與清單標籤用同一個圖示**")
+    check(len(set(TA.SUBSCORE_GLYPH.values())) == len(TA.SUBSCORE_GLYPH)
+          and len(set(TA.ROUTE_GLYPH.values())) == len(TA.ROUTE_GLYPH),
+          "每一項評分、每一條路線的圖示都不一樣")
+    orig_map = dict(TA.SUBSCORE_GLYPH)
+    TA.SUBSCORE_GLYPH["specificity"], TA.SUBSCORE_GLYPH["quantification"] = "quant", "spec"
+    try:
+        t4 = AnalysisTab()
+        t4.set_document(doc, None, p.docs(), asked=[])
+        for k, b in t4.bars.items():          # 評分條照舊的對照畫（模擬兩處各自維護）
+            b.glyph.kind = orig_map[k]
+        caught = not consistent(t4)
+    finally:
+        TA.SUBSCORE_GLYPH.clear()
+        TA.SUBSCORE_GLYPH.update(orig_map)
+    check(caught, "負向控制：兩處的圖示對不上時真的會叫")
+
     # 6. 舊專案檔
     a = Analysis(suggestions=[Suggestion(title="例外核准路徑未定義")],
                  strategy=[StrategyItem(question="例外核准路徑未定義", origin="user"),

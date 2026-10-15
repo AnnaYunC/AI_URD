@@ -48,7 +48,7 @@ from typing import List, Optional
 
 from core import i18n
 from core.i18n import tr
-from PyQt5.QtCore import QPoint, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter
 from PyQt5.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QGridLayout,
                              QHBoxLayout, QLabel, QPushButton, QScrollArea,
@@ -59,7 +59,7 @@ from core.schema import (FIELD_SPEC_BY_KEY, LOCAL_SUBSCORES, QUALITY_SUBSCORES,
                          ACTION_ASK, ACTION_EDIT, URDDocument)
 from core import checklist as cl
 from . import theme as T
-from .widgets.common import (InlineInfo, NavRail, RailRow,
+from .widgets.common import (Glyph, IconPill, InlineInfo, NavRail, RailRow, glyph_icon,
                              ClampedLabel, EmptyState, Expandable, MiniBar,
                              NumberBadge, Pill, ScoreRing, StatusIcon, card, hline, body_text,
                              label, link_button, reading_column, spacer, toast)
@@ -91,6 +91,23 @@ def _subscore_zh(key: str) -> str:
     return {"coverage": tr("欄位完整度"), "specificity": tr("描述明確度"),
             "quantification": tr("KPI 量化程度"),
             "to_be_clarity": tr("目標流程清楚度")}.get(key, "")
+
+
+# 四項評分各一個圖示：評分條、篩選鈕、清單每一項用同一個（2026-10-15 使用者）。
+# 顏色不另外配 —— 顏色已經在講重要性、分數高低與類型（`common.paint_glyph`）。
+SUBSCORE_GLYPH = {"coverage": "cov", "specificity": "spec", "quantification": "quant",
+                  "to_be_clarity": "tobe", "other": "other"}
+# 解法路線各一個圖示。**不給四種顏色**：顏色會被讀成好壞或優先順序，路線只是種類。
+ROUTE_GLYPH = {"it_system": "sys", "ai_self_serve": "ai", "existing_tool": "tool",
+               "hrds_tool": "build", "clarify": "clarify"}
+
+
+def _subscore_short(key: str) -> str:
+    """篩選鈕與清單標籤用的短名稱（評分條上用全名）。"""
+    if not i18n.current().startswith("zh"):
+        return SUBSCORE_TITLE.get(key, tr("其他"))
+    return {"coverage": tr("完整度"), "specificity": tr("明確度"),
+            "quantification": tr("量化"), "to_be_clarity": tr("流程清楚度")}.get(key, tr("其他"))
 
 
 def _subscore_name(key: str, both: bool = True) -> str:
@@ -269,13 +286,21 @@ class _Bar(QWidget):
         p.end()
 
 
-def _type_pill(action: str) -> Pill:
+def _type_pill(action: str) -> IconPill:
+    """類型：只有兩種，顏色（藍／靛）＋圖示（鉛筆／對話框）一起講。"""
     if action == ACTION_ASK:
-        p = Pill(tr("問 Stakeholders"), T.INDIGO, T.INDIGO_SOFT, bold=False)
+        p = IconPill("ask", tr("問 Stakeholders"), T.INDIGO, T.INDIGO_SOFT)
         p.setToolTip(tr("素材裡沒有答案，要回頭問人。會出現在匯出的追問表"))
     else:
-        p = Pill(tr("修正 URD"), T.PRIMARY, T.PRIMARY_SOFT, bold=False)
+        p = IconPill("edit", tr("修正 URD"), T.PRIMARY, T.PRIMARY_SOFT)
         p.setToolTip(tr("素材裡已經有答案，只是 URD 沒寫好，自己改"))
+    return p
+
+
+def _sub_pill(key: str) -> IconPill:
+    """對應評分：白底框線＋圖示（類別，不是狀態，所以不上底色）。"""
+    p = IconPill(SUBSCORE_GLYPH.get(key, "other"), _subscore_short(key), T.TEXT_2, outline=True)
+    p.setToolTip(tr("這一項在補哪一項評分的扣分"))
     return p
 
 
@@ -331,11 +356,7 @@ class _CheckRow(QFrame):
         chips.addWidget(Pill.severity(it.severity))
         chips.addWidget(_type_pill(it.action))
         if show_sub:
-            chips.addWidget(Pill.plain(_subscore_zh(it.subscore) or tr("其他")
-                                       if i18n.current().startswith("zh")
-                                       else SUBSCORE_TITLE.get(it.subscore, tr("其他"))))
-        if show_aspect and aspect_label:
-            chips.addWidget(Pill.plain(aspect_label))
+            chips.addWidget(_sub_pill(it.subscore))
         if it.qid:
             self.lb_qid = QLabel(it.qid)
             self.lb_qid.setToolTip(tr("與匯出的追問表同一個編號"))
@@ -352,10 +373,14 @@ class _CheckRow(QFrame):
             act.setStyleSheet("QLabel { color:%s; font-size:%dpx; }" % (T.TEXT, T.FS_SM))
             col.addWidget(act)
             self.lb_action = act
-        if texts.get("why"):
+        # 面向不做成標籤（2026-10-15 使用者：標籤太多），併到理由那一行的開頭。
+        why_text = texts.get("why", "")
+        if show_aspect and aspect_label:
+            why_text = "%s · %s" % (aspect_label, why_text) if why_text else aspect_label
+        if why_text:
             why = ClampedLabel("", 2)
             why.shrink = True        # 一行就講完的理由不要留兩行空白
-            why.setText(texts["why"])
+            why.setText(why_text)
             why.setToolTip(texts.get("why_full") or texts["why"])
             why.setStyleSheet("QLabel { color:%s; font-size:%dpx; }" % (T.TEXT_2, T.FS_SM))
             col.addWidget(why)
@@ -468,6 +493,7 @@ class AnalysisTab(QWidget):
             # 分數底下只留「誰算的」一行；一句話說明併進評分依據，按 ⓘ 或
             # 「查看評分依據」才展開（2026-10-14 第二輪：分數卡片的字太多）。
             bar = MiniBar(_subscore_name(key))
+            bar.set_glyph(SUBSCORE_GLYPH[key])
             bar.set_help(tr(SUBSCORE_HELP.get(key, desc)))
             self.bars[key] = bar
             cell = QVBoxLayout(); cell.setSpacing(0)
@@ -814,18 +840,26 @@ class AnalysisTab(QWidget):
 
         # --- 結論卡片：路線、點名的工具／階段、下一步 ---
         head, hl = card(padding=T.S4, spacing=T.S2)
-        row = QHBoxLayout(); row.setSpacing(T.S2)
+        row = QHBoxLayout(); row.setSpacing(T.S3)
         known = sp.route in sc.keys() or sp.route == sol.CLARIFY
-        if sp.route in sc.keys():
-            # 路線名稱（靛色，不借 Extracted 的綠或 Inferred 的琥珀）＋一句標籤
-            # （IT 系統解／HRDS 已開發…）。**不印「路線 N」**：那是分流的內部編號，
-            # 使用者要的是「這件事會怎麼做」，不是第幾類（2026-10-14 使用者回報）。
-            row.addWidget(Pill(sc.label(sp.route, lang), T.INDIGO, T.INDIGO_SOFT))
+        if known:
+            # **一個路線名稱＋一行「誰來做」**（2026-10-15 使用者：三個標籤太多）。
+            # 舊版是路線 pill＋標籤 pill＋「可用：」一列工具 pill，三個講的其實是
+            # 路線、誰來做、細項。圖示是路線的分類；選中的路線用靛色底，
+            # 回到需求釐清用灰色。**不印「路線 N」**：那是分流的內部編號。
+            row.addWidget(self._route_badge(sp.route, sp.route != sol.CLARIFY), 0, Qt.AlignTop)
+            col = QVBoxLayout(); col.setSpacing(2)
+            name = QLabel(sc.label(sp.route, lang))
+            nf = name.font()
+            nf.setPixelSize(T.FS_LG)
+            nf.setBold(True)
+            name.setFont(nf)
+            name.setStyleSheet("QLabel { font-size:%dpx; font-weight:700; color:%s; }"
+                               % (T.FS_LG, T.TEXT))
+            col.addWidget(name)
             if sc.tag(sp.route, lang):
-                row.addWidget(Pill.plain(sc.tag(sp.route, lang)))
-        elif sp.route == sol.CLARIFY:
-            row.addWidget(Pill(sc.label(sp.route, lang), T.TEXT_2, T.GREY_SOFT))
-            row.addWidget(Pill.plain(sc.tag(sp.route, lang)))
+                col.addWidget(label(sc.tag(sp.route, lang), "Muted"))
+            row.addLayout(col, 1)
         else:
             # AI 挑了清單外的值（舊格式）。**明講歸不了類並附上原文**，不要硬塞
             # 一個看起來合理的分類 —— 猜錯的話使用者會照著去找錯的人。
@@ -834,14 +868,8 @@ class AnalysisTab(QWidget):
                 row.addWidget(Pill.plain(tr("AI 回的是「%s」") % sp.route_raw))
         row.addStretch(1)
         hl.addLayout(row)
-        if sp.options:
-            # 點名的工具／改善類型。只會是清單裡的項目（engine 已經過濾）。
-            opt = QHBoxLayout(); opt.setSpacing(T.S1)
-            opt.addWidget(label(tr("可用："), "Faint"))
-            for o in sp.options:
-                opt.addWidget(Pill(sc.option_label(o, lang), T.PRIMARY, T.PRIMARY_SOFT, bold=False))
-            opt.addStretch(1)
-            hl.addLayout(opt)
+        # 「可用：系統優化、IT System Change…」那一列不印了（2026-10-15 使用者）。
+        # AI 點名的工具仍然存在 `sp.options`，PRD 交接註記照樣帶給下游。
         phases = sc.phases(sp.route, lang)
         if phases:
             ph = label(tr("進行方式：%s") % "　→　".join(phases), "Faint")
@@ -878,6 +906,22 @@ class AnalysisTab(QWidget):
             self.sol_holder.addWidget(self._list_card(
                 tr("相關的公司環境限制"), [("", sp.constraints, False)]))
 
+    @staticmethod
+    def _route_badge(route: str, on: bool, size: int = 0) -> QWidget:
+        """路線圖示：圓角方塊裡一個單色線條圖示。選中靛色、其他灰色。"""
+        size = size or T.sp(32)
+        f = QFrame()
+        f.setObjectName("RouteBadge")
+        f.setFixedSize(size, size)
+        f.setStyleSheet("QFrame#RouteBadge { background:%s; border:none; border-radius:%dpx; }"
+                        % (T.INDIGO_SOFT if on else T.GREY_SOFT, T.R_INPUT))
+        lay = QHBoxLayout(f)
+        lay.setContentsMargins(0, 0, 0, 0)
+        g = Glyph(ROUTE_GLYPH.get(route, "clarify"), T.INDIGO if on else T.TEXT_2,
+                  int(size * 0.56))
+        lay.addWidget(g, 0, Qt.AlignCenter)
+        return f
+
     def _triage_card(self, sp, sc, lang) -> QWidget:
         """數位方案分流的四題。**路線是程式照順序決定的**（`core/solution.decide`），
         這一張把那個判斷攤開：每一題 AI 答是或否、為什麼，第一個「是」標「採用」，
@@ -899,10 +943,9 @@ class AnalysisTab(QWidget):
                 continue
             ans = t.get("answer", "")
             rw = QHBoxLayout(); rw.setSpacing(T.S2)
-            badge = NumberBadge(r.step, T.sp(20))
             is_pick = ans == sol.YES and r.key == sp.route
-            badge.set_state("done" if is_pick else ("active" if ans == sol.YES else "idle"))
-            rw.addWidget(badge, 0, Qt.AlignTop)
+            # 序號換成路線的圖示（跟結論卡片同一組），採用的那一條靛色底。
+            rw.addWidget(self._route_badge(r.key, is_pick, T.sp(26)), 0, Qt.AlignTop)
             col = QVBoxLayout(); col.setSpacing(2)
             top = QHBoxLayout(); top.setSpacing(T.S2)
             q = QLabel(sc.question(r.key, lang))
@@ -1038,6 +1081,11 @@ class AnalysisTab(QWidget):
                 b.setCheckable(True)
                 b.setCursor(Qt.PointingHandCursor)
                 b.clicked.connect(lambda _c=False, k=key: slot(k))
+                g = SUBSCORE_GLYPH.get(key) or {ACTION_EDIT: "edit", ACTION_ASK: "ask"}.get(key)
+                if g:
+                    # 圖示不比字高（13px＝FS_SM），不然有圖示的鈕會比「全部」高。
+                    b.setIcon(glyph_icon(g, T.TEXT_2, T.sp(13)))
+                    b.setIconSize(QSize(T.sp(13), T.sp(13)))
                 grp.addButton(b)
                 h.addWidget(b)
                 self._chips[(caption, key)] = b
@@ -1046,8 +1094,7 @@ class AnalysisTab(QWidget):
                 h.addWidget(extra)
             v.addLayout(h)
 
-        subs = [("all", tr("全部"))] + [(k, _subscore_zh(k) if i18n.current().startswith("zh")
-                                        else SUBSCORE_TITLE[k]) for k, _t, _d in QUALITY_SUBSCORES]
+        subs = [("all", tr("全部"))] + [(k, _subscore_short(k)) for k, _t, _d in QUALITY_SUBSCORES]
         subs.append((cl.SUB_OTHER, tr("其他")))
         self._sub_caps = dict(subs)
         row(tr("對應評分"), subs, self._set_sub)
@@ -1099,11 +1146,17 @@ class AnalysisTab(QWidget):
                         and (self._f_type == "all" or i.action == self._f_type))
                 b.setText("%s %d" % (self._sub_caps[key], n))
                 b.setChecked(key == self._f_sub)
+                if key in SUBSCORE_GLYPH:
+                    b.setIcon(glyph_icon(SUBSCORE_GLYPH[key],
+                                         T.PRIMARY if key == self._f_sub else T.TEXT_2, T.sp(13)))
             elif cap == cap_type:
                 n = sum(1 for i in its if (key == "all" or i.action == key)
                         and (self._f_sub == "all" or i.subscore == self._f_sub))
                 b.setText("%s %d" % (self._type_caps[key], n))
                 b.setChecked(key == self._f_type)
+                if key in (ACTION_EDIT, ACTION_ASK):
+                    b.setIcon(glyph_icon("edit" if key == ACTION_EDIT else "ask",
+                                         T.PRIMARY if key == self._f_type else T.TEXT_2, T.sp(13)))
             elif cap == cap_grp:
                 b.setChecked(key == self._group)
 
