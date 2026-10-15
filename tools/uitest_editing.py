@@ -1382,13 +1382,16 @@ def test_export_panel(win, app):
           "**文件卡片只剩勾選、名稱與格式**（進階選項在第 ② 段，不在卡片裡）")
     check(not ex.btn_adv.icon().isNull(), "進階選項的箭頭是畫出來的圖示")
     ex.checks["intake"].setChecked(True) if not ex._blocks["intake"].isHidden() else None
-    check("URD" in ex.lb_sum_docs.text() and "DOCX" in ex.lb_sum_fmt.text()
-          and "：" not in ex.lb_sum_docs.text() + ex.lb_sum_fmt.text(),
-          "匯出摘要寫出將匯出哪幾份、什麼格式（值裡不再重複鍵名）",
-          ex.lb_sum_docs.text() + " / " + ex.lb_sum_fmt.text())
+    # 2026-10-15：匯出鈕上方不再重複「文件／格式」（上面看得到、按鈕寫了檔案數），
+    # 只留存到哪＋有事才出現的警告。檔案數要跟著勾選走。
+    keys = [l.text() for l in ex._sum.parentWidget().findChildren(QLabel)
+            if ex._sum.indexOf(l) >= 0]
+    check("文件" not in keys and "格式" not in keys and "存到" in keys,
+          "**匯出鈕上方沒有重複的文件／格式**，只留存到哪", str(keys))
+    n0 = ex.file_count()
     ex.fmt["urd"]["pdf"].setChecked(True)
-    check("URD：" in ex.lb_sum_fmt.text() or "PDF" in ex.lb_sum_fmt.text(),
-          "格式不一樣時摘要逐份列出", ex.lb_sum_fmt.text())
+    check(ex.file_count() == n0 + 1 and ("%d" % (n0 + 1)) in ex.btn.text(),
+          "多勾一種格式，按鈕上的檔案數跟著加一", ex.btn.text())
     ex.fmt["urd"]["pdf"].setChecked(False)
     ex.opts["evidence"].setChecked(True)
     check(ex.lb_adv.text() != s0 and "1" in ex.lb_adv.text(),

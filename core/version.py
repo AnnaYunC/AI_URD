@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-10-15.3"
+BUILD = "2026-10-15.4"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "AI Analysis 四項評分的 ⓘ 改成一句定義＋一句扣分條件"
+BUILD_NOTE = "Export 拿掉 Summary：匯出鈕上方只留存到哪，複核／語言警告有事才出現"
 
 
 def git_head() -> str:

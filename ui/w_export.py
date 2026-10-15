@@ -265,17 +265,17 @@ class ExportPage(QWidget):
         lc.setSpacing(T.S2)
         lc.addWidget(left_scroll, 1)
         lc.addWidget(hline())
-        lc.addLayout(self._step_head(3, tr("摘要"), "Summary"))
-        # **摘要是一張「鍵：值」的小表**（2026-10-15 使用者：「文字有點太多、
-        # 沒有重點」）。業界結帳頁／匯出對話框的做法：左邊淡色的短鍵、右邊是值，
-        # 掃一眼就讀完；解釋一律進 tooltip 或「查看」。
+        # **匯出鈕上方只留「按下去之前必須知道」的東西**（2026-10-15 使用者問
+        # Summary 有沒有必要）。舊版的「文件／格式」兩行拿掉了：上面的勾選與格式
+        # 已經看得到，按鈕本身也寫「匯出 N 個檔案」—— 那是同一件事講第二次。
+        # 留下的三行：存到哪（只在這一刻有人在意）、複核警告與語言警告（**有事才
+        # 出現**）。不做匯出前的確認視窗：每次多按一下，使用者很快就會反射性按
+        # 「確定」，警告反而被跳過；結果則是按鈕下方那一行（含「開啟資料夾」）。
         self._sum = QGridLayout()
-        self._sum.setContentsMargins(T.sp(20), 0, 0, 0)   # 對齊段落標題的文字
+        self._sum.setContentsMargins(0, T.S1, 0, 0)
         self._sum.setHorizontalSpacing(T.S3)
         self._sum.setVerticalSpacing(T.S1 + 2)
         self._sum.setColumnStretch(1, 1)
-        self.lb_sum_docs = self._sum_row(0, tr("文件"))
-        self.lb_sum_fmt = self._sum_row(1, tr("格式"))
 
         # 複核：一個狀態點＋「0/10 已確認」＋「查看」。「只算這 N 項」的解釋在
         # tooltip 與「查看」的對話框裡。
@@ -292,8 +292,8 @@ class ExportPage(QWidget):
         self.btn_pending.setVisible(False)
         rc.addWidget(self.btn_pending, 0, Qt.AlignVCenter)
         self.lb_confirm_key = self._sum_key(tr("複核"))
-        self._sum.addWidget(self.lb_confirm_key, 2, 0)
-        self._sum.addWidget(self.row_confirm, 2, 1)
+        self._sum.addWidget(self.lb_confirm_key, 1, 0)
+        self._sum.addWidget(self.row_confirm, 1, 1)
         # **輸出語言沒被遵守，要在匯出之前就看得到**（2026-09-17 實測：
         # output_lang=en 的 URD，Appendix 整段是中文，畫面卻一切正常）。一行。
         self.row_offlang = QWidget()
@@ -311,8 +311,8 @@ class ExportPage(QWidget):
         self.btn_offlang.setVisible(False)
         self.lb_offlang_key = self._sum_key(tr("語言"))
         self.lb_offlang_key.setVisible(False)
-        self._sum.addWidget(self.lb_offlang_key, 3, 0)
-        self._sum.addWidget(self.row_offlang, 3, 1)
+        self._sum.addWidget(self.lb_offlang_key, 2, 0)
+        self._sum.addWidget(self.row_offlang, 2, 1)
 
         # **「檔案會存到哪」只在這一刻有人在意**（§UX：just-in-time），所以
         # 根位置的設定入口在匯出鈕正上方，而不是右上角的選單裡。
@@ -325,8 +325,8 @@ class ExportPage(QWidget):
         self.btn_loc = link_button(tr("變更…"))
         self.btn_loc.clicked.connect(self.change_location.emit)
         loc.addWidget(self.btn_loc)
-        self._sum.addWidget(self._sum_key(tr("存到")), 4, 0)
-        self._sum.addWidget(locw, 4, 1)
+        self._sum.addWidget(self._sum_key(tr("存到")), 0, 0)
+        self._sum.addWidget(locw, 0, 1)
         lc.addLayout(self._sum)
         lc.addWidget(spacer(T.S1))
 
@@ -531,13 +531,6 @@ class ExportPage(QWidget):
         lb = QLabel(text)
         lb.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
         return lb
-
-    def _sum_row(self, r: int, key: str) -> "ElidedLabel":
-        v = ElidedLabel("")
-        v.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
-        self._sum.addWidget(self._sum_key(key), r, 0)
-        self._sum.addWidget(v, r, 1)
-        return v
 
     def _build_advanced(self, ll):
         """第 ② 段：URD 的內容選項與語言，收在「進階選項」裡。
@@ -1016,33 +1009,7 @@ class ExportPage(QWidget):
         return {"with_evidence": self.opts["evidence"].isChecked(),
                 "with_appendix": self.opts["appendix"].isChecked()}
 
-    def _refresh_summary(self):
-        """③ 匯出摘要：將匯出哪幾份、什麼格式。**格式都一樣就只寫一次**，
-        不一樣才逐份列（「Intake：DOCX · URD：DOCX、MD」）。"""
-        if not hasattr(self, "lb_sum_docs"):
-            return
-        short = {"intake": "Intake Form", "urd": "URD", "qa": tr("追問表")}
-        names = {k: n for k, n, _t in formats()}
-        picked = [(k, self._selected(k)) for k in ("intake", "urd", "qa")]
-        picked = [(k, f) for k, f in picked if f]
-        if not picked:
-            self.lb_sum_docs.setText(tr("（還沒有勾選）"))
-            self.lb_sum_fmt.setText("")
-            self.lb_sum_fmt.setVisible(False)
-            return
-        self.lb_sum_docs.setText("、".join(short[k] for k, _f in picked))
-        label_of = {k: ("Word" if k == "qa" else "、".join(names.get(x, x.upper()) for x in f))
-                    for k, f in picked}
-        if len(set(label_of.values())) == 1:
-            fmt = next(iter(label_of.values()))
-        else:
-            fmt = "　·　".join("%s：%s" % (short[k], label_of[k]) for k, _f in picked)
-        self.lb_sum_fmt.setText(fmt)
-        self.lb_sum_fmt.setToolTip(fmt)
-        self.lb_sum_fmt.setVisible(True)
-
     def _refresh_btn(self):
-        self._refresh_summary()
         n = self.file_count() if self.project else 0
         # 按鈕寫出會產生幾個檔案：勾完就知道會拿到什麼，不用猜。
         self.btn.setText(tr("匯出 %d 個檔案") % n if n else tr("請勾選要匯出的文件"))

@@ -278,7 +278,6 @@
   "描述明確度": "Specificity",
   "提醒 %d 則。這些不會中斷分析，按右上角「技術細節」可以看完整紀錄。": "%d notices. They do not interrupt the analysis; click Technical details at the top right for the full log.",
   "搜尋逐字稿": "Search the transcript",
-  "摘要": "Summary",
   "撰寫 Background 與 Overview": "Write Background and Overview",
   "支援 .txt / .vtt / .docx / .doc": "Supports .txt / .vtt / .docx / .doc",
   "收斂為 Requirement List": "Consolidate into the Requirement List",
@@ -319,7 +318,6 @@
   "查看可能解法": "See solutions",
   "查看詳情": "Details",
   "核准主管": "Approving manager",
-  "格式": "Format",
   "業界參考": "Industry practice",
   "標為已確認": "Mark as confirmed",
   "標題（選填）": "Title (optional)",
@@ -449,7 +447,6 @@
   "跳至該欄位": "Go to field",
   "辨識語音誤植的專有名詞": "Spot proper nouns the speech recogniser got wrong",
   "追問清單": "Follow-ups",
-  "追問表": "Follow-up sheet",
   "追問表已輸出：%s": "Follow-up sheet exported: %s",
   "追問表（可回填）": "Follow-up sheet (fillable)",
   "送 IT 之前想先開一張初步需求單？不需要逐字稿，填完即可匯出。": "Want to raise an initial request before going to IT? No transcript needed — fill it in and export.",
@@ -546,6 +543,5 @@
   "（未填）": "(not set)",
   "（未選擇）": "(none selected)",
   "（空白）": "(empty)",
-  "（還沒有勾選）": "(nothing selected)",
   "＋ 新增列": "+ Add row"
 }

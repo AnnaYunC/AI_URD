@@ -1307,7 +1307,6 @@ CHECKS = [
     # --- 2026-10-14：Export 左欄改成「匯出設定」三段面板 ---
     ("ui/w_export.py", "def _step_head", "左欄分成 ① 選擇文件 ② 設定格式 ③ 匯出摘要"),
     ("ui/w_export.py", "def _build_advanced", "進階選項在第 ② 段、不在文件卡片裡"),
-    ("ui/w_export.py", "def _refresh_summary", "匯出鈕上方有匯出摘要"),
     ("ui/w_export.py", "tr(\"%d/%d 已確認\")", "複核狀態是摘要表裡的一格"),
     ("ui/w_export.py", "def set_detail", "長的東西收進「查看詳情」"),
     ("ui/w_export.py", "def _flash_copied", "複製回饋代碼：按鈕自己說已複製，不印整串"),
@@ -1316,7 +1315,7 @@ CHECKS = [
     ("ui/widgets/common.py", "row.info = InlineInfo(widget, text)", "with_info 遇到 QLabel 走行內 ⓘ"),
     ("ui/widgets/common.py", "class RailRow(ClickableFrame)", "左側導覽列的一列是共用元件"),
     ("ui/tab_urd.py", "class OutlineRow(RailRow)", "URD 章節用共用的導覽列元件"),
-    ("ui/w_export.py", "def _sum_row", "Export 摘要是「鍵：值」小表"),
+    ("ui/w_export.py", "self._sum.addWidget(self._sum_key(tr(\"存到\")), 0, 0)", "匯出鈕上方只留存到哪＋有事才出現的警告"),
     ("ui/theme.py", "_BASE_EXPORT_PANEL_W", "Export 設定欄寬是 token、跟著縮放"),
     ("ui/widgets/common.py", "InlineInfo(self.title, info)", "空狀態的操作說明收成 ⓘ"),
     ("ui/widgets/common.py", "def chevron_qicon", "收合箭頭是畫的"),
