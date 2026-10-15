@@ -301,6 +301,24 @@ def _norm_subscore(v) -> str:
     return s if s in _SUBSCORE_KEYS else ""
 
 
+def _norm_action(v, question: str = "") -> str:
+    """補齊清單的類型：edit（PM 自己改）／ask（要問人）。
+
+    AI 沒給或給了別的字時，**有問句就當 ask**（它都寫出要問的那一句了），
+    沒有就當 edit。認得幾個常見的寫法（"Ask"、"問"、"修正"）。"""
+    t = str(v or "").strip().lower()
+    if t in ("ask", "question", "ask_stakeholders", "問", "追問", "問 stakeholders"):
+        return schema.ACTION_ASK
+    if t in ("edit", "fix", "修正", "修正 urd", "改"):
+        return schema.ACTION_EDIT
+    return schema.ACTION_ASK if str(question or "").strip() else schema.ACTION_EDIT
+
+
+def _norm_sev(v) -> str:
+    t = str(v or "").strip().lower()
+    return t if t in (schema.SEV_HIGH, schema.SEV_MEDIUM, schema.SEV_LOW) else schema.SEV_MEDIUM
+
+
 def _demote_unbacked(obj, key: str, log=None) -> str:
     """宣稱 `extracted` 就必須拿得出**通過驗證**的佐證，否則降級為 `inferred`。
 
@@ -1678,14 +1696,25 @@ class PipelineWorker(QObject):
                        if isinstance(v, (int, float))}
         a.summary = data.get("summary", "")
         for s in data.get("suggestions") or []:
+            if not isinstance(s, dict):
+                continue
+            q = _text_of(s.get("question")).strip()
             a.suggestions.append(Suggestion(
-                severity=s.get("severity", schema.SEV_MEDIUM), title=s.get("title", ""),
+                severity=_norm_sev(s.get("severity")), title=s.get("title", ""),
                 detail=s.get("detail", ""), target_section=s.get("target_section", ""),
                 target_field=s.get("target_field", ""),
                 target_subscore=_norm_subscore(s.get("target_subscore")),
                 impact=_text_of(s.get("impact")).strip(),
-                remedy=_text_of(s.get("remedy")).strip()))
+                remedy=_text_of(s.get("remedy")).strip(),
+                # 補齊清單的類型（2026-10-15）。AI 判斷，使用者可以在畫面上改。
+                action=_norm_action(s.get("action"), q),
+                question=q,
+                aspect=aspect.normalize(s.get("aspect", "")) if s.get("aspect")
+                else aspect.of_field(str(s.get("target_field") or ""),
+                                     str(s.get("target_section") or ""))))
         for s in data.get("strategy") or []:
+            if not isinstance(s, dict):
+                continue
             a.strategy.append(StrategyItem(
                 section=s.get("section", ""),
                 # AI 挑錯或沒挑都不會壞：normalize() 收斂到合法 key，
@@ -1694,7 +1723,9 @@ class PipelineWorker(QObject):
                 aspect=aspect.normalize(s.get("aspect", ""))
                 if s.get("aspect") else aspect.of_field("", s.get("section", "")),
                 question=s.get("question", ""),
-                rationale=s.get("rationale", "")))
+                rationale=s.get("rationale", ""),
+                severity=_norm_sev(s.get("severity")),
+                target_subscore=_norm_subscore(s.get("target_subscore"))))
 
         # -- 本地計算的子項一律覆寫 AI 的值（schema.LOCAL_SUBSCORES）--------
         # 提示詞已經要求 AI 不要回傳 coverage，但提示詞不是保證（§4.3 整張表
@@ -1713,6 +1744,7 @@ class PipelineWorker(QObject):
         # 這是我們唯一會發現「模型開始不聽話」的管道：MiniBar 顯示 68 分卻
         # 一則對應的建議都沒有時，使用者只會看到一個無法追問的數字。
         explained = {s.target_subscore for s in a.suggestions if s.target_subscore}
+        explained |= {s.target_subscore for s in a.strategy if s.target_subscore}
         for key, title, _desc in schema.QUALITY_SUBSCORES:
             if key in schema.LOCAL_SUBSCORES:
                 continue

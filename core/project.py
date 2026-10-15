@@ -608,11 +608,11 @@ class Project:
     # 它的內容沒有任何佐證，所以絕對不進 `URDDocument`（見 `core/solution.py`
     # 開頭，以及 selfcheck 的 `_contract_solution_not_in_urd`）。
     solution: Optional["SolutionPreview"] = None   # noqa: F821
-    # 追問清單裡使用者手動標「已問」的題目（2026-10-14 使用者要求）。
-    # 鍵是 `ui/tab_analysis.question_key()`。**只有「已問」是手動的**：
-    # 「已回答／已放入 URD」只從回填的追問表本地算（2026-10-14 使用者選擇，
-    # 不做第二份真相）。存在專案檔裡，跟這一次執行的題目一起走；
-    # 下一輪重跑會產生新的題目，舊的標記自然對不上 —— 那是對的，鐵則 13。
+    # 補齊清單裡使用者手動勾掉的項目（2026-10-15）。鍵是 `core/checklist.Item.key`
+    # （前綴 `c:`；更早版本存的是「已問」的鍵，不會被誤認成已處理）。
+    # 「修正 URD」的自動勾選是本地算的，不寫進這裡；「已回答／已放入 URD」
+    # 只從回填的追問表本地算（不做第二份真相）。存在專案檔裡，跟這一次執行的
+    # 項目一起走；下一輪重跑會產生新的項目，舊的標記自然對不上 —— 那是對的，鐵則 13。
     asked: List[str] = field(default_factory=list)
     path: Optional[str] = None
     run_dir: str = ""

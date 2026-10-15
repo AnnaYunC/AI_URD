@@ -646,6 +646,16 @@ class Suggestion:
     # 讀回來是空字串，畫面就不顯示那一段。
     impact: str = ""
     remedy: str = ""
+    # **補齊清單的類型**（2026-10-15 使用者：優先修正與追問清單合成一張
+    # checklist）。`edit` = 逐字稿裡已經有答案、只是 URD 沒寫好，PM 自己改；
+    # `ask` = 要回頭問 Stakeholders 才補得起來，會進匯出的追問表。
+    # 空字串是舊專案檔，當成 edit。AI 判斷，使用者可以在畫面上改。
+    action: str = ""
+    question: str = ""           # action=ask 時，一句可以直接開口問的話
+    aspect: str = ""             # 訪談面向（core.aspect 的 key）
+
+
+ACTION_EDIT, ACTION_ASK = "edit", "ask"
 
 
 @dataclass
@@ -660,7 +670,15 @@ class StrategyItem:
     checked: bool = True
     # "" = AI 建議追問；"user" = 使用者從修正建議「加入追問清單」的補問
     # （2026-10-14）。畫面與追問表都要分得出來 —— 人加的題目不能被說成 AI 建議。
+    # 2026-10-15 之後不再產生 "user"：「加入追問清單」改成直接把那則建議的
+    # 類型改成 ask。舊專案檔讀回來時由 `Analysis.migrate()` 併回那則建議。
     origin: str = ""
+    # 補齊清單的三個維度（2026-10-15）。舊專案檔沒有：重要性當 medium、
+    # 對應評分當「其他」，類型永遠是 ask（它本來就是要問人的題目），
+    # 但使用者可以在畫面上改成 edit。
+    severity: str = ""
+    target_subscore: str = ""
+    action: str = ""
 
 
 @dataclass
@@ -669,6 +687,22 @@ class Analysis:
     summary: str = ""
     suggestions: List[Suggestion] = field(default_factory=list)
     strategy: List[StrategyItem] = field(default_factory=list)
+
+    def migrate(self):
+        """舊版「加入追問清單」留下的補問（`origin == "user"`）：它其實就是那則
+        修正建議本身。現在同一件事只出現一次 —— 把那則建議改成 ask、補問拿掉。
+        對不到原建議的補問照樣留著（當成一題 ask）。"""
+        titles = {s.title: s for s in self.suggestions}
+        keep = []
+        for st in self.strategy:
+            src = titles.get(st.question) if st.origin == "user" else None
+            if src is not None:
+                src.action = ACTION_ASK
+                src.question = src.question or st.question
+            else:
+                keep.append(st)
+        self.strategy = keep
+        return self
 
     @property
     def total(self) -> int:
@@ -969,7 +1003,7 @@ class URDDocument:
             summary=a.get("summary", ""),
             suggestions=[Suggestion(**s) for s in a.get("suggestions", [])],
             strategy=[StrategyItem(**s) for s in a.get("strategy", [])],
-        )
+        ).migrate()
         doc.originals = {str(k): dict(v) for k, v in (d.get("originals") or {}).items()
                          if isinstance(v, dict)}
         doc.schema_version = d.get("schema_version", SCHEMA_VERSION)

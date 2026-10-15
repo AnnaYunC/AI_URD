@@ -595,62 +595,42 @@ def outline_gaps(doc: URDDocument) -> List[dict]:
 
 
 def outline_questions(doc: URDDocument) -> List[dict]:
-    """訪談大綱的**每一題**，依面向排好並掛上穩定編號 `Q-01`、`Q-02`…
+    """追問表的**每一題**，依面向排好並掛上穩定編號 `Q-01`、`Q-02`…
 
-    回傳 [{qid, aspect, kind, question, why, section, field_key}]，
-    kind ∈ gap（本地算出的必問）| ai（AI 建議追問）| user（使用者從修正建議加入的補問）。
+    回傳 [{qid, aspect, kind, question, ask, why, section, field_key}]，
+    kind ∈ gap（本地算出的必問）| ai（AI 判斷要問人的項目）| user（舊版的補問）。
+
+    **2026-10-15 起題目來自補齊清單**（`core.checklist`）裡類型是「問
+    Stakeholders」的那一半。畫面上的 checklist 與這裡同一份資料、同一套
+    Q-ID —— 不然畫面上的 Q-03 會對到追問表的另一題。
 
     **為什麼要編號**：編號是「問完之後把答案帶回來」唯一不需要 AI 的接法。
     追問表匯出時印 `Q-03`，使用者填完丟回來，`core/qa.py` 靠這個編號就知道
     這個答案是為了補哪一欄（`field_key`）—— 純本地查表，同一份輸入跑幾次
-    都一樣（鐵則 6）。沒有它的話，答案要落到哪一欄就只能問 AI，而那正是
-    這個工具最不該交給 AI 的一類判斷。
+    都一樣（鐵則 6）。
 
-    **編號的穩定範圍是「這一份 URD」**，不是跨執行。缺口一旦補上，下一次
-    產生的清單本來就不同 —— 追問表屬於它被匯出的那一輪，不會、也不應該
-    跨輪沿用。
+    **編號的穩定範圍是「這一份 URD」**，不是跨執行：缺口一旦補上，下一次
+    產生的清單本來就不同。使用者把一項改成「修正 URD」也會讓後面的題號
+    往前移 —— 追問表屬於它被匯出的那一刻。
     """
     from core import aspect as asp
+    from core import checklist as cl
     sc = asp.scheme()
-
-    by_aspect: dict = {}
-    for g in outline_gaps(doc):
-        by_aspect.setdefault(g.get("aspect") or asp.OTHER, []).append(("gap", g))
-    for st in doc.analysis.strategy:
-        key = asp.normalize(getattr(st, "aspect", "") or "")
-        if key == asp.OTHER and st.section:
-            key = asp.of_field("", st.section)
-        by_aspect.setdefault(key, []).append(
-            ("user" if getattr(st, "origin", "") == "user" else "ai", st))
-
     out: List[dict] = []
-    for a in sc.aspects:
-        rows = by_aspect.get(a.key) or []
-        # 同一個面向裡先列必問再列建議，與 `to_outline_markdown()` 一致。
-        # 兩邊順序不同的話，畫面上的 Q-05 會對到追問表的另一題。
-        for kind in ("gap", "ai", "user"):
-            for k, item in rows:
-                if k != kind:
-                    continue
-                if kind == "gap":
-                    out.append({
-                        "qid": "", "aspect": a.key,
-                        "aspect_label": asp.scheme().label(a.key, doc.meta.output_lang),
-                        "kind": "gap",
-                        "question": item["field"], "why": item["why"],
-                        "section": item["section"],
-                        "field_key": item.get("field_key", ""),
-                        "gap_kind": item["kind"]})
-                else:
-                    out.append({
-                        "qid": "", "aspect": a.key,
-                        "aspect_label": asp.scheme().label(a.key, doc.meta.output_lang),
-                        "kind": kind,
-                        "question": item.question, "why": item.rationale or "",
-                        "section": item.section or "", "field_key": "",
-                        "gap_kind": ""})
-    for n, q in enumerate(out, 1):
-        q["qid"] = "Q-%02d" % n
+    for it in cl.asks(cl.build(doc)):
+        gap = it.origin == cl.ORIGIN_GAP
+        out.append({
+            "qid": it.qid, "aspect": it.aspect,
+            "aspect_label": sc.label(it.aspect, doc.meta.output_lang),
+            "kind": "gap" if gap else ("user" if it.origin == cl.ORIGIN_USER else "ai"),
+            # gap 的 question 是欄位名（追問表「會補進」那一欄要用）；
+            # 真正要問的那一句在 ask。
+            "question": it.field_label if gap else it.question,
+            "ask": it.question if gap else it.question,
+            "why": it.detail,
+            "section": it.section_title,
+            "field_key": it.field_key,
+            "gap_kind": it.gap_kind})
     return out
 
 
@@ -673,7 +653,7 @@ def qa_sheet_groups(doc: URDDocument) -> List[tuple]:
         target = (q["section"] if q["kind"] != "gap"
                   else "%s（%s）" % (q["question"], q["section"]))
         text = (q["question"] if q["kind"] != "gap"
-                else LBL(doc, "ask_about") % (q["question"], q["why"]))
+                else q.get("ask") or LBL(doc, "ask_about") % (q["question"], q["why"]))
         if not groups or groups[-1][0] != q["aspect_label"]:
             groups.append((q["aspect_label"], []))
         groups[-1][1].append([q["qid"], " ".join(str(text).split()),

@@ -37,6 +37,14 @@
   **範例裡的數字只能當格式示意，不可以寫得像是受訪者講過的事實** ——
   使用者看到具體數字會以為那是訪談內容。
 
+- **`action` 是必填**，決定這一則落在哪一種工作上（使用者的畫面是一張
+  補齊清單，依這個欄位分成兩種）：
+  - `edit`：**素材裡已經有答案**，只是 URD 沒寫好（數字沒寫進 KPI、
+    驗收條件寫成形容詞、流程圖少了逐字稿講過的分支）。使用者坐在桌前自己改。
+  - `ask`：**素材裡沒有答案**，要回頭問 Stakeholders 才補得起來。
+    這時 **`question` 必填**：一句可以直接開口問受訪者的話。
+  分不清楚時問自己：「不再找任何人，光看逐字稿改得好嗎？」改得好就是 `edit`。
+- `aspect`：這件事屬於哪個訪談面向，只能從下面【strategy】那份清單挑。
 - `severity` ∈ `high` / `medium` / `low`。
 - `target_section` ∈ background / overview / req_list / req_detail / roles_scope / nfr。
 - **`target_subscore` 是必填**，∈ `specificity` / `quantification` / `to_be_clarity`，
@@ -65,7 +73,16 @@
 
 【strategy】
 **{question_quota} 條**下次會議的追問題目，每條附 `rationale` 說明問到之後
-能補上什麼，另外要給兩個分類欄位：
+能補上什麼。
+
+**不要重複 suggestions 裡 `action` 是 `ask` 的那幾則** —— 那些已經會出現在
+同一張清單、同一份追問表上。這裡放的是「沒有對應到哪一則建議、但值得問」的題目。
+
+每條另外要給：
+
+- `severity` ∈ `high` / `medium` / `low`：不問的話影響多大。
+- `target_subscore`：問到之後會改善哪一項分數（`specificity` / `quantification` /
+  `to_be_clarity`），都不是就留空字串。
 
 - `section`：問到之後會補進哪一個 URD Section。
 - **`aspect`：這一題屬於哪個訪談面向**，只能從下面這份清單挑一個 key：
@@ -83,7 +100,7 @@
 **你在這一步寫的每一段文字都要用「{output_lang}」，逐項列出來免得誤會：**
 
 - `summary`
-- `suggestions[].title`、`suggestions[].detail`、`suggestions[].impact`、`suggestions[].remedy`
+- `suggestions[].title`、`suggestions[].detail`、`suggestions[].impact`、`suggestions[].remedy`、`suggestions[].question`
 - `strategy[].question` 與 `strategy[].rationale`
 
 > 這一段以前寫的是「URD 的**敘述內文**一律使用…」，而你在這一步產出的
@@ -103,8 +120,8 @@
 {
   "subscores": {"specificity": 0, "quantification": 0, "to_be_clarity": 0},
   "summary": "",
-  "suggestions": [{"severity": "", "title": "", "detail": "", "impact": "", "remedy": "", "target_section": "", "target_field": "", "target_subscore": ""}],
-  "strategy": [{"section": "", "aspect": "", "question": "", "rationale": ""}]
+  "suggestions": [{"severity": "", "action": "", "title": "", "detail": "", "impact": "", "remedy": "", "question": "", "aspect": "", "target_section": "", "target_field": "", "target_subscore": ""}],
+  "strategy": [{"section": "", "aspect": "", "severity": "", "target_subscore": "", "question": "", "rationale": ""}]
 }
 
 【目前的 URD 內容】

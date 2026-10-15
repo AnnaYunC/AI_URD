@@ -135,7 +135,7 @@ def iter_paths(doc: URDDocument) -> List[Tuple[str, str]]:
     # 唯一真正會離開我們手上的東西。2026-09-15 實測漏了這一段：英文視圖
     # 匯出的追問表，欄位標題是英文、題目卻還是中文。
     for i, sg in enumerate(doc.analysis.suggestions):
-        for a in ("title", "detail"):
+        for a in ("title", "detail", "question"):
             v = getattr(sg, a, "") or ""
             if v.strip():
                 out.append(("analysis.suggestions[%d].%s" % (i, a), v))
