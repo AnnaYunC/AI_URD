@@ -146,11 +146,7 @@ def _section_stat(doc: URDDocument, spec: SectionSpec) -> SectionStat:
 def compute(doc: URDDocument) -> DocStat:
     ds = DocStat()
     for spec in SECTIONS:
-        if spec.optional and spec.key == "appendix":
-            st = _section_stat(doc, spec)
-            st.total = 0          # Appendix 不列入 n/n Sections Filled 的分母
-        else:
-            st = _section_stat(doc, spec)
+        st = _section_stat(doc, spec)
         ds.sections.append(st)
         ds.extracted += st.extracted
         ds.inferred += st.inferred

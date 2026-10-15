@@ -560,7 +560,7 @@ class PipelineWorker(QObject):
         # 之前先收在這裡，建好之後一起補寫。
         self._log_buffer: List[tuple] = []
         self.log.connect(self._persist_log)
-        self._counts = {"facts": 0, "requirements": 0, "open_questions": 0, "calls": 0}
+        self._counts = {"facts": 0, "requirements": 0, "calls": 0}
         # 整條 pipeline 有沒有正常跑完。只有 True 時才自動清理 t-Genie 的
         # 對話 —— 失敗時那些對話是唯一能回頭看「AI 到底回了什麼」的地方。
         self._ok = False
@@ -967,8 +967,6 @@ class PipelineWorker(QObject):
                                        question_quota=max(3, min(12, gap_count)),
                                        output_lang=self.output_lang.prompt_name), "p4_review")
             self._apply_review(doc, d)
-            self._warn_empty_appendix(doc, facts)
-            self._counts["open_questions"] = len(doc.field("open_questions").value or [])
             self.counters.emit(dict(self._counts))
             self.step_finished.emit(ST_REVIEW, bool(d), "Score %d" % doc.analysis.total)
 
@@ -1725,38 +1723,6 @@ class PipelineWorker(QObject):
 
         doc.analysis = a
 
-        # --- Appendix 三欄 -------------------------------------------------
-        #
-        # **這一段以前是一條沒有守門的旁路**，2026-09-17 審視英文版輸出時發現：
-        # 它同時繞過了 `coerce_value()`（形狀收斂）與 source 的誠實性判定，
-        # 而主路徑 `_apply_fields()` 兩者都有。
-        #
-        # 1. `open_questions` 以前寫死成 `extracted`。但 `p4_review.md` 的
-        #    JSON 契約裡這三個 key 回的是**純陣列** —— 沒有 source、沒有
-        #    evidence、沒有 confidence。也就是說這裡**結構上不可能有任何
-        #    通過驗證的佐證**，卻掛著綠色的 Extracted 標籤。那正是
-        #    `_demote_unbacked()` 存在的理由（Emma #17），而它從來沒被套到
-        #    這三欄上。使用者看到 Extracted 就不會再去查證 —— 鐵則 5 被打穿。
-        #    三欄一律 `inferred`：內容是 AI 從【原始事實】推導出來的，
-        #    這是它誠實的標籤，而且語意上也對（Open Questions 本來就是
-        #    「訪談還沒解決的事」，標 Extracted 方向剛好相反）。
-        # 2. `f.value = val` 直接落檔，跳過 `coerce_value()`。`glossary` 是
-        #    table 欄位，模型回錯形狀就會繞過 `_table_row()` 直接進文件 ——
-        #    2026-09-14「User Roles 那一節整個打不開」是同一個坑。
-        for key in ("open_questions", "assumptions", "glossary"):
-            val = data.get(key)
-            if not val:
-                continue
-            f = doc.field(key)
-            spec = schema.FIELD_SPEC_BY_KEY.get(key)
-            f.value = schema.coerce_value(spec, val, self.output_lang.code)
-            note = _shape_note(spec, val)
-            if note:
-                self.log.emit("warn", "%s 的值形狀不合約：%s，已在本地收斂"
-                              % (key, note))
-            f.source = schema.SRC_INFERRED
-            f.confidence = schema.CONF_MEDIUM
-
     def _check_output_lang(self, doc: URDDocument):
         """輸出語言不是中日文時，檢查有沒有整段還是中文的欄位。
 
@@ -1777,37 +1743,6 @@ class PipelineWorker(QObject):
                       "有 %d 段內容不是「%s」（模型沒有遵守輸出語言）：%s"
                       % (len(bad), self.output_lang.prompt_name,
                          "、".join(p for p, _t in bad[:8])))
-
-    def _warn_empty_appendix(self, doc: URDDocument, facts: List[dict]):
-        """Appendix 三欄全空時留一則 warn，並區分是「沒素材」還是「AI 沒做」。
-
-        2026-09-04 使用者拿真實逐字稿跑，回報這三欄都是空的，而且**沒有任何
-        訊息可以判斷是逐字稿的問題還是系統的問題**。根因是 `p4_review.md`
-        以前只在 JSON 結構裡列了這三個 key，一句說明都沒有——模型自然回空
-        陣列。提示詞已補（見該檔【Appendix 三欄】），但提示詞不是保證（§4.3），
-        所以這裡再加一層本地可驗證的訊號。
-
-        **只 log，不補值。** 硬掰出來的假設或名詞定義會掛著 AI 的名義被
-        當成真的，比留白有害得多——跟「文件不得產出痛點」同一條判準。
-
-        `open_questions` 特別分得出來：P1 每個 chunk 都會擷取它，所以本地
-        知道素材裡到底有沒有。有素材卻回空，那就是模型沒照做，不是逐字稿
-        沒東西可講。
-        """
-        empty = [k for k in ("open_questions", "assumptions", "glossary")
-                 if not (doc.field(k).value or [])]
-        if not empty:
-            return
-        harvested = sum(len(c.get("open_questions") or [])
-                        for c in facts if isinstance(c, dict))
-        self.log.emit("warn", "Appendix 有 %d 欄是空的（%s）"
-                      % (len(empty), "、".join(empty)))
-        if "open_questions" in empty and harvested:
-            self.log.emit(
-                "warn", "但擷取階段其實收到 %d 則待確認事項 —— "
-                        "素材有、Review 沒收斂進去，是模型沒照做，不是逐字稿沒東西"
-                        % harvested)
-
 
 # --------------------------------------------------------------------------
 # P5 Translate —— 一次生成，兩個語言

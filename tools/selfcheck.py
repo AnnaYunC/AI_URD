@@ -721,8 +721,6 @@ CHECKS = [
     # Noto 而 PDF/DOCX 用正黑體，一眼看得出兩邊不一樣。
     # --- 表格編輯器蓋滿整格 / Appendix 三欄都有說明 / 待複核清單按得到（2026-09-04）---
     ("ui/tab_urd.py", "class CellEditDelegate", "儲存格編輯器蓋滿整格，底下的字不會露出來"),
-    ("core/schema.py", "這份 URD 成立所依賴", "Assumptions 有簡短說明"),
-    ("core/schema.py", "公司內部術語與代號", "Glossary 有簡短說明"),
     ("ui/w_export.py", "def _show_pending", "待複核清單是按得到的，不是只放 tooltip"),
     ("ui/w_export.py", "只算這", "「只算這 N 項」寫在看得到的文字裡"),
     ("ui/app.py", "build %s", "版本戳記在視窗標題上看得到（開舊檔那條路徑也看得到）"),
@@ -732,10 +730,6 @@ CHECKS = [
     ("export/pdf_writer.py", "Microsoft JhengHei", "PDF 同一套順序"),
 
     # --- Appendix 三欄：提示詞有說明 + 全空時留訊號（2026-09-04）---
-    ("ai/prompts/p4_review.md", "【Appendix 三欄", "三欄各自該放什麼，提示詞有講"),
-    ("ai/prompts/p4_review.md", "不要硬掰", "擷取不到就留空，不要編假設與名詞定義"),
-    ("ai/engine.py", "def _warn_empty_appendix", "三欄全空時留下可判讀的 warn"),
-    ("tools/uitest_analysis.py", "def test_appendix_guidance", "有工具在守這件事，含兩項負向控制"),
 
     # --- 表格編輯的可視性 + Export 複核數字可判讀（2026-09-04）---
     ("ui/tab_urd.py", "def _size_columns", "表格欄寬依內容給，而且拖得動（不是 Stretch 鎖死）"),
@@ -927,10 +921,6 @@ CHECKS = [
     ("ui/w_export.py", "def refresh_offlang", "匯出前看得到語言不符的段落"),
     ("tools/uitest_translate.py", "def test_off_language",
      "有工具在守「英文文件裡不該有整段中文」"),
-    ("ai/engine.py", 'for key in ("open_questions", "assumptions", "glossary")',
-     "Appendix 三欄走正常的收斂路徑"),
-    ("tools/uitest_analysis.py", "def test_appendix_source_honesty",
-     "有工具在守「Appendix 不得宣稱 extracted」"),
     ("core/schema.py", "def _punct", "攤平用的標點跟著文件語言"),
     ("core/schema.py", "def coerce_value(spec: Optional[FieldSpec], value: Any, lang",
      "coerce_value 收得到文件語言"),
@@ -1179,6 +1169,11 @@ CHECKS = [
     ("ui/widgets/common.py", "QToolTip.showText(QCursor.pos(), self._text)", "ⓘ 的 hover 提示不帶 widget（不繼承標題樣式）"),
     ("ui/widgets/common.py", "QLabel#StatusPill {", "Pill 的樣式帶選擇器，不外洩到自己的 tooltip"),
     ("tools/uitest_readability.py", "def audit_tooltips", "有工具在守每一個 tooltip 的對比，含負向控制"),
+    # 2026-10-15：Appendix 整節移除（公司 URD 範本沒有這一節）。守的是「不會被加回來」
+    # 與「舊專案檔讀回來不會留下看不到的內容」。
+    ("core/schema.py", 'REMOVED_FIELDS = ("open_questions", "assumptions", "glossary")',
+     "舊專案檔的 Appendix 三欄讀回來時丟掉"),
+    ("tools/uitest_analysis.py", "def test_appendix_removed", "有工具在守 Appendix 不會回來，含負向控制"),
     ("ui/tab_urd.py", "InlineInfo(t, tr(self.spec.hint) if self.spec.hint else \"\")", "URD 欄位說明是標題最後一個字後面的 ⓘ"),
     ("ui/tab_intake.py", "InlineInfo(t, hint)", "Intake 卡片說明是標題最後一個字後面的 ⓘ"),
     ("ui/w_export.py", "h.setVisible(md.isChecked())", "沒勾 MD 時交接註記選項不出現（不是變灰）"),

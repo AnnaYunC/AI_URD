@@ -422,7 +422,7 @@ def audit_narrow_window(app) -> bool:
 
     bad = []
     for key in ("background", "overview", "req_list", "req_detail",
-                "roles_scope", "nfr", "appendix"):
+                "roles_scope", "nfr"):
         win.tab_urd.outline.select(key)
         for _ in range(3):
             QApplication.processEvents()

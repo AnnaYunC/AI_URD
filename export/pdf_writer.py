@@ -29,8 +29,7 @@ def _page_html(doc: URDDocument, body: str) -> str:
         '</body></html>' % (body, render.footer_text(doc)))
 
 
-def write(doc: URDDocument, path: str, *, with_evidence: bool = True,
-          with_appendix: bool = True) -> str:
+def write(doc: URDDocument, path: str, *, with_evidence: bool = True) -> str:
     from PyQt5.QtCore import QMarginsF, QSizeF
     from PyQt5.QtGui import QPageLayout, QPageSize, QTextDocument
     from PyQt5.QtPrintSupport import QPrinter
@@ -47,7 +46,6 @@ def write(doc: URDDocument, path: str, *, with_evidence: bool = True,
     # 而 QTextDocument 不會為此發出任何警告。
     page_w = printer.pageRect(QPrinter.Point).width()
     body = render.to_qt_preview(doc, with_evidence=with_evidence,
-                                with_appendix=with_appendix,
                                 flow_width=max(240, int(page_w) - 8))
     # to_qt_preview 已含 <body>，這裡只取內容避免巢狀 body
     if "<body" in body:

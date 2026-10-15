@@ -227,7 +227,7 @@ class UploadPage(QWidget):
         self.chk_intake.stateChanged.connect(
             lambda s: settings.set_value("want_intake", bool(s)))
         bl.addLayout(with_info(self.chk_intake, tr(
-            "多花約 1 分鐘。優先序與核決主管留白，由你在產出後自己填。")))
+            "需要提單給 IT 再勾，多跑約 1 分鐘。")))
 
         bl.addWidget(spacer(T.S1))
         bl.addWidget(hline())

@@ -159,23 +159,21 @@ def documents():
 def options():
     """匯出選項。理由同 `formats()` —— 不可以是模組層級的常數。
 
-    **三個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
+    **兩個都預設不勾。** 這些是「額外附加在 URD 後面的東西」，而使用者拿去給
     主管看的是 URD 本身。預設全開的話，第一次匯出就會拿到一份夾滿引文與內部
-    註記的檔案，然後每次都要記得手動取消三個勾。
+    註記的檔案，然後每次都要記得手動取消。
 
     **名稱與說明分成兩欄，不要塞進 QCheckBox 的文字裡** —— `QCheckBox` 不會
     自動換行也不會截斷，放不下就是直接被切掉（英文實測需要 725px，
     左欄只有 272px）。
     """
-    # 三個選項各自對應前面的哪裡（2026-10-14 使用者問「是否對應前方的分析」）：
-    # 佐證引文 = URD 分頁的「佐證」面板；Appendix = URD 第 7 章；
-    # PRD 交接註記 = 給下游 AI 的檔尾註記（含 AI Analysis 的可能解法）。
+    # 兩個選項各自對應前面的哪裡（2026-10-14 使用者問「是否對應前方的分析」）：
+    # 佐證引文 = URD 分頁的「佐證」面板；PRD 交接註記 = 給下游 AI 的檔尾註記
+    # （含 AI Analysis 的可能解法）。Appendix 那一個 2026-10-15 隨整節移除。
     return [
         ("evidence", tr("附上佐證引文"),
          tr("每個欄位底下附上它的逐字稿原話（URD 分頁「佐證」面板裡的那些）。"
             "給要查證的人看；交給主管的版本通常不勾。"), False),
-        ("appendix", tr("附上 Appendix"),
-         tr("URD 第 7 章：待確認事項、假設、名詞定義。"), False),
         # 只有 Markdown 才有這一段：沒勾 MD 時**整個選項不出現**（`_sync_options()`），
         # 不是變灰 —— 灰掉的勾選框讀起來像「被鎖住、不能取消」（2026-10-14 回報）。
         ("handoff", tr("附上 PRD 交接註記"),
@@ -1006,8 +1004,7 @@ class ExportPage(QWidget):
         self._refresh_preview()
 
     def _kw(self) -> dict:
-        return {"with_evidence": self.opts["evidence"].isChecked(),
-                "with_appendix": self.opts["appendix"].isChecked()}
+        return {"with_evidence": self.opts["evidence"].isChecked()}
 
     def _refresh_btn(self):
         n = self.file_count() if self.project else 0

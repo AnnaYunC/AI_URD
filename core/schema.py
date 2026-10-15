@@ -391,7 +391,7 @@ SECTIONS: List[SectionSpec] = [
             FieldSpec("as_is_narrative", "As-Is — Current Flow", "text", rows=7,
                       hint="目前實際怎麼做，包含繞道與人工作業"),
             FieldSpec("as_is_flow", "As-Is Flow Diagram", "mermaid", optional=True,
-                      hint="Mermaid flowchart 語法"),
+                      hint="按「編輯」可以用拖拉的方式調整流程圖"),
             FieldSpec("to_be_narrative", "To-Be — Desired Flow", "text", rows=7,
                       hint="導入後期望的流程樣貌"),
             FieldSpec("to_be_flow", "To-Be Flow Diagram", "mermaid", optional=True),
@@ -401,7 +401,7 @@ SECTIONS: List[SectionSpec] = [
     ),
     SectionSpec(
         key="req_list", title="Requirement List",
-        subtitle="需求總表；點擊任一列可跳至 Requirement Detail",
+        subtitle="雙擊一列看細節；完成日可在表內直接填",
         kind="requirement_list",
     ),
     SectionSpec(
@@ -431,7 +431,7 @@ SECTIONS: List[SectionSpec] = [
     ),
     SectionSpec(
         key="nfr", title="Non-Functional Requirements",
-        subtitle="使用者可能在意的其他面向",
+        subtitle="效能、可用性、權限、資安等要求",
         fields=[
             FieldSpec("nfr_access", "Access", "text", rows=4),
             FieldSpec("nfr_security", "Security / Compliance", "text", rows=4),
@@ -439,26 +439,14 @@ SECTIONS: List[SectionSpec] = [
             FieldSpec("nfr_availability", "Availability", "text", rows=4),
         ],
     ),
-    SectionSpec(
-        key="appendix", title="Appendix", optional=True,
-        subtitle="待確認事項與假設；下游 AI 產 PRD 時據此避免把推測當事實",
-        fields=[
-            # 三欄都要有 hint。2026-09-04 使用者回報「Assumptions 跟 Glossary
-            # 沒有像 Open Questions 一樣的簡短說明，不知道這在做什麼」——
-            # 它們是整份 URD 裡最抽象的三個欄位，而且 Appendix 是選填的，
-            # 沒有說明的話使用者連「該不該填」都判斷不了。
-            # 用字跟 `ai/prompts/p4_review.md` 的【Appendix 三欄】一致，
-            # 免得畫面講一套、提示詞要求另一套。
-            FieldSpec("open_questions", "Open Questions", "list",
-                      hint="逐字稿沒問到、但下一步必須釐清的問題"),
-            FieldSpec("assumptions", "Assumptions", "list",
-                      hint="這份 URD 成立所依賴、但沒有人明確確認過的前提"),
-            FieldSpec("glossary", "Glossary", "table", optional=True,
-                      columns=["Term", "Definition"],
-                      hint="逐字稿裡出現的公司內部術語與代號，給不在這場會議裡的人看"),
-        ],
-    ),
 ]
+
+# **Appendix 整節已移除**（2026-10-15 使用者決定：公司的 URD 範本沒有這一節）。
+# 舊的 `.urdproj` 裡還有這三欄，讀回來時直接丟掉 —— 留著的話它們不會出現在
+# 任何章節，卻還是會被翻譯、被語言檢查、被 Transcript 算成「被引用的行」，
+# 變成一份看不到、卻還在影響其他東西的內容。
+REMOVED_FIELDS = ("open_questions", "assumptions", "glossary")
+REMOVED_SECTIONS = ("appendix",)
 
 SECTION_BY_KEY = {s.key: s for s in SECTIONS}
 ALL_FIELD_SPECS: List[FieldSpec] = [f for s in SECTIONS for f in s.fields]
@@ -947,6 +935,8 @@ class URDDocument:
     def from_dict(d: dict) -> "URDDocument":
         doc = URDDocument.blank(Meta.from_dict(d.get("meta", {})))
         for k, v in (d.get("fields") or {}).items():
+            if k in REMOVED_FIELDS:
+                continue
             f = Field.from_dict(v)
             if k == "roles":
                 f.value = _migrate_roles(f.value)
@@ -957,7 +947,8 @@ class URDDocument:
                                    doc.meta.output_lang)
             doc.fields[k] = f
         doc.requirements = [Requirement.from_dict(r) for r in d.get("requirements", [])]
-        doc.notes = [Note.from_dict(nt) for nt in (d.get("notes") or [])]
+        doc.notes = [nt for nt in (Note.from_dict(x) for x in (d.get("notes") or []))
+                     if nt.target not in REMOVED_FIELDS + REMOVED_SECTIONS]
         doc.sources = [Source.from_dict(sc) for sc in (d.get("sources") or [])]
         # 舊專案檔沒有這個鍵，讀回來就是空 dict，行為完全不變。
         doc.translations = {str(k): Translation.from_dict(v)

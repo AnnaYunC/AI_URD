@@ -448,109 +448,56 @@ def test_digest():
           "Requirement List 排在最前面（截斷時最後才被切）")
 
 
-def test_appendix_source_honesty():
-    """Appendix 三欄不可以宣稱 `extracted`，而且要經過形狀收斂。
+def test_appendix_removed():
+    """**Appendix 整節已移除**（2026-10-15 使用者決定：公司 URD 範本沒有這一節）。
 
-    2026-09-17 審視一份真實輸出時發現，`_apply_review()` 寫這三欄的那一段
-    是**一條沒有守門的旁路**：
-
-    * `open_questions` 的 source 被寫死成 `extracted`。而 `p4_review.md` 的
-      JSON 契約裡這三個 key 回的是純陣列 —— 沒有 source、沒有 evidence。
-      也就是說這裡結構上不可能有任何通過驗證的佐證，卻掛著綠色標籤。
-      那正是 `_demote_unbacked()` 存在的理由（Emma #17），而它從來沒被套到
-      這三欄上。使用者看到 Extracted 就不會再去查證 —— 鐵則 5 被打穿。
-    * `f.value = val` 直接落檔，跳過 `coerce_value()`。`glossary` 是 table
-      欄位，模型回錯形狀就會繞過 `_table_row()` 直接進文件。
-
-    兩件事都不拋錯，畫面看起來完全正常。
+    守四件事，都不會拋錯：章節不在、AI 不再被要求產出、四種匯出都沒有、
+    舊的 `.urdproj` 讀回來不會留下看不到的那三欄（它們會被翻譯、被語言檢查、
+    被 Transcript 算成被引用的行，卻沒有任何地方顯示）。
     """
-    print("\n[Appendix 三欄的 source 誠實性與形狀]")
-    from PyQt5.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
-    from ai.engine import PipelineWorker
-    from ai.provider import MockProvider
-    from core import transcript as _tr
-    from core.schema import Meta, URDDocument, SRC_EXTRACTED
+    print("\n[Appendix 已移除]")
+    from core import schema
+    from core.schema import Meta, Note, SECTIONS, URDDocument
+    from export import render
+    from ai.engine import load_prompt
 
-    t = _tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
-    w = PipelineWorker(Meta(title="x"), t, MockProvider(delay=0))
-    doc = URDDocument.blank(Meta())
-    w._apply_review(doc, {
-        "open_questions": ["誰負責治理最低年資的上限？"],
-        "assumptions": ["假設 HR 核心系統即時提供職等。"],
-        # 刻意回**物件**而不是 [[term, def]] —— 契約寫的是後者。
-        "glossary": [{"Term": "SSP", "Definition": "Specialist Skill Program"}],
-        "subscores": {}, "summary": "", "suggestions": [], "strategy": [],
-    })
+    check(all(s.key != "appendix" for s in SECTIONS)
+          and not any(f.key in schema.REMOVED_FIELDS for s in SECTIONS for f in s.fields),
+          "章節規格裡沒有 Appendix 與它的三欄")
+    prompt = load_prompt("p4_review", urd="", facts="", coverage=0, gap_count=0,
+                         gap_list="", aspects="", question_quota=3, output_lang="zh-TW")
+    check('"open_questions"' not in prompt and '"assumptions"' not in prompt
+          and '"glossary"' not in prompt,
+          "Review 的 JSON 契約不再要這三欄（AI 不會白花力氣產）")
 
-    for key in ("open_questions", "assumptions", "glossary"):
-        f = doc.field(key)
-        check(f.source != SRC_EXTRACTED,
-              "%s 沒有宣稱 extracted" % key,
-              "source=%s，而這一欄結構上不可能有佐證" % f.source)
+    doc = _mock_project()["p"].doc
+    outs = {"Markdown": render.to_markdown(doc), "HTML": render.to_html(doc),
+            "預覽／PDF": render.to_qt_preview(doc)}
+    for name, txt in outs.items():
+        check("Appendix" not in txt and "Open Questions" not in txt
+              and "Assumptions" not in txt, "%s 沒有 Appendix" % name)
+    check("open_questions:" not in render.to_markdown(doc, with_handoff=True),
+          "PRD 交接註記也不再列 open_questions")
 
-    g = doc.field("glossary").value
-    check(isinstance(g, list) and g and isinstance(g[0], list) and len(g[0]) == 2,
-          "**glossary 收到物件也被收斂成 table**（跟其他欄位走同一條路）",
-          "得到 %r" % (g,))
-    check(g and g[0][0] == "SSP" and "Specialist" in g[0][1],
-          "收斂沒有掉內容", "得到 %r" % (g,))
+    old = URDDocument.blank(Meta()).to_dict()
+    old["fields"]["open_questions"] = {"value": ["舊的待確認事項"], "source": "inferred"}
+    old["fields"]["glossary"] = {"value": [["SFSF", "SuccessFactors"]]}
+    old["notes"] = [{"target": "appendix", "title": "t", "text": "x"},
+                    {"target": "background", "title": "留著", "text": "y"}]
+    got = URDDocument.from_dict(old)
+    check(not any(k in got.fields for k in schema.REMOVED_FIELDS),
+          "**舊專案檔的三欄讀回來時丟掉**（不留看不到的內容）")
+    check([n.target for n in got.notes] == ["background"],
+          "掛在 Appendix 上的補充一起丟掉，其他補充留著")
 
-
-def test_appendix_guidance():
-    """Appendix 三欄：提示詞有說明，而且全空時會留下可判讀的 warn。
-
-    2026-09-04 使用者拿真實逐字稿跑，回報 open_questions / assumptions /
-    glossary 三欄都是空的，**而且沒有任何訊息可以判斷是逐字稿沒東西還是
-    系統沒做**。根因：`p4_review.md` 以前只在 JSON 結構裡列了這三個 key，
-    一句說明都沒有——模型自然回空陣列。而 mock 資料三欄都有值，所以
-    開發機上永遠看不到這個問題（典型的「已驗證 vs 未驗證」陷阱）。
-
-    兩層都驗：提示詞真的講了、以及本地真的會發出可判讀的訊號。
-    """
-    print("\n[Appendix 三欄的提示詞與空值訊號]")
-    from PyQt5.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
-    from ai.engine import PipelineWorker
-    from ai.provider import MockProvider
-    from core.schema import Meta, URDDocument
-
-    prompt = open(os.path.join(ROOT, "ai", "prompts", "p4_review.md"),
-                  encoding="utf-8").read()
-    check("【Appendix 三欄" in prompt, "提示詞有一段專門講這三欄")
-    for key in ("open_questions", "assumptions", "glossary"):
-        # 不只是 JSON 結構裡出現一次——要真的有說明文字
-        check(prompt.count(key) >= 2, "%s 除了 JSON 結構之外還有說明" % key,
-              "出現 %d 次" % prompt.count(key))
-    check("不要硬掰" in prompt,
-          "**而且明講擷取不到就留空**（硬掰的假設會被當成真的，比留白有害）")
-
-    w = PipelineWorker(Meta(), None, MockProvider(delay=0))
-    logs = []
-    w.log.connect(lambda lv, t: logs.append((lv, t)))
-
-    doc = URDDocument.blank(Meta())
-    facts = [{"open_questions": [{"text": "A 還沒決定"}, {"text": "B 沒結論"}]}]
-    w._warn_empty_appendix(doc, facts)
-    check(any(lv == "warn" and "Appendix" in t for lv, t in logs),
-          "三欄全空時有 warn")
-    check(any("素材有" in t for lv, t in logs),
-          "**而且分得出「素材有、模型沒收斂」**——這正是使用者問的那個問題",
-          str([t[:24] for lv, t in logs]))
-
-    logs.clear()
-    doc2 = URDDocument.blank(Meta())
-    doc2.field("open_questions").value = ["x"]
-    doc2.field("assumptions").value = ["y"]
-    doc2.field("glossary").value = [["a", "b"]]
-    w._warn_empty_appendix(doc2, facts)
-    check(not logs, "**負向控制**：三欄都有值時完全不吵", str(logs))
-
-    logs.clear()
-    w._warn_empty_appendix(URDDocument.blank(Meta()), [{"open_questions": []}])
-    check(any("Appendix" in t for lv, t in logs)
-          and not any("素材有" in t for lv, t in logs),
-          "**負向控制**：素材本來就沒有時，不誣賴模型（只說空，不說沒照做）")
+    # 負向控制：載入時不再過濾，上面那條會叫。
+    orig = schema.REMOVED_FIELDS
+    schema.REMOVED_FIELDS = ()
+    try:
+        leaked = "open_questions" in URDDocument.from_dict(old).fields
+    finally:
+        schema.REMOVED_FIELDS = orig
+    check(leaked, "負向控制：不過濾時舊欄位真的會留下來（檢查量得到）")
 
 
 def test_extracted_needs_evidence():
@@ -1067,8 +1014,7 @@ def main() -> int:
     test_search(doc)
     test_progress()
     test_digest()
-    test_appendix_source_honesty()
-    test_appendix_guidance()
+    test_appendix_removed()
     test_extracted_needs_evidence()
     test_detail_needs_main_flow()
     test_actionable()

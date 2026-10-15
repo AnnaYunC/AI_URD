@@ -258,8 +258,7 @@ def _quote(doc, ev):
 
 
 # --------------------------------------------------------------------------
-def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
-          with_appendix: bool = True) -> str:
+def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True) -> str:
     _require_docx()
     import docx
     from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -287,8 +286,6 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True,
     _table(d, ["Field", "Value"], meta_rows, widths=[1.8, 4.6])
 
     for spec in SECTIONS:
-        if spec.key == "appendix" and not with_appendix:
-            continue
         _h2(d, spec.title)
         if spec.kind == "requirement_list":
             _req_list(d, doc_model)

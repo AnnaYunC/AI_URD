@@ -78,30 +78,6 @@
 這個題數是依本次的缺口數算出來的，請盡量貼近，不要自行增減。
 問題要能直接開口問，不要寫成分析師的內部備註。
 
-【Appendix 三欄：open_questions / assumptions / glossary】
-這三欄是給**拿到這份 URD 之後的人**看的（下游寫 PRD 的人或 AI），
-目的是讓他不要把推測當成事實。三欄的分工不同，不要互相重複：
-
-- `open_questions`：**還沒有答案、下一步必須釐清的問題。**
-  來源有兩個：【原始事實】裡標著 `open_questions` 的項目（那是現場沒有
-  結論、被擱置或明顯缺漏的），以及你在檢視 URD 時看到的關鍵空白。
-  寫成**可以直接開口問的一句話**，不要寫成分析師的內部備註。
-  這一欄跟 `strategy` 的差別：`strategy` 是「下次訪談的題目」，
-  這一欄是「這份文件目前懸而未決的事」——同一件事可以兩邊都出現。
-
-- `assumptions`：**這份 URD 成立所依賴、但沒有人明確確認過的前提。**
-  只寫「拿掉它這份 URD 就不成立」的那種，例如
-  「假設所有使用者都已經有 SFSF 帳號」「假設四個廠區共用同一套職等表」。
-  不要寫常識或無關緊要的推測。它會被標成 `inferred` 顯示給使用者，
-  正是要讓人看到「這裡是推測」。
-
-- `glossary`：逐字稿裡出現的**公司內部術語、代號、系統名**，
-  配一句白話定義（`[["術語", "定義"], ...]`）。
-  一般人都懂的詞不要收——這一欄是給不在這場會議裡的人看的。
-
-**擷取不到就給空陣列，不要硬掰。** 沒有懸而未決的問題是一個正常的結果；
-編出來的假設或定義會被使用者當成真的，比留白有害得多。
-
 【輸出語言（務必遵守）】
 
 **你在這一步寫的每一段文字都要用「{output_lang}」，逐項列出來免得誤會：**
@@ -109,9 +85,6 @@
 - `summary`
 - `suggestions[].title`、`suggestions[].detail`、`suggestions[].impact`、`suggestions[].remedy`
 - `strategy[].question` 與 `strategy[].rationale`
-- `open_questions` 的每一則
-- `assumptions` 的每一則
-- `glossary` 的**定義**那一欄（術語本身維持原樣，那是系統名或代號）
 
 > 這一段以前寫的是「URD 的**敘述內文**一律使用…」，而你在這一步產出的
 > 並不是 URD 的內文，是**對那份 URD 的評語與追問**。2026-09-17 公司實測
@@ -131,10 +104,7 @@
   "subscores": {"specificity": 0, "quantification": 0, "to_be_clarity": 0},
   "summary": "",
   "suggestions": [{"severity": "", "title": "", "detail": "", "impact": "", "remedy": "", "target_section": "", "target_field": "", "target_subscore": ""}],
-  "strategy": [{"section": "", "aspect": "", "question": "", "rationale": ""}],
-  "open_questions": [""],
-  "assumptions": [""],
-  "glossary": [["", ""]]
+  "strategy": [{"section": "", "aspect": "", "question": "", "rationale": ""}]
 }
 
 【目前的 URD 內容】

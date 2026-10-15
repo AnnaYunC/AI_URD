@@ -67,6 +67,28 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的第 4 節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-15（五）：Appendix 整節移除；三則 ⓘ 改寫
+
+build `2026-10-15.5`。
+
+**Appendix（Open Questions／Assumptions／Glossary）整節移除，不搬去 AI Analysis。**
+使用者決定：公司的 URD 範本沒有這一節。查過業界（Atlassian PRD 範本有 Assumptions
+與 Open questions、ISO/IEC/IEEE 29148 有 Definitions 與 Assumptions），但對齊公司範本
+優先。移除的範圍：
+
+* `SECTIONS` 拿掉那一節（URD 從 7 節變 6 節）；P4 提示詞不再要這三欄（AI 不白產）；
+  四種匯出、Export 的「附上 Appendix」選項、PRD 交接註記裡的 open_questions／
+  assumptions、Processing 的 Open Questions 計數、面向詞彙表裡的對照，全部拿掉。
+* **舊的 `.urdproj` 讀回來時丟掉那三欄**（`schema.REMOVED_FIELDS`）以及掛在上面的
+  補充 —— 留著的話它們不顯示在任何地方，卻還會被翻譯、被語言檢查、被 Transcript
+  算成「被引用的行」。`uitest_analysis.test_appendix_removed` 守著，含負向控制。
+* **P1 擷取的 `open_questions` 事實類別保留**：那是「現場沒有結論的事」，是送進
+  Review 產生追問清單的原料，不是 URD 欄位。
+
+ⓘ 改寫三則：As-Is Flow Diagram（不再寫「Mermaid 語法」）、Requirement List
+（原本寫「點擊」可跳，實際是雙擊；完成日可在表內直接填）、NFR（列出是哪些面向）；
+Upload 的「同時產出 Intake Form」改成「需要提單給 IT 再勾，多跑約 1 分鐘。」
+
 ### 2026-10-15（四）：Export 拿掉 Summary
 
 build `2026-10-15.4`。「文件／格式」兩行是重複資訊（上面的勾選看得到、按鈕寫「匯出 N 個檔案」），拿掉。匯出鈕上方只留**按下去之前必須知道的**：存到哪（＋變更），以及有事才出現的複核警告與語言警告。**不做匯出前確認視窗**：每次多按一下，使用者很快就會反射性按確定，警告反而被跳過；結果照舊顯示在按鈕下方（含「開啟資料夾」）。
@@ -2541,7 +2563,7 @@ Note 不計入完整度統計（那些數字是「AI 產出的品質」），
 | req_detail | Requirement Detail | requirement_detail |
 | roles_scope | User Roles & Scope | fields |
 | nfr | Non-Functional Requirements | fields |
-| appendix | Appendix（optional，不計入 n/n Sections Filled） | fields |
+| ~~appendix~~ | ~~Appendix~~ **2026-10-15 整節移除**（公司 URD 範本沒有這一節） | — |
  
 `FieldSpec.kind` ∈ `text | list | table | mermaid`。`table` 必須給 `columns`。
  

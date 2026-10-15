@@ -46,7 +46,7 @@
       "hint_en": "What is recorded, where it comes from, how long it is kept",
       "ask": "資料負責人／HRIS 窗口",
       "ask_en": "Data owner / HRIS contact",
-      "fields": ["glossary"],
+      "fields": [],
       "sections": []
     },
     {
@@ -79,8 +79,8 @@
       "hint_en": "Anything that fits none of the above",
       "ask": "專案負責人",
       "ask_en": "Project owner",
-      "fields": ["open_questions", "assumptions"],
-      "sections": ["appendix"]
+      "fields": [],
+      "sections": []
     }
   ]
 }

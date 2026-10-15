@@ -385,7 +385,7 @@ def test_off_language():
 
     上面那條 `test_no_chinese_left_in_english` 掃的是我們自己印上去的標籤。
     這一條掃的是另一半：**AI 產出的內容本身**。2026-09-17 審視一份真實的
-    英文 URD 時發現，Appendix 三欄整段是中文，而畫面、統計、頁尾全部顯示
+    英文 URD 時發現，有整段欄位是中文（當時是 Appendix，已移除），而畫面、統計、頁尾全部顯示
     正常 —— 七份提示詞每一份都寫著「內文一律使用 {output_lang}」，但提示詞
     不是保證（§4.3）。使用者會直接把那份檔案寄給 ESMC。
 
@@ -404,10 +404,10 @@ def test_off_language():
     doc.field("background").value = "招募團隊目前的核准流程橫跨三套工具，需要人工回寫。"
     doc.field("purpose_objective").value = (
         "Streamline the progression lifecycle for 陳子立's team at HQ.")
-    doc.field("open_questions").value = ["各組織自定義最低年資的上限由誰治理？"]
+    doc.field("out_of_scope").value = ["各組織自定義最低年資的上限由誰治理？"]
     got = {p for p, _t in TR.off_language(doc)}
     check("background" in got, "整段中文的欄位會被抓到", str(got))
-    check("open_questions[0]" in got, "Appendix 的中文也會被抓到", str(got))
+    check("out_of_scope[0]" in got, "清單欄位裡的中文也會被抓到", str(got))
     check("purpose_objective" not in got,
           "**英文句子裡夾中文專有名詞不算違規**（否則全是假警報）", str(got))
 

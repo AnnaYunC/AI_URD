@@ -73,7 +73,7 @@ QT_FLOW_W = 620
 # Markdown
 # ==========================================================================
 def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
-                with_appendix: bool = True, with_handoff: bool = True,
+                with_handoff: bool = True,
                 solution=None) -> str:
     """`solution` 是 `core.solution.SolutionPreview`，只會出現在 PRD 交接註記裡。
 
@@ -103,8 +103,6 @@ def to_markdown(doc: URDDocument, *, with_evidence: bool = True,
     L.append("")
 
     for spec in SECTIONS:
-        if spec.key == "appendix" and not with_appendix:
-            continue
         L.append("## %s" % spec.title)
         L.append("")
         if spec.kind == "requirement_list":
@@ -249,19 +247,13 @@ def _md_req_detail(doc: URDDocument, with_evidence: bool) -> List[str]:
 def _handoff_block(doc: URDDocument, ds, solution=None) -> str:
     inferred = [fs.label for s in SECTIONS for fs in s.fields
                 if doc.field(fs.key).source == SRC_INFERRED]
-    oq = doc.field("open_questions").value or []
-    asm = doc.field("assumptions").value or []
     _none = LBL(doc, "none")
     lines = [
         "<!-- PRD_HANDOFF_CONTEXT",
         LBL(doc, "handoff_warning"),
         "completeness: %s" % completeness.summary_line(ds, doc),
         "inferred_fields: %s" % ("; ".join(inferred) or _none),
-        "open_questions:",
     ]
-    lines += ["  - %s" % q for q in oq] or ["  - %s" % _none]
-    lines.append("assumptions:")
-    lines += ["  - %s" % a for a in asm] or ["  - %s" % _none]
     lines.append("out_of_scope:")
     lines += (["  - %s" % x for x in (doc.field("out_of_scope").value or [])]
               or ["  - %s" % _none])
@@ -379,8 +371,7 @@ def _prio_pill(p: str, rank: int = 0) -> str:
     return '<span class="pill p-%s">%s</span>' % (cls, _h(p))
 
 
-def to_html(doc: URDDocument, *, with_evidence: bool = True,
-            with_appendix: bool = True) -> str:
+def to_html(doc: URDDocument, *, with_evidence: bool = True) -> str:
     m = doc.meta
     ds = completeness.compute(doc)
     P: List[str] = []
@@ -394,8 +385,6 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True,
     P.append('<div class="summary">%s</div>' % _h(completeness.summary_line(ds, doc)))
 
     for spec in SECTIONS:
-        if spec.key == "appendix" and not with_appendix:
-            continue
         P.append("<h2>%s</h2>" % _h(spec.title))
         if spec.kind == "requirement_list":
             P.append(_html_req_list(doc))
@@ -820,7 +809,7 @@ def _qt_flow(text: str, max_w: int = QT_FLOW_W) -> str:
 
 
 def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
-                  with_appendix: bool = True, flow_width: int = QT_FLOW_W) -> str:
+                  flow_width: int = QT_FLOW_W) -> str:
     """`flow_width` 是流程圖的最大顯示寬度。
 
     畫面預覽與 PDF 走同一份 HTML，但**可用寬度差很多**：預覽是幾百 px 的
@@ -845,8 +834,6 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
              % _h(completeness.summary_line(ds, doc)))
 
     for spec in SECTIONS:
-        if spec.key == "appendix" and not with_appendix:
-            continue
         P.append('<hr>')
         P.append(_qh(2, spec.title))
         if spec.kind == "requirement_list":

@@ -173,7 +173,7 @@ class ProcessingPage(QWidget):
         self.counter_row.setSpacing(T.S3)
         self.counters = {}
         for key, cap in (("calls", "AI Calls"), ("facts", "Facts"),
-                         ("requirements", "Requirements"), ("open_questions", "Open Questions")):
+                         ("requirements", "Requirements")):
             c, cl = card(padding=T.S4, spacing=T.S1)
             v = label("0", "H2")
             cl.addWidget(v)
