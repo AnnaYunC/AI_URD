@@ -414,6 +414,11 @@ def control_inline_titles() -> list:
         row = QHBoxLayout(w)
         row.setContentsMargins(0, 0, 0, 0)
         t = label("效益指標 Benefit (KPI)", "H3")
+        # **字型釘在微軟正黑體**：舊寫法提早換行是 Qt 估寬度的毛病，跟字型的字寬
+        # 有關 —— 介面換成 Noto Sans TC（2026-10-15）之後同一個標題剛好不會換行，
+        # 負向控制就量不到東西了。正黑體仍然是字型載入失敗時的後備，這個毛病在
+        # 那裡還會出現，所以用它來證明判準有效。
+        t.setStyleSheet("QLabel { font-family: 'Microsoft JhengHei'; }")
         t.setWordWrap(True)
         if old:
             t.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)

@@ -67,6 +67,25 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-15（九）：介面字型換成 Noto Sans TC（隨程式散佈）
+
+build `2026-10-15.13`。使用者要介面字型跟設計預覽一樣（Noto Sans TC）。
+
+* **字型檔隨程式散佈**：`fonts/NotoSansTC-VF.ttf`（12MB，SIL OFL 1.1，`fonts/OFL.txt`），
+  `theme.load_fonts()` 在 `app_font()` 裡載入，`.spec` 收進 `fonts/`。公司電腦多半沒裝
+  Noto —— 2026-09-04 那次「工具的字跟匯出的字不一樣」的病因正是「有裝的用 Noto、沒裝的用
+  正黑體」，所以這次不靠系統。
+* **實測**：拿改名的副本從檔案載入（排除系統已安裝的干擾），Qt 5.15 看得到 Regular 與 Bold，
+  400／600／700 都畫得正確。**但 500／600 都會畫成全粗**（Qt 5 讀不到可變字型的中間字重），
+  Noto 的粗又比正黑體重，所以 `QPushButton#Link` 改成一般字重。
+* **匯出**：PDF、Export 預覽、Intake 改成 Noto 優先（PDF 實測內嵌 NotoSansTCRegular／Bold）；
+  HTML 也是 Noto 優先，收件人沒裝就落回正黑體；**DOCX 維持微軟正黑體**（Word 不能內嵌，
+  收件人不一定有 Noto）。
+* `uitest_readability` 第 6 條的負向控制把字型釘在正黑體：舊寫法提早換行是 Qt 估寬度的毛病、
+  跟字寬有關，換成 Noto 之後同一個標題剛好不換行，控制組就量不到東西了。
+* 需求細節清單的「•」寬度改成依字型量（Noto 的圓點比正黑體寬 3px，寫死 10px 會被裁）。
+* **未驗證**：打包後的 exe 有沒有收進字型、在沒裝 Noto 的電腦上是不是 Noto（驗收清單 §5 已加）。
+
 ### 2026-10-15（八）：分類圖示；可能解法只留一個路線名稱
 
 build `2026-10-15.11`。**顏色只表示狀態，類別用單色圖示**（Linear／GitHub／Lighthouse 的做法；

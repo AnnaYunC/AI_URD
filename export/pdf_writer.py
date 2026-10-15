@@ -19,10 +19,11 @@ from . import render
 def _page_html(doc: URDDocument, body: str) -> str:
     return (
         '<html><head><meta charset="utf-8"></head>'
-        # 字型順序跟 ui/theme.FONT_UI 與 render 的 HTML/預覽一致：
-        # 介面、預覽、PDF、DOCX 全部以微軟正黑體為主，使用者才不會覺得
-        # 「工具的字跟匯出的字不一樣」（2026-09-04）。
-        '<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\','
+        # 字型順序跟 ui/theme.FONT_UI 與 render 的 HTML/預覽一致：介面、預覽、
+        # PDF 都以 Noto Sans TC 為主（隨程式散佈，PDF 會內嵌），使用者才不會覺得
+        # 「工具的字跟匯出的字不一樣」（2026-09-04）。**DOCX 例外**：收件人的 Word
+        # 不一定裝了 Noto，那邊維持微軟正黑體（2026-10-15）。
+        '<body style="font-family:\'Noto Sans TC\',\'Microsoft JhengHei\','
         '\'PingFang TC\',sans-serif;'
         'color:#1F2328;">%s'
         '<p style="margin-top:24px; font-size:8pt; color:#6E7378;">%s</p>'
@@ -85,7 +86,7 @@ def write_intake(form, path: str) -> str:
     td = QTextDocument()
     td.setDefaultStyleSheet("body { font-size: 10pt; }")
     td.setHtml('<html><head><meta charset="utf-8"></head>'
-               '<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\','
+               '<body style="font-family:\'Noto Sans TC\',\'Microsoft JhengHei\','
                '\'PingFang TC\',sans-serif; color:#1F2328;">%s</body></html>' % body)
     td.setPageSize(QSizeF(printer.pageRect(QPrinter.Point).size()))
     td.print_(printer)

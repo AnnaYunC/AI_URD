@@ -725,8 +725,8 @@ CHECKS = [
     ("ui/w_export.py", "只算這", "「只算這 N 項」寫在看得到的文字裡"),
     ("ui/app.py", "build %s", "版本戳記在視窗標題上看得到（開舊檔那條路徑也看得到）"),
 
-    ("ui/theme.py", '"Microsoft JhengHei", "Noto Sans TC"', "介面以微軟正黑體為第一順位"),
-    ("export/render.py", '"Microsoft JhengHei","Noto Sans TC"', "HTML 匯出同一套順序"),
+    ("ui/theme.py", "\"Noto Sans TC\", \"Microsoft JhengHei\"", "介面以 Noto Sans TC 為第一順位（隨程式散佈），正黑體接手"),
+    ("export/render.py", "\"Noto Sans TC\",\"Microsoft JhengHei\"", "HTML 匯出同一套順序"),
     ("export/pdf_writer.py", "Microsoft JhengHei", "PDF 同一套順序"),
 
     # --- Appendix 三欄：提示詞有說明 + 全空時留訊號（2026-09-04）---
@@ -1147,6 +1147,9 @@ CHECKS = [
     ("core/schema.py", "def migrate(self)", "舊版的補問併回原建議"),
     ("core/checklist.py", "def _kpi_gap", "Business KPI 空著時另外列一項（量化程度）"),
     ("ui/widgets/common.py", "def paint_glyph", "分類圖示用 QPainter 畫（單色線條）"),
+    ("ui/theme.py", "def load_fonts", "介面字型隨程式散佈並在啟動時載入"),
+    ("URD_Studio.spec", "(\"fonts\", \"fonts\")", "打包時收進字型檔"),
+    ("fonts/OFL.txt", "SIL Open Font License", "字型授權檔隨字型散佈"),
     ("ui/tab_analysis.py", "SUBSCORE_GLYPH = {", "四項評分各一個圖示，評分條／篩選／清單共用"),
     ("ui/tab_analysis.py", "ROUTE_GLYPH = {", "解法路線各一個圖示"),
     ("ui/tab_analysis.py", "def _route_badge", "路線卡片與分流判斷用同一組路線圖示"),

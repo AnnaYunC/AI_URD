@@ -268,7 +268,12 @@ def apply_scale(factor: float) -> float:
 # 順序有實際差別：Noto Sans TC 是 Google 字型，一般 Windows 沒有內建，
 # 但**有裝的機器上它會贏**——使用者就是這樣看出來介面跟 PDF 不一樣的。
 # 後面幾個留著是給沒有正黑體的環境（macOS 的 PingFang、Linux 的 Noto）。
-FONT_UI = '"Microsoft JhengHei", "Noto Sans TC", "PingFang TC", sans-serif'
+# 2026-10-15 使用者要求換成 Noto Sans TC（設計預覽用的那一套）。**字型檔隨程式散佈**
+# （`fonts/NotoSansTC-VF.ttf`，SIL OFL 1.1，授權檔在旁邊），`load_fonts()` 在啟動時
+# 載入 —— 公司電腦多半沒裝 Noto，靠系統的話介面會在不同電腦上長得不一樣。
+# 實測（2026-10-15）：從檔案載入的可變字型在 Qt 5.15 有 Regular 與 Bold 兩個樣式，
+# 400／600／700 都畫得正確（拿改名的副本測，排除系統已安裝的干擾）。
+FONT_UI = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif'
 FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
 # **給 HTML 的 `style="…"` 屬性用的版本。** 上面那個字串裡有雙引號，
 # 塞進雙引號界定的 HTML 屬性會把屬性提早結束掉，Qt 於是把整條宣告丟掉 ——
@@ -278,7 +283,32 @@ FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
 # 單引號在雙引號屬性裡是合法的，QSS 也照樣吃。
 FONT_MONO_HTML = "'Cascadia Mono', 'Consolas', 'Noto Sans Mono', monospace"
 # 跟 FONT_UI 同一份候選清單，給 QFont.setFamilies() 用（見 app_font()）。
-FONT_UI_FAMILIES = ["Microsoft JhengHei", "Noto Sans TC", "PingFang TC", "Noto Sans CJK TC"]
+FONT_UI_FAMILIES = ["Noto Sans TC", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC"]
+
+FONT_FILES = ("NotoSansTC-VF.ttf",)
+_FONTS_LOADED = []
+
+
+def load_fonts() -> list:
+    """把隨程式散佈的字型載入 Qt（只做一次）。回傳載入成功的字型家族。
+
+    要在 QApplication 建好之後呼叫；`app_font()` 會順便呼叫，所以 main.py 與
+    每一支驗收工具都不必另外記得。載入失敗（檔案不在、打包漏收）不拋錯 ——
+    字型清單的下一個（微軟正黑體）會接手，只是長相跟設計不同。"""
+    if _FONTS_LOADED:
+        return _FONTS_LOADED[0]
+    fams = []
+    try:
+        from PyQt5.QtGui import QFontDatabase
+        from core.project import resource_path
+        for name in FONT_FILES:
+            fid = QFontDatabase.addApplicationFont(resource_path("fonts", name))
+            if fid >= 0:
+                fams += list(QFontDatabase.applicationFontFamilies(fid))
+    except Exception:                                     # noqa: BLE001
+        pass
+    _FONTS_LOADED.append(fams)
+    return fams
 
 
 def app_font(size: int = 0):
@@ -303,6 +333,7 @@ def app_font(size: int = 0):
     裝了的字型」這件事該用的 API。
     """
     from PyQt5.QtGui import QFont
+    load_fonts()
     f = QFont()
     f.setFamilies(FONT_UI_FAMILIES)
     f.setPixelSize(size or FS_MD)
@@ -641,9 +672,11 @@ QPushButton#PillPrimary:pressed:enabled{ background: %(ring)s; color: #FFFFFF; }
    Link      純文字：跳至該欄位、變更…、複製問題 —— 低權重、就地的動作
    Danger    移除／刪除。**靜止時不畫框**：跟一般按鈕長得一樣的話，
              「移除」與「編輯」並排時只差在字的顏色，很容易按錯。 */
+/* Link 用一般字重（2026-10-15 換成 Noto Sans TC 之後）：Qt 5 只看得到這套字型的
+   Regular 與 Bold，600 會畫成全粗，右側一排連結比標題還重。藍色已經說明它能按。 */
 QPushButton#Link {
     background: transparent; border: 1px solid transparent; color: %(primary)s;
-    padding: 4px 6px; font-size: %(fs_sm)dpx; font-weight: 600;
+    padding: 4px 6px; font-size: %(fs_sm)dpx; font-weight: 400;
 }
 QPushButton#Link:hover:enabled { background: %(primary_soft)s; }
 QPushButton#Link:pressed:enabled { background: %(ring)s; }

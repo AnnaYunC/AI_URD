@@ -528,8 +528,10 @@ class FieldCard(QFrame):
         for x in items:
             row = QHBoxLayout(); row.setSpacing(T.S2)
             dot = QLabel("\u2022")
-            dot.setFixedWidth(T.sp(10))
             dot.setStyleSheet("color:%s;" % T.TEXT_3)
+            # 寬度跟著字型量（Noto 的「•」比正黑體寬 3px，寫死 10 會被裁掉）。
+            dot.ensurePolished()
+            dot.setFixedWidth(max(T.sp(10), dot.sizeHint().width()))
             row.addWidget(dot, 0, Qt.AlignTop)
             row.addWidget(body_text(str(x)), 1)
             l.addLayout(row)
@@ -1731,8 +1733,9 @@ class RequirementDetailCard(QFrame):
             row = QHBoxLayout(); row.setSpacing(T.S2)
             row.setContentsMargins(0, 0, 0, 0)
             mark = QLabel("%d." % i if ordered else "\u2022")
-            mark.setFixedWidth(T.sp(16) if ordered else T.sp(10))
             mark.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
+            mark.ensurePolished()
+            mark.setFixedWidth(max(T.sp(16) if ordered else T.sp(10), mark.sizeHint().width()))
             row.addWidget(mark, 0, Qt.AlignTop)
             t = QLabel(); t.setWordWrap(True)
             t.setTextFormat(Qt.RichText)

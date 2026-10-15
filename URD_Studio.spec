@@ -88,6 +88,7 @@ datas = [
     ("ai/prompts", "ai/prompts"),        # 提示詞模板，使用者可自行改版
     ("config", "config"),                # 預設的 t-Genie selector 與共用詞表
     ("samples", "samples"),              # 範例逐字稿，讓新使用者能先試跑
+    ("fonts", "fonts"),                  # 介面字型 Noto Sans TC（OFL，授權檔一起帶）
     ("tools/report.py", "tools"),        # --report 用 runpy 執行它，必須是實體檔案
 ]
 binaries = []

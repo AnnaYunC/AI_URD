@@ -105,7 +105,7 @@ def _it(s: str) -> str:
 # HTML（自包含單檔，可以直接寄出或貼進 Wiki）
 # --------------------------------------------------------------------------
 _CSS = """
-body{font-family:'Microsoft JhengHei','Noto Sans TC','PingFang TC',sans-serif;
+body{font-family:'Noto Sans TC','Microsoft JhengHei','PingFang TC',sans-serif;
  color:#1F2328;max-width:820px;margin:40px auto;padding:0 24px;line-height:1.65;}
 h1{font-size:26px;margin:0 0 4px;}
 h2{font-size:16px;margin:28px 0 8px;padding-bottom:6px;border-bottom:1px solid #E0E3E7;
@@ -162,7 +162,7 @@ def _html_table(rows) -> str:
 # export/render.to_qt_preview 同一條限制，改其中一個要想到另一個）。
 # --------------------------------------------------------------------------
 def to_qt_preview(form: IntakeForm) -> str:
-    P = ["<body style=\"font-family:'Microsoft JhengHei','Noto Sans TC',"
+    P = ["<body style=\"font-family:'Noto Sans TC','Microsoft JhengHei',"
          "'PingFang TC',sans-serif; color:#1F2328;\">",
          "<h1 style='font-size:22px;'>%s</h1>" % _h(title_of(form))]
     for kind, title, payload in content(form):

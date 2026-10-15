@@ -292,7 +292,7 @@ _CSS = """
 --t3:#6E7378;--pr:#1967D2;--gn:#137333;--am:#A85A00;--gy:#646A6F;}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);line-height:1.65;
-font-family:"Microsoft JhengHei","Noto Sans TC","PingFang TC",sans-serif;font-size:14px}
+font-family:"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;font-size:14px}
 .wrap{max-width:940px;margin:0 auto;padding:48px 32px 80px}
 h1{font-size:28px;font-weight:600;margin:0 0 8px}
 h2{font-size:20px;font-weight:600;margin:44px 0 4px;padding-bottom:10px;
@@ -802,7 +802,7 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
     # 沒裝的機器上 Qt 找不到就掉到它自己的預設替代字型——而這是 Export 頁
     # 的即時預覽，正是使用者拿來跟匯出檔對照的那個畫面，字不一樣最容易
     # 在這裡被看出來（2026-09-04 追「工具的字跟 Export 不一樣」時發現）。
-    P = ['<body style="font-family:\'Microsoft JhengHei\',\'Noto Sans TC\','
+    P = ['<body style="font-family:\'Noto Sans TC\',\'Microsoft JhengHei\','
          '\'PingFang TC\',sans-serif; color:#1F2328;">']
     P.append(_qh(1, m.title or "User Requirements Document"))
     meta_rows = [[k, v or "—"] for k, v in
