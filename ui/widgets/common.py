@@ -151,7 +151,7 @@ def reading_column(max_width: int, *, margin: int = None, spacing: int = 0):
     spacer，視窗變窄時內容欄才會跟著縮而不是被擠出畫面。
     """
     holder = QWidget()
-    holder.setStyleSheet("background:%s;" % T.BG)
+    holder.setStyleSheet(T.with_tip("background:%s;" % T.BG))
     outer = QHBoxLayout(holder)
     # `margin or T.S5` 不行：巢狀使用時內層要的正是 0，而 0 是 falsy。
     m = T.S5 if margin is None else margin
@@ -164,8 +164,10 @@ def reading_column(max_width: int, *, margin: int = None, spacing: int = 0):
     # `theme.primary_button_qss()` 的說明）。**要寫成 `* { }`**：裸宣告
     # （`background:transparent;`）後面一接規則，整張樣式表就解析失敗、
     # 被 Qt 靜默丟掉 —— 實測按鈕變成外層的灰底。
+    # 提示框也一樣會被 `*` 套成透明（透明的頂層視窗畫出來是**黑的**），所以
+    # 同一張表裡再宣告一次提示框的樣子（`theme.tooltip_qss()` 的說明）。
     column.setStyleSheet("* { background: transparent; }" + T.primary_button_qss()
-                         + T.card_qss())
+                         + T.card_qss() + T.tooltip_qss())
     column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
     column.setMaximumWidth(max_width)
     lay = QVBoxLayout(column)
@@ -386,7 +388,7 @@ def spacer(h: int = 0) -> QWidget:
         w.setFixedHeight(h)
     else:
         w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-    w.setStyleSheet("background: transparent;")
+    w.setStyleSheet(T.with_tip("background: transparent;"))
     return w
 
 
@@ -1081,8 +1083,8 @@ class RailRow(ClickableFrame):
         lay.setSpacing(T.S3)
         self.num = QLabel(str(idx + 1))
         self.num.setFixedWidth(T.sp(12))
-        self.num.setStyleSheet("color:%s; font-size:%dpx; background:transparent;"
-                               % (T.TEXT_3, T.FS_XS))
+        self.num.setStyleSheet(T.with_tip("color:%s; font-size:%dpx; background:transparent;"
+                               % (T.TEXT_3, T.FS_XS)))
         self.dot = ProgressDot(T.sp(14))
         col = QVBoxLayout(); col.setContentsMargins(0, 0, 0, 0); col.setSpacing(0)
         self.text = QLabel(title)
@@ -1091,8 +1093,8 @@ class RailRow(ClickableFrame):
         # 第二行（英文名）：只有中英並列的頁面才有。淡、小一階。
         self.sub = QLabel(sub)
         self.sub.setWordWrap(True)
-        self.sub.setStyleSheet("font-size:%dpx; color:%s; background:transparent;"
-                               % (T.FS_XS, T.TEXT_3))
+        self.sub.setStyleSheet(T.with_tip("font-size:%dpx; color:%s; background:transparent;"
+                               % (T.FS_XS, T.TEXT_3)))
         self.sub.setVisible(bool(sub))
         col.addWidget(self.sub)
         # 序號與圓圈對齊第一行文字的中線，不是整列的中線。
@@ -1112,8 +1114,8 @@ class RailRow(ClickableFrame):
             "QFrame#OutlineRow QLabel { background: transparent; border: none; }"
             % (T.PRIMARY_SOFT if on else "transparent", T.R_INPUT))
         self.text.setStyleSheet(
-            "font-size:%dpx; color:%s; font-weight:%d; background:transparent;"
-            % (T.FS_MD, T.PRIMARY if on else T.TEXT, 600 if on else 400))
+            T.with_tip("font-size:%dpx; color:%s; font-weight:%d; background:transparent;"
+            % (T.FS_MD, T.PRIMARY if on else T.TEXT, 600 if on else 400)))
 
 
 class NavRail(QWidget):
@@ -1416,9 +1418,9 @@ class Chip(QLabel):
     def __init__(self, text: str, parent=None):
         super().__init__(text, parent)
         self.setStyleSheet(
-            "background:%s; color:%s; border:1px solid %s; border-radius:%dpx;"
+            T.with_tip("background:%s; color:%s; border:1px solid %s; border-radius:%dpx;"
             "padding:1px 8px; font-size:%dpx;"
-            % (T.GREY_SOFT, T.TEXT_2, T.BORDER, T.R_INPUT, T.FS_XS))
+            % (T.GREY_SOFT, T.TEXT_2, T.BORDER, T.R_INPUT, T.FS_XS)))
         # **高度要釘死。** 放進 TopBar 的水平 layout 之後，QLabel 預設會被拉成
         # 跟整條標題列一樣高（52px 的灰色長方塊，不是 chip）。
         f = QFont(self.font())

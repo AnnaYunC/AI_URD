@@ -37,7 +37,7 @@ class StatusLine(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(T.with_tip("background: transparent;"))
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(T.S2)
@@ -359,7 +359,7 @@ class ExportPage(QWidget):
 
         # ---- 右：預覽 ----
         right, rl = card(padding=0, spacing=0)
-        head = QWidget(); head.setStyleSheet("background:transparent;")
+        head = QWidget(); head.setStyleSheet(T.with_tip("background:transparent;"))
         hl = QHBoxLayout(head)
         hl.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
         hl.addWidget(label("PREVIEW", "Overline"))

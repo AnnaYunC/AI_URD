@@ -95,7 +95,7 @@ class FindDialog(QDialog):
         for h in self._hits:
             it = QListWidgetItem()
             w = QWidget()
-            w.setStyleSheet("background: transparent;")
+            w.setStyleSheet(T.with_tip("background: transparent;"))
             col = QVBoxLayout(w)
             col.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
             col.setSpacing(2)

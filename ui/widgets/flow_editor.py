@@ -104,7 +104,7 @@ class FlowEditorDialog(QDialog):
         lay.addLayout(bar)
 
         self.stack = QStackedWidget()
-        self.stack.setStyleSheet("background: transparent;")
+        self.stack.setStyleSheet(T.with_tip("background: transparent;"))
 
         self.view = FlowView(self.flow, interactive=True)
         self.view.scene_obj.changed_flow.connect(self._on_scene_changed)

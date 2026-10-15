@@ -77,7 +77,7 @@ class PriorityEditor(QWidget):
         顯示才跟著語言變 —— 兩者一綁在一起，換個語言檢視就會改掉文件內容。
         """
         super().__init__(parent)
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(T.with_tip("background: transparent;"))
         self._editable = editable
         self._lang = lang
         self._label, self._rank = pri.normalize(value)

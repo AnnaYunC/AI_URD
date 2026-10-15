@@ -273,9 +273,9 @@ class MainWindow(QMainWindow):
             # **不可以貼到標題列的下緣。** 有底色的標籤一碰到邊，
             # 就會把那條滿版的分隔線蓋掉一段（實測 x=1384..1641 那一截不見）。
             self.top.provider.setStyleSheet(
-                "background:%s; color:%s; font-size:%dpx; font-weight:700;"
+                T.with_tip("background:%s; color:%s; font-size:%dpx; font-weight:700;"
                 "padding:3px 10px; border-radius:%dpx;"
-                % (T.AMBER_SOFT, T.AMBER, T.FS_XS, T.R_PILL))
+                % (T.AMBER_SOFT, T.AMBER, T.FS_XS, T.R_PILL)))
             self.top.provider.setMaximumHeight(T.sp(26))
         else:
             self.top.provider.setText("AI Provider: t-Genie")

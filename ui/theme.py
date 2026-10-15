@@ -484,6 +484,38 @@ QFrame#CardFlat { background: %(s)s; border: 1px solid %(b)s; border-radius: %(r
 """ % dict(s=SURFACE, b=BORDER, r=R_CARD)
 
 
+def tooltip_qss() -> str:
+    """提示框的樣子。**全域 QSS 與任何寫了 `* { }` 的容器共用這一份。**
+
+    2026-10-15 使用者回報：URD 表格、AI 結論摘要這些地方 hover 出來的說明是
+    **黑底**。根因跟 `primary_button_qss()` 是同一類：Qt 會把持有 tooltip 的
+    widget **連同它所有祖先**的樣式表套到提示框上，而且一律蓋過全域 QSS。
+    `reading_column()` 那一句 `* { background: transparent; }` 也套到了提示框
+    —— 一個透明的頂層視窗畫出來就是黑的。實測工作台 214 個 tooltip 全部黑底，
+    只有 ⓘ 的（`InlineInfo` 不傳 widget）是白的。
+
+    同一張樣式表裡 `QToolTip`（型別選擇器）的特異性高於 `*`，所以在那張表裡
+    再宣告一次就蓋得回來。`uitest_readability` 第 7 項量提示框的**底色**。"""
+    return """
+QToolTip { background: %(s)s; color: %(t)s; border: 1px solid %(b)s;
+    padding: 6px 9px; border-radius: %(r)dpx; font-size: %(fs)dpx; }
+""" % dict(s=SURFACE, t=TEXT, b=BORDER, r=R_INPUT, fs=FS_SM)
+
+
+def with_tip(decls: str) -> str:
+    """不帶選擇器的樣式（`background: transparent;` 這類）**一律走這裡**。
+
+    不帶選擇器的宣告會套到這個 widget 與它所有子孫 —— 也包括子孫的提示框
+    （Qt 把持有者與祖先的樣式表套到提示框上）。`background: transparent`
+    套到提示框，那個頂層視窗就畫成**黑的**（2026-10-15 使用者回報）。
+
+    寫成 `* { … }` 的套用範圍跟裸宣告一模一樣（實測：兩者都會往下傳），
+    但後面可以接規則 —— 裸宣告後面一接規則，整張樣式表會被 Qt 靜默丟掉。
+    接上 `tooltip_qss()`，提示框就蓋得回淺色。`selfcheck` 的契約守著：
+    裸宣告裡有 background 就不准直接傳給 setStyleSheet。"""
+    return "* { %s }" % decls.strip() + tooltip_qss()
+
+
 def qss() -> str:
     return """
 * { font-family: %(font)s; }
@@ -755,11 +787,11 @@ QProgressBar::chunk { background: %(primary)s; border-radius: 3px; }
    層級的樣式永遠贏過這裡。URD 的標題寫了不帶選擇器的 `color:` 深色 —— 深色字
    疊上舊版的深色底（#202124）就看不見，實測 27 處。淺色底才是穩的：會被帶過來
    的字色本來就是設計給淺色表面讀的。`uitest_readability` 的 tooltip 對比檢查守著。 */
-QToolTip { background: %(surface)s; color: %(text)s; border: 1px solid %(border)s;
-    padding: 6px 9px; border-radius: %(r_input)dpx; font-size: %(fs_sm)dpx; }
+%(tooltip)s
 QSplitter::handle { background: %(border)s; }
 QSplitter::handle:horizontal { width: 1px; }
 """ % dict(
+        tooltip=tooltip_qss(),
         font=FONT_UI, mono=FONT_MONO, bg=BG, surface=SURFACE, surface_alt=SURFACE_ALT,
         border=BORDER, divider=DIVIDER, text=TEXT, text2=TEXT_2, text3=TEXT_3,
         text_dis=TEXT_DISABLED,

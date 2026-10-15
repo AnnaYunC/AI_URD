@@ -788,7 +788,7 @@ def test_page_structure():
     1. 三節依「總覽 → 補齊清單 → 解法」排列；沒有落地路徑時第 3 節與它的
        導覽鈕一起藏起來。
     2. 頁內導覽點了真的會捲到那一節，捲動時亮的是目前那一節。
-    3. Primary 從最嚴重的那一項開始。
+    3. 「建議下一步」已拿掉（2026-10-15 使用者：補齊清單已經很清楚）。
     """
     print("\n[AI Analysis 的頁面結構]")
     from PyQt5.QtCore import Qt
@@ -831,13 +831,11 @@ def test_page_structure():
     check(tab.current_section() == "overview" and tab._nav["overview"].isChecked(),
           "捲回頂端 -> 亮的是「審查總覽」", tab.current_section())
 
-    check("High" in tab.lb_step1.text(), "有 High 時，第 1 步就講要先補幾項 High",
-          tab.lb_step1.text())
-    tab.btn_fix_first.click()
-    app.processEvents()
-    first = cl.first(cl.build(doc), lambda i: bool(i.section))
-    check(jumps and first is not None and jumps[-1][0] == first.section,
-          "Primary「從第一個 High 開始」跳到最嚴重那一項指的地方", str(jumps[-1:]))
+    check(not hasattr(tab, "next_card") and "建議下一步" not in titles,
+          "**沒有「建議下一步」**（同一件事不在兩處講）")
+    from PyQt5.QtWidgets import QPushButton
+    prim = [b for b in tab.findChildren(QPushButton) if b.objectName() == "Primary"]
+    check(not prim, "這一頁沒有 Primary（沒有非按不可的那一顆）", str(len(prim)))
 
     # 負向控制：量不到節的位置時，按導覽鈕捲不過去 —— 上面那條會叫。
     orig = AnalysisTab._section_top
@@ -862,7 +860,7 @@ def test_workbench():
     from core.schema import Evidence, SRC_KIND_INTERVIEW, SRC_KIND_QA, ST_CONFIRMED, Source
     from core.transcript import Line, TranscriptDoc
     from ui import theme as T
-    from ui.tab_analysis import TOP_ISSUES, AnalysisTab
+    from ui.tab_analysis import AnalysisTab
     from ui.widgets.common import Expandable
 
     p = _mock_project()["p"]
@@ -894,20 +892,13 @@ def test_workbench():
           "每一列：序號＋中文標題＋英文名")
     urd_rail.deleteLater()
 
-    # 2. 建議下一步
-    rows = [tab.issues_holder.itemAt(i).widget() for i in range(tab.issues_holder.count())]
-    check(0 < len(rows) <= TOP_ISSUES, "主要問題最多 %d 則" % TOP_ISSUES, str(len(rows)))
-    first = " ".join(_labels(tab.issues_holder))
-    check(first.split()[0] == "High" if first else False, "最嚴重的排第一", first[:40])
-    btn = rows[0].findChildren(QPushButton)[0] if rows else None
-    if btn is not None:
-        btn.click()
-        app.processEvents()
-    check(bool(jumps), "「前往」真的會發出跳轉")
-    check(tab.btn_fix_first.objectName() == "Primary", "第 1 步一顆 Primary")
-    check(tab.btn_next_outline.receivers(tab.btn_next_outline.clicked) > 0,
-          "第 2 步：匯出追問表的按鈕有接線")
-    check(tab.step3.isHidden(), "沒有可能解法時，第 3 步不出現")
+    # 2. 補齊清單的「前往」真的會跳
+    from ui.tab_analysis import _CheckRow
+    row = next(r for r in tab.findChildren(_CheckRow) if r.btn_jump is not None)
+    row.btn_jump.click()
+    app.processEvents()
+    check(bool(jumps) and jumps[-1][0] == row.item.section,
+          "「前往」真的會發出跳轉，而且跳到那一項指的章節", str(jumps[-1:]))
 
     # 3. 摘要＋展開
     exps = [e for e in tab.findChildren(Expandable) if e.isVisibleTo(tab)]

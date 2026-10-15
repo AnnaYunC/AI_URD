@@ -1938,8 +1938,10 @@ def test_primary_visible(app):
 
     got = _primary_colors(app)
     pages = {pg for pg, _t, _c in got}
-    check(len(got) >= 2 and "Intake Form" in pages and "AI Analysis" in pages,
-          "量得到 Intake 與 AI Analysis 頁的 Primary（閱讀欄裡的那幾顆）", str(got))
+    # AI Analysis 的 Primary（建議下一步）2026-10-15 拿掉了；閱讀欄裡還有 Primary 的
+    # 是 Intake 與 Export。
+    check(len(got) >= 2 and "Intake Form" in pages and "Export" in pages,
+          "量得到 Intake 與 Export 頁的 Primary（閱讀欄裡的那幾顆）", str(got))
     bad = [(pg, c) for pg, _t, c in got if not is_primary(c)]
     check(not bad, "每一顆 Primary 的底色都是 Primary 藍", str(bad))
 

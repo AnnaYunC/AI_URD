@@ -13,8 +13,9 @@
 
 * 左側是**流程導覽**（① 審查總覽 ② 補齊清單 ③ 可能解法），跟 URD 分頁的
   「章節」同一個元件。
-* 第 1 節：分數、AI 結論摘要、**建議下一步**（三步，各一顆按鈕）。每一項評分
-  底下的「待補 N 項」點了就把補齊清單篩成那一項。
+* 第 1 節：分數與 AI 結論摘要。每一項評分底下的「待補 N 項」點了就把補齊
+  清單篩成那一項。**「建議下一步」拿掉了**（2026-10-15 使用者：補齊清單已經
+  很清楚，同一件事不要講兩處）。
 * **補齊清單**（2026-10-15 使用者：優先修正與追問清單合成一張 checklist）。
   每一件事只出現一次，帶「對應評分／類型／重要性／面向」，可以篩選、可以
   依重要性或依面向排列（桌前改 URD 與開會照順序問是兩種場合）。資料與匯出的
@@ -63,9 +64,6 @@ from .widgets.common import (InlineInfo, NavRail, RailRow,
                              NumberBadge, Pill, ScoreRing, StatusIcon, card, hline, body_text,
                              label, link_button, reading_column, spacer, toast)
 
-# 「建議下一步」裡最多列幾則最嚴重的項目。三則是一眼看得完的量；全部列出來
-# 就變成補齊清單的重複，使用者分不出兩區的差別。
-TOP_ISSUES = 3
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 SUBSCORE_TITLE = {k: t for k, t, _d in QUALITY_SUBSCORES}
@@ -400,7 +398,6 @@ class AnalysisTab(QWidget):
         self.bars = {}
         self._sections = []          # [(key, wrap)]，頁內導覽依這個順序
         self._nav = {}               # key -> RailRow
-        self._first_fix = None       # 「從第一個問題開始修正」要跳去的項目
         self._rows: List[_CheckRow] = []
         self._visited = set()        # 看過的節（閱讀型的步驟靠它算「已完成」）
         self._items: List = []       # 補齊清單（`core.checklist.build`）
@@ -495,45 +492,9 @@ class AnalysisTab(QWidget):
         sl.addWidget(self.lb_summary)
         sl0.addWidget(self.score_card)
 
-        # ---- 建議下一步 ----
-        # **這一頁要回答的是「接下來做什麼」**。三步各一顆按鈕，一頁只有一顆
-        # Primary（第 1 步）。**沒有「匯出 AI 分析」**：沒有這種匯出格式。
-        self.next_card, nc = card(padding=T.S4, spacing=T.S3)
-        nc.addWidget(_caption(tr("建議下一步")))
-
-        self.btn_fix_first = QPushButton(tr("從第一個問題開始修正"))
-        self.btn_fix_first.setObjectName("Primary")
-        self.btn_fix_first.clicked.connect(self._jump_first)
-        self.issues_wrap = QWidget()
-        il = QVBoxLayout(self.issues_wrap)
-        il.setContentsMargins(0, 0, 0, 0)
-        il.setSpacing(T.S1)
-        # 先一行摘要（High 2 · Medium 2 · Low 1 · 已處理 1/5），再列最嚴重的幾則。
-        self.sev_row = QHBoxLayout(); self.sev_row.setSpacing(T.S1)
-        il.addLayout(self.sev_row)
-        self.issues_holder = QVBoxLayout()
-        self.issues_holder.setSpacing(T.S1)
-        il.addLayout(self.issues_holder)
-        self.step1, self.lb_step1, self.badge1 = self._step(
-            nc, 1, self.issues_wrap, self.btn_fix_first)
-
-        self.btn_next_outline = QPushButton(tr("匯出追問表"))
-        self.btn_next_outline.setObjectName("Secondary")
-        self.btn_next_outline.setToolTip(
-            tr("把補齊清單裡「問 Stakeholders」的項目匯出成一份可以帶去訪談、填完再丟回來的表格"))
-        self.btn_next_outline.clicked.connect(self.export_strategy.emit)
-        self.lb_step2_sub = label("", "Faint")
-        self.lb_step2_sub.setWordWrap(True)
-        self.step2, self.lb_step2, self.badge2 = self._step(
-            nc, 2, self.lb_step2_sub, self.btn_next_outline)
-        self.lb_step2.setText(tr("匯出追問表，帶去下次訪談"))
-
-        self.btn_see_sol = link_button(tr("查看可能解法"))
-        self.btn_see_sol.clicked.connect(lambda: self.scroll_to("solution"))
-        self.step3, self.lb_step3, self.badge3 = self._step(nc, 3, QWidget(), self.btn_see_sol)
-        self.lb_step3.setText(tr("確認可能解法"))
-        self.lb_step3.setToolTip(tr("AI 推測的實作方向，跟 IT／HRDS 討論之前先看一眼。"))
-        sl0.addWidget(self.next_card)
+        # **沒有「建議下一步」**（2026-10-15 使用者：補齊清單已經很清楚）。
+        # 它列的最嚴重三項、處理進度、匯出追問表，補齊清單都有，而且多一處
+        # 講同一件事只會讓人分不出該看哪一個。
 
         # ======== 2. 補齊清單 Action Checklist ========
         btn = QPushButton(tr("匯出追問表"))
@@ -645,26 +606,6 @@ class AnalysisTab(QWidget):
         self._sections.append((key, wrap))
         return wrap, body, sub
 
-    def _step(self, lay, n: int, body: QWidget, action: QWidget):
-        """「建議下一步」的一列：序號｜標題＋內容｜動作。"""
-        w = QWidget()
-        h = QHBoxLayout(w)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(T.S3)
-        badge = NumberBadge(n, T.sp(24))
-        badge.set_state("active")
-        h.addWidget(badge, 0, Qt.AlignTop)
-        col = QVBoxLayout(); col.setSpacing(T.S1)
-        title = QLabel("")
-        title.setWordWrap(True)
-        title.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
-        col.addWidget(title)
-        col.addWidget(body)
-        h.addLayout(col, 1)
-        h.addWidget(action, 0, Qt.AlignTop)
-        lay.addWidget(w)
-        return w, title, badge
-
     # -- 流程導覽 --------------------------------------------------------
     def _build_nav(self) -> QWidget:
         """左側導覽：**跟 URD 分頁的「章節」同一個元件**（`common.NavRail`／
@@ -757,13 +698,7 @@ class AnalysisTab(QWidget):
         else:
             self._paint_nav()
 
-    def _jump_first(self):
-        it = self._first_fix
-        if it is not None and it.section:
-            self.jump_requested.emit(it.section, it.field_key)
-        else:
-            self.scroll_to("checklist")
-
+    # ------------------------------------------------------------------
     # ------------------------------------------------------------------
     def set_document(self, doc: URDDocument, solution=None, docs=None, asked=None):
         """`docs` 是 `Project.docs()`（正典文字），用來算回填追問表每一題的狀態。
@@ -789,11 +724,6 @@ class AnalysisTab(QWidget):
         self.summary_holder.addWidget(_summary(a.summary or tr("尚無評語。"), 2, wide=True))
 
         self._items = cl.build(doc)
-        ranked = sorted(self._items, key=lambda it: cl.SEV_ORDER[it.severity])
-        self._first_fix = next((it for it in ranked if it.section), None)
-        self._fill_issues(ranked[:TOP_ISSUES])
-        self._solution = solution
-        self._fill_steps(ranked, solution)
         self._render_list()
         self._clear(self.qa_holder)
         self._fill_answered(doc)
@@ -836,11 +766,6 @@ class AnalysisTab(QWidget):
         self.lb_progress.setText(tr("已處理 %d / %d") % (n_done, len(its)))
         self.prog_bar.set_value(n_done, len(its))
         self.prog_bar.setVisible(bool(its))
-        if hasattr(self, "lb_handled"):
-            try:
-                self.lb_handled.setText(tr("已處理 %d / %d") % (n_done, len(its)))
-            except RuntimeError:
-                pass
         a = self.doc.analysis if self.doc is not None else None
         for key, _t, _d in QUALITY_SUBSCORES:
             v = a.subscores.get(key, 0) if a is not None else 0
@@ -862,52 +787,7 @@ class AnalysisTab(QWidget):
         if stale:
             self._list_timer.start()
         self._refresh_chips()
-        open_high = any(i.severity == cl.SEV_HIGH and not self.is_done(i) for i in its)
-        self.badge1.set_state("active" if open_high or (its and n_done < len(its)) else "done")
         self._paint_nav()
-
-    def _fill_steps(self, ranked, solution):
-        n_high = sum(1 for s in ranked if s.severity == cl.SEV_HIGH)
-        if n_high:
-            self.lb_step1.setText(tr("補齊 %d 項 High") % n_high)
-        elif ranked:
-            self.lb_step1.setText(tr("補齊 %d 項") % len(ranked))
-        else:
-            self.lb_step1.setText(tr("沒有需要補的項目"))
-        self.badge1.set_state("done" if not ranked else "active")
-        self._clear(self.sev_row)
-        self.lb_handled = label("", "Faint")
-        self.lb_handled.setToolTip(tr("修正 URD 的項目在那一欄改過或標為已確認時自動算處理過；"
-                                      "其他項目自己勾"))
-        self.sev_row.addWidget(self.lb_handled)
-        self.sev_row.addStretch(1)
-        self.btn_fix_first.setText(
-            tr("從第一個 High 開始") if n_high else tr("從第一項開始"))
-        self.btn_fix_first.setVisible(bool(ranked))
-        n_ask = sum(1 for i in ranked if i.is_ask)
-        self.lb_step2_sub.setText(tr("問 Stakeholders %d 題") % n_ask)
-        self.step3.setVisible(solution is not None)
-
-    def _fill_issues(self, top):
-        """最嚴重的幾項，一行一項，右邊是「前往 ○○」。"""
-        self._clear(self.issues_holder)
-        self.issues_wrap.setVisible(bool(top))
-        for it in top:
-            row = QWidget()
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 0, 0, 0)
-            h.setSpacing(T.S2)
-            h.addWidget(Pill.severity(it.severity), 0, Qt.AlignTop)
-            t = QLabel(self._item_texts(it)["title"])
-            t.setWordWrap(True)
-            t.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
-            h.addWidget(t, 1)
-            where = self._where(it)
-            if where:
-                b = link_button(tr("前往 %s") % where)
-                b.clicked.connect(lambda _c=False, x=it: self._jump_item(x))
-                h.addWidget(b, 0, Qt.AlignTop)
-            self.issues_holder.addWidget(row)
 
     # -- 可能解法 --------------------------------------------------------
     def _fill_solution(self, sp):
@@ -1323,8 +1203,6 @@ class AnalysisTab(QWidget):
         self._items = cl.build(self.doc)
         self.asked_changed.emit()
         self._list_timer.start()
-        ranked = sorted(self._items, key=lambda x: cl.SEV_ORDER[x.severity])
-        self._fill_steps(ranked, getattr(self, "_solution", None))
         self.refresh_progress()
         toast(self, tr("已改成「問 Stakeholders」") if new == ACTION_ASK
               else tr("已改成「修正 URD」"))

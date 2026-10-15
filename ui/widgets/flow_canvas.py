@@ -395,8 +395,8 @@ class FlowView(QGraphicsView):
         self._interactive = interactive
         self.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         self.setFrameShape(QGraphicsView.NoFrame)
-        self.setStyleSheet("background:%s; border:1px solid %s; border-radius:%dpx;"
-                           % (T.BG, T.DIVIDER, T.R_INPUT))
+        self.setStyleSheet(T.with_tip("background:%s; border:1px solid %s; border-radius:%dpx;"
+                           % (T.BG, T.DIVIDER, T.R_INPUT)))
         if not interactive:
             self.setInteractive(False)
             self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)

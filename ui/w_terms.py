@@ -74,8 +74,8 @@ class TermRow(QFrame):
             q = QLabel("%s　%s" % (cand.line_ref, cand.quote))
             q.setWordWrap(True)
             q.setStyleSheet(
-                "background:%s; color:%s; font-size:%dpx; padding:%dpx;"
-                "border-radius:%dpx;" % (T.SURFACE_ALT, T.TEXT_2, T.FS_SM, T.S2, T.R_INPUT))
+                T.with_tip("background:%s; color:%s; font-size:%dpx; padding:%dpx;"
+                "border-radius:%dpx;" % (T.SURFACE_ALT, T.TEXT_2, T.FS_SM, T.S2, T.R_INPUT)))
             col.addWidget(q)
 
         lay.addLayout(col, 1)
@@ -106,7 +106,7 @@ class TermsDialog(QDialog):
         area = QScrollArea()
         area.setWidgetResizable(True)
         holder = QWidget()
-        holder.setStyleSheet("background:transparent;")
+        holder.setStyleSheet(T.with_tip("background:transparent;"))
         vl = QVBoxLayout(holder)
         vl.setContentsMargins(0, 0, T.S2, 0)
         vl.setSpacing(T.S2)

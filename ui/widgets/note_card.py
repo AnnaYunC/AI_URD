@@ -46,8 +46,8 @@ class NoteCard(QFrame):
         head.addWidget(label(tr("補充說明（人工）"), "Overline"))
         head.addStretch(1)
         self.stamp = QLabel(self._stamp_text())
-        self.stamp.setStyleSheet("font-size:%dpx; color:%s; background:transparent;"
-                                 % (T.FS_XS, T.TEXT_3))
+        self.stamp.setStyleSheet(T.with_tip("font-size:%dpx; color:%s; background:transparent;"
+                                 % (T.FS_XS, T.TEXT_3)))
         head.addWidget(self.stamp)
         self.lay.addLayout(head)
 
@@ -59,8 +59,8 @@ class NoteCard(QFrame):
         self.title_view = QLabel(note.title)
         self.title_view.setWordWrap(True)
         self.title_view.setStyleSheet(
-            "font-size:%dpx; font-weight:600; color:%s; background:transparent;"
-            % (T.FS_MD, T.TEXT))
+            T.with_tip("font-size:%dpx; font-weight:600; color:%s; background:transparent;"
+            % (T.FS_MD, T.TEXT)))
         self.title_view.setVisible(bool((note.title or "").strip()))
         self.lay.addWidget(self.title_view)
 
@@ -154,7 +154,7 @@ class NotesSection(QWidget):
         super().__init__(parent)
         self.doc = doc
         self.target = target
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(T.with_tip("background: transparent;"))
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(0, T.S2, 0, 0)
         self.lay.setSpacing(T.S2)
@@ -183,7 +183,7 @@ class NotesSection(QWidget):
         row.addWidget(btn)
         row.addStretch(1)
         holder = QWidget()
-        holder.setStyleSheet("background: transparent;")
+        holder.setStyleSheet(T.with_tip("background: transparent;"))
         holder.setLayout(row)
         self.lay.addWidget(holder)
 

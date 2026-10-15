@@ -204,7 +204,7 @@ class ProcessingPage(QWidget):
         self.view = QStackedWidget()
         # QStackedWidget 也是 QWidget，會吃到全域的 QWidget{background:bg}，
         # 在白色卡片裡會顯示成一塊灰底。
-        self.view.setStyleSheet("background: transparent;")
+        self.view.setStyleSheet(T.with_tip("background: transparent;"))
 
         self.narrative = QPlainTextEdit()
         self.narrative.setReadOnly(True)

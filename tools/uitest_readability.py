@@ -438,8 +438,10 @@ def control_inline_titles() -> list:
     return bad
 
 
-def _tip_contrast(wd, text):
+def _tip_contrast(wd, text, with_bg=False):
     """把 wd 的 tooltip 真的畫出來：字與底的明度最大差距。畫不出來回 None。
+    `with_bg`：改回傳 (差距, 底色明度) —— 黑底白字的對比很高，只量差距會放過它
+    （2026-10-15 使用者回報黑底提示框，這一條當時是綠的）。
 
     **提示框只會為畫在螢幕上、而且是作用中的視窗出現**（WA_DontShowOnScreen
     的視窗叫 showText 什麼都不會發生），所以呼叫端要先把視窗放到螢幕上。"""
@@ -459,10 +461,40 @@ def _tip_contrast(wd, text):
               for x in range(0, img.width(), 2) for y in range(0, img.height(), 2))
     QToolTip.hideText()
     QTest.qWait(20)
-    return far
+    return (far, bg) if with_bg else far
 
 
 TIP_MIN_CONTRAST = 120     # 明度差（0–255）。深底深字實測只有 5
+# 提示框的底色明度下限。設計是淺色（白底，跟 ⓘ 的小視窗一樣）；祖先的樣式表
+# 把它套成透明時畫出來是 0（黑）。
+TIP_MIN_BG = 200
+
+
+def tip_bg_control() -> list:
+    """負向控制（同一個行程）：舊寫法 —— 容器上不帶選擇器的
+    `background: transparent;` —— 裡面的提示框必須量得出是深色底。"""
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QLabel as _QL, QVBoxLayout as _QV, QWidget as _QW
+    box = _QW()
+    box.setStyleSheet("background: transparent;")
+    lay = _QV(box)
+    probe = _QL("Background")
+    lay.addWidget(probe)
+    box.show()
+    res = None
+    for _ in range(5):
+        box.raise_()
+        box.activateWindow()
+        QTest.qWait(200)
+        res = _tip_contrast(probe, "說明說明", with_bg=True)
+        if res is not None:
+            break
+    box.close()
+    if res is None:
+        return [("負向控制", "舊寫法的提示框沒有畫出來，量不到", "")]
+    if res[1] >= TIP_MIN_BG:
+        return [("負向控制", "舊寫法（透明容器）的黑底提示框沒有被抓到", "底色明度 %d" % res[1])]
+    return []
 
 
 def tip_control() -> int:
@@ -531,17 +563,23 @@ def audit_tooltips(win) -> list:
                 if not tip or not wd.isVisible():
                     continue
                 n += 1
-                c = _tip_contrast(wd, tip)
-                if c is None:
+                res = _tip_contrast(wd, tip, with_bg=True)
+                if res is None:
                     continue
+                c, bgl = res
                 measured += 1
                 if c < TIP_MIN_CONTRAST:
                     bad.append((name, "tooltip 的字看不見",
                                 "%s 對比 %d（%s）" % (wd.metaObject().className(), c,
                                                     wd.styleSheet()[:40])))
+                elif bgl < TIP_MIN_BG:
+                    bad.append((name, "tooltip 是深色底（應該是淺色）",
+                                "%s 底色明度 %d（%s）" % (wd.metaObject().className(), bgl,
+                                                      wd.styleSheet()[:40])))
     # **量到 0 個就是失敗**：提示框一個都沒畫出來時，上面那個迴圈會安靜地全部跳過。
     if measured < max(1, n // 2):
         bad.append(("tooltip", "提示框沒有畫出來，量不到東西", "%d / %d" % (measured, n)))
+    bad += tip_bg_control()
     out = subprocess.run([sys.executable, os.path.abspath(__file__), "--tip-control"],
                          capture_output=True, text=True, encoding="utf-8", errors="replace",
                          timeout=60)

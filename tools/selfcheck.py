@@ -1162,7 +1162,7 @@ CHECKS = [
     ("ui/widgets/common.py", "big.setWeight(QFont.Light)", "分數大數字用細字重"),
     # --- 2026-10-14：使用者回報的一輪調整 ---
     ("ui/theme.py", "def card_qss", "閱讀欄裡的卡片白底不會被「透明」蓋掉"),
-    ("ui/widgets/common.py", "+ T.card_qss())", "閱讀欄再宣告卡片規則"),
+    ("ui/widgets/common.py", "+ T.card_qss() + T.tooltip_qss())", "閱讀欄再宣告卡片規則與提示框"),
     ("ui/tab_intake.py", "QWidget#IntakeGrid { background: transparent; }", "Intake 格線的透明帶選擇器"),
     ("ui/tab_analysis.py", "rail = NavRail(tr(\"章節\"))", "AI Analysis 的導覽列與 URD 章節同一個元件"),
     ("ui/tab_analysis.py", "\"Action Checklist\"", "步驟有英文標題"),
@@ -1172,7 +1172,8 @@ CHECKS = [
     # --- 2026-10-14：說明文字收成 ⓘ；Export 交接註記 ---
     ("ui/widgets/common.py", "class InfoDot(QWidget)", "說明收成 ⓘ"),
     ("ui/widgets/common.py", "pop = QFrame(anchor.window(), Qt.Popup)", "ⓘ 點一下開自己的小視窗（掛在視窗底下，不繼承標題的粗體）"),
-    ("ui/theme.py", "QToolTip { background: %(surface)s; color: %(text)s;", "提示框是淺色（深色底會被 widget 的深色字蓋成看不見）"),
+    ("ui/theme.py", "QToolTip { background: %(s)s; color: %(t)s;", "提示框是淺色（深色底會被 widget 的深色字蓋成看不見）"),
+    ("ui/theme.py", "def with_tip(decls: str)", "裸宣告的樣式表帶上提示框的樣子（不然提示框黑底）"),
     ("ui/widgets/common.py", "QToolTip.showText(QCursor.pos(), self._text)", "ⓘ 的 hover 提示不帶 widget（不繼承標題樣式）"),
     ("ui/widgets/common.py", "QLabel#StatusPill {", "Pill 的樣式帶選擇器，不外洩到自己的 tooltip"),
     ("tools/uitest_readability.py", "def audit_tooltips", "有工具在守每一個 tooltip 的對比，含負向控制"),
@@ -1233,7 +1234,7 @@ CHECKS = [
     ("tools/uitest_intake.py", "def test_provenance", "有工具在守 Intake 的來源標示"),
     ("core/schema.py", "    remedy: str = \"\"", "改善建議有「建議補充」"),
     ("ai/prompts/p4_review.md", "`remedy`：", "P4 提示詞要求影響與建議補充"),
-    ("ui/tab_analysis.py", "def _fill_issues", "分析頁頂端有主要問題＋跳轉"),
+    ("tools/uitest_analysis.py", "not hasattr(tab, \"next_card\")", "建議下一步維持拿掉（補齊清單已經講了）"),
     ("ui/tab_analysis.py", "def _fill_answered", "回填追問表的已回答數是本地數的"),
     ("ui/tab_analysis.py", "self.lb_qid = QLabel(it.qid)", "問 Stakeholders 的每一項標出與追問表相同的 Q-ID"),
     ("tools/uitest_analysis.py", "def test_screen_equals_export", "有工具在守分析頁可以行動"),
@@ -1299,7 +1300,7 @@ CHECKS = [
     ("ui/widgets/common.py", "class Expandable(QWidget)", "長文字先給摘要、可展開"),
     ("ui/widgets/common.py", "self._on_clamp(self.short.clamped)", "建構子裡的截斷狀態也補讀"),
     ("ui/widgets/common.py", "if self.shrink and not self.clamped:", "放得下的短文字不留空白"),
-    ("ui/tab_analysis.py", "def _fill_steps", "總覽有建議下一步"),
+    ("ui/tab_analysis.py", "def _jump_item", "補齊清單每一項可以跳到 URD"),
     ("ui/tab_analysis.py", "class _CheckRow", "補齊清單是 checklist"),
     ("ui/tab_analysis.py", "self._list_timer.timeout.connect(self._render_list)", "勾選與改類型之後延到下一輪再重建清單（鐵則 14）"),
     ("ui/tab_analysis.py", "reading_column(T.ANALYSIS_MAX)", "工作台整頁寬度上限"),
@@ -1822,6 +1823,50 @@ def _contract_no_qss_line_height():
     return out
 
 
+def _contract_tooltip_safe_qss():
+    """會套到提示框上、而且設了 background 的樣式表，必須同時宣告提示框的樣子。
+
+    Qt 把持有 tooltip 的 widget **連同祖先**的樣式表套到提示框上，而且一律蓋過
+    全域 QSS。不帶選擇器的 `background: transparent;`（或 `* { background… }`）
+    會把提示框畫成黑底（2026-10-15 使用者回報；工作台 214 個 tooltip 全黑）。
+    裸宣告一律走 `theme.with_tip()`；`* { }` 的樣式表要接 `theme.tooltip_qss()`。
+    """
+    import ast
+    out = []
+    for base, _dirs, files in os.walk(os.path.join(ROOT, "ui")):
+        for name in sorted(files):
+            if not name.endswith(".py"):
+                continue
+            rel = os.path.relpath(os.path.join(base, name), ROOT).replace("\\", "/")
+            src = _read(rel)
+            try:
+                tree = ast.parse(src)
+            except SyntaxError as e:
+                out.append("%s 解析失敗：%s" % (rel, e))
+                continue
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "setStyleSheet" and node.args):
+                    continue
+                a = node.args[0]
+                lit = None
+                if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                    lit = a.value
+                elif (isinstance(a, ast.BinOp) and isinstance(a.op, ast.Mod)
+                      and isinstance(a.left, ast.Constant) and isinstance(a.left.value, str)):
+                    lit = a.left.value
+                if lit is not None and "{" not in lit and "background" in lit:
+                    out.append("%s:%d 不帶選擇器的 background 直接傳給 setStyleSheet，"
+                               "提示框會變黑底 —— 改用 T.with_tip()" % (rel, node.lineno))
+                    continue
+                seg = ast.get_source_segment(src, node) or ""
+                if "* {" in seg and "background" in seg and "tooltip_qss" not in seg \
+                        and "with_tip" not in seg:
+                    out.append("%s:%d `* { background… }` 沒有接 T.tooltip_qss()，"
+                               "提示框會變黑底" % (rel, node.lineno))
+    return out
+
+
 def _contrast_ratio(a: str, b: str) -> float:
     """WCAG 2.x 相對亮度對比。"""
     def lum(h):
@@ -2007,6 +2052,7 @@ CONTRACTS = [
     ("畫面字串不得含 Markdown", _contract_no_markdown_in_ui),
     ("tooltip 字典不得含 Markdown", _contract_no_markdown_in_tooltips),
     ("行距不得寫進 QSS", _contract_no_qss_line_height),
+    ("提示框不得被樣式表套成黑底", _contract_tooltip_safe_qss),
     ("設計 token 對比度（WCAG AA）", _contract_contrast),
     ("介面字串不得在模組層級翻譯", _contract_no_module_level_tr),
     ("品質評分 key 對照", _contract_quality_keys),

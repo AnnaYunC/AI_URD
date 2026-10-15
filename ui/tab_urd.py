@@ -506,9 +506,9 @@ class FieldCard(QFrame):
         lb.setWordWrap(False)
         lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lb.setStyleSheet(
-            "background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
+            T.with_tip("background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
             "font-family:%s; font-size:%dpx; color:%s;"
-            % (T.SURFACE_ALT, T.DIVIDER, T.R_INPUT, T.S3, T.FONT_MONO, T.FS_SM, T.TEXT_2))
+            % (T.SURFACE_ALT, T.DIVIDER, T.R_INPUT, T.S3, T.FONT_MONO, T.FS_SM, T.TEXT_2)))
         return lb
 
     def _list_widget(self) -> QWidget:
@@ -521,7 +521,7 @@ class FieldCard(QFrame):
                 lambda: self._set_value([l.strip() for l in ed.toPlainText().splitlines() if l.strip()]))
             self._editor = ed
             return ed
-        w = QWidget(); w.setStyleSheet("background:transparent;")
+        w = QWidget(); w.setStyleSheet(T.with_tip("background:transparent;"))
         # 項目間距 S1 不是 S2：內文已經有 1.65 的行距，單行項目再加 8px，
         # 一份清單就會看起來像好幾段各自獨立的文字。
         l = QVBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(T.S1)
@@ -656,7 +656,7 @@ class FieldCard(QFrame):
         那顆按鈕一起 `setParent(None)`，等於在按鈕自己的 clicked 處理途中
         把它銷毀（鐵則 14 那一類，這個專案已經為它當機過四次）。
         """
-        wrap = QWidget(); wrap.setStyleSheet("background:transparent;")
+        wrap = QWidget(); wrap.setStyleSheet(T.with_tip("background:transparent;"))
         wl = QVBoxLayout(wrap)
         wl.setContentsMargins(0, 0, 0, 0)
         wl.setSpacing(T.S2)
@@ -1240,7 +1240,7 @@ class RequirementTable(QFrame):
     def _req_cell(self, req: Requirement) -> QWidget:
         # 改為實例方法才能查補充則數。靜態方法看不到 self.doc，
         # 而使用者需要在清單上就看出哪幾條有人工補充，不必逐張點開。
-        w = QWidget(); w.setStyleSheet("background:transparent;")
+        w = QWidget(); w.setStyleSheet(T.with_tip("background:transparent;"))
         l = QVBoxLayout(w)
         l.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
         l.setSpacing(2)
@@ -1252,12 +1252,12 @@ class RequirementTable(QFrame):
         # 的話量到的行高與畫出來的不一致，最後一行又會被裁掉（§8 踩過的雷）。
         t = ClampedLabel(req.item, lines=self.TITLE_LINES)
         t.setFont(self._cell_font(T.FS_MD, bold=True))
-        t.setStyleSheet("font-size:%dpx; font-weight:600; color:%s; background:transparent;"
-                        % (T.FS_MD, T.TEXT))
+        t.setStyleSheet(T.with_tip("font-size:%dpx; font-weight:600; color:%s; background:transparent;"
+                        % (T.FS_MD, T.TEXT)))
         d = ClampedLabel(req.description, lines=self.DESC_LINES)
         d.setFont(self._cell_font(T.FS_SM))
-        d.setStyleSheet("font-size:%dpx; color:%s; background:transparent;"
-                        % (T.FS_SM, T.TEXT_2))
+        d.setStyleSheet(T.with_tip("font-size:%dpx; color:%s; background:transparent;"
+                        % (T.FS_SM, T.TEXT_2)))
         l.addWidget(t); l.addWidget(d)
         cnt = self.doc.note_count("req:%s" % req.id)
         if cnt:
@@ -1266,7 +1266,7 @@ class RequirementTable(QFrame):
 
     @staticmethod
     def _wrap(w: QWidget) -> QWidget:
-        holder = QWidget(); holder.setStyleSheet("background:transparent;")
+        holder = QWidget(); holder.setStyleSheet(T.with_tip("background:transparent;"))
         w.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         l = QHBoxLayout(holder)
         l.setContentsMargins(T.S2, 0, T.S2, 0)
@@ -1462,7 +1462,7 @@ class RequirementDetailCard(QFrame):
         真的被點到時（理論上不會，因為已停用）也不會索引越界。
         """
         n = len(self.req_ids)
-        w = QWidget(); w.setStyleSheet("background:transparent;")
+        w = QWidget(); w.setStyleSheet(T.with_tip("background:transparent;"))
         row = QHBoxLayout(w)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(T.S2)
@@ -1534,10 +1534,10 @@ class RequirementDetailCard(QFrame):
                 mm = QLabel(req.flow_mermaid)
                 mm.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 mm.setStyleSheet(
-                    "background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
+                    T.with_tip("background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
                     "font-family:%s; font-size:%dpx; color:%s;"
                     % (T.SURFACE_ALT, T.DIVIDER, T.R_INPUT, T.S3,
-                       T.FONT_MONO, T.FS_SM, T.TEXT_2))
+                       T.FONT_MONO, T.FS_SM, T.TEXT_2)))
                 lay.addWidget(mm)
         else:
             e = QLabel(tr("這條需求還沒有流程圖"))
@@ -1550,7 +1550,7 @@ class RequirementDetailCard(QFrame):
         btn_flow.clicked.connect(self._edit_flow)
         row.addWidget(btn_flow)
         row.addStretch(1)
-        holder = QWidget(); holder.setStyleSheet("background:transparent;")
+        holder = QWidget(); holder.setStyleSheet(T.with_tip("background:transparent;"))
         holder.setLayout(row)
         lay.addWidget(holder)
 
@@ -1723,7 +1723,7 @@ class RequirementDetailCard(QFrame):
         # 每個區塊包一層容器：**群組內緊（S1）、群組間鬆（外層的 S3）**。
         # 直接把每一列加進卡片的主 layout 的話，項目之間會拿到 S3=12 再加上
         # 1.65 行距 —— 單行項目的視覺間隔變成字級的 2.8 倍，清單就散掉了。
-        box = QWidget(); box.setStyleSheet("background:transparent;")
+        box = QWidget(); box.setStyleSheet(T.with_tip("background:transparent;"))
         bl = QVBoxLayout(box)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(T.S1)
@@ -1773,7 +1773,7 @@ class EvidencePanel(QWidget):
         lay.addWidget(self.hint)
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
-        self.holder = QWidget(); self.holder.setStyleSheet("background:transparent;")
+        self.holder = QWidget(); self.holder.setStyleSheet(T.with_tip("background:transparent;"))
         self.vl = QVBoxLayout(self.holder)
         self.vl.setContentsMargins(0, 0, 0, 0)
         self.vl.setSpacing(T.S3)
@@ -1817,7 +1817,7 @@ class EvidencePanel(QWidget):
         btn.clicked.connect(self._show_bad)
         row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(btn); row.addStretch(1)
-        holder = QWidget(); holder.setStyleSheet("background:transparent;")
+        holder = QWidget(); holder.setStyleSheet(T.with_tip("background:transparent;"))
         holder.setLayout(row)
         l.addWidget(holder)
         return w
@@ -1844,7 +1844,7 @@ class EvidencePanel(QWidget):
         cap.setWordWrap(True)
         cap.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_SM, T.TEXT_2))
         lay.addWidget(cap)
-        body = QWidget(); body.setStyleSheet("background:transparent;")
+        body = QWidget(); body.setStyleSheet(T.with_tip("background:transparent;"))
         bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(T.S3)
         for ev in bad:
             head = QLabel(tr("AI 標註 %s") % (ev.line_ref or tr("某一行")))
@@ -1864,8 +1864,8 @@ class EvidencePanel(QWidget):
                 orig = QLabel(); orig.setWordWrap(True); orig.setTextFormat(Qt.RichText)
                 orig.setText(rich_body(real, size=T.FS_SM, color=T.TEXT_2))
                 orig.setTextInteractionFlags(Qt.TextSelectableByMouse)
-                orig.setStyleSheet("background:%s; border-radius:%dpx; padding:%dpx;"
-                                   % (T.SURFACE_ALT, T.R_INPUT, T.S2))
+                orig.setStyleSheet(T.with_tip("background:%s; border-radius:%dpx; padding:%dpx;"
+                                   % (T.SURFACE_ALT, T.R_INPUT, T.S2)))
                 bl.addWidget(orig)
             bl.addWidget(hline())
         bl.addStretch(1)
@@ -2267,7 +2267,7 @@ class URDTab(QWidget):
         row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(T.S3)
         row.addLayout(head, 1)
         row.addWidget(self._pager(spec), 0, Qt.AlignTop)
-        hw = QWidget(); hw.setStyleSheet("background:transparent;"); hw.setLayout(row)
+        hw = QWidget(); hw.setStyleSheet(T.with_tip("background:transparent;")); hw.setLayout(row)
         narrow.addWidget(hw)
 
         if spec.kind == "requirement_list":
@@ -2326,7 +2326,7 @@ class URDTab(QWidget):
         視窗窄到紙本身不足行寬上限時，內容欄跟著縮、兩者重合。
         """
         holder, col, lay = reading_column(self.read_cap(), margin=0, spacing=T.S3)
-        holder.setStyleSheet("background:transparent;")
+        holder.setStyleSheet(T.with_tip("background:transparent;"))
         # 留一個參照給驗收工具：行寬上限要量的是這一層，不是那張紙。
         self.narrow = col
         self.editor_lay.addWidget(holder)
@@ -2341,7 +2341,7 @@ class URDTab(QWidget):
         它也不釘在上方 —— 釘住就變成新的 chrome，那正是這一輪要省掉的。
         """
         idx = next((i for i, s in enumerate(SECTIONS) if s.key == spec.key), 0)
-        w = QWidget(); w.setStyleSheet("background:transparent;")
+        w = QWidget(); w.setStyleSheet(T.with_tip("background:transparent;"))
         l = QHBoxLayout(w)
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(T.S2)

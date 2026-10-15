@@ -79,7 +79,7 @@ class StateTag(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet("background: transparent;")
+        self.setStyleSheet(T.with_tip("background: transparent;"))
         self._lay = QHBoxLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
         self._pill = None
@@ -372,7 +372,7 @@ class IntakeTab(QWidget):
         下層卡片只有三分之一寬，那裡一律一欄 —— QCheckBox 不換行也不截斷。"""
         out = {}
         row = QWidget()
-        row.setStyleSheet("background: transparent;")
+        row.setStyleSheet(T.with_tip("background: transparent;"))
         g = QGridLayout(row)
         g.setContentsMargins(0, 0, 0, 0)
         g.setHorizontalSpacing(T.S4)

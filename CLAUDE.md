@@ -136,6 +136,9 @@ Qt 估的，放得下也會提早換行、ⓘ 浮在旁邊（2026-10-15 使用�
 `common.NavRail`／`RailRow`（URD 與 AI Analysis 共用）。
 AI Analysis 的**補齊清單與匯出的追問表是同一份資料**（`core/checklist.build()`），
 不要在畫面或匯出端各自組題目 —— Q-ID 會對不上，而那不會拋錯。
+**設了 background 的樣式表不准裸寫**：裸宣告與 `* { }` 會往下傳到每一個子孫的提示框，
+透明的提示框畫出來是黑的（2026-10-15，214 個全中）。裸宣告走 `T.with_tip()`，`* { }` 接
+`T.tooltip_qss()`；selfcheck 契約與 `uitest_readability` 第 7 項（量底色）守著。
 **有 tooltip 的元件，樣式表一律帶選擇器**：Qt 會把持有者自己的樣式表套到提示框上
 （widget 層級永遠贏過全域 QSS），不帶選擇器的 `color:` 會跑進提示框
 （2026-10-15 實測 27 處深底深字，`uitest_readability` 第 7 項守著）。
