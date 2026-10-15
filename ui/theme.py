@@ -749,8 +749,14 @@ QCheckBox::indicator:checked:disabled { background: %(text_dis)s; border-color: 
 QProgressBar { background: %(divider)s; border: none; border-radius: 3px; height: 6px;
     text-align: center; color: transparent; }
 QProgressBar::chunk { background: %(primary)s; border-radius: 3px; }
-QToolTip { background: #202124; color: #FFFFFF; border: none; padding: 6px 9px;
-    border-radius: 4px; font-size: %(fs_sm)dpx; }
+/* 提示框是**淺色**，跟 ⓘ 點開的小視窗（`common.show_info_popup`）同一個樣子
+   （2026-10-15 使用者回報 URD 的 ⓘ「字不是白的、看不清楚」）。
+   根因：Qt 把**持有 tooltip 的那個 widget 自己的樣式表**套到提示框上，而 widget
+   層級的樣式永遠贏過這裡。URD 的標題寫了不帶選擇器的 `color:` 深色 —— 深色字
+   疊上舊版的深色底（#202124）就看不見，實測 27 處。淺色底才是穩的：會被帶過來
+   的字色本來就是設計給淺色表面讀的。`uitest_readability` 的 tooltip 對比檢查守著。 */
+QToolTip { background: %(surface)s; color: %(text)s; border: 1px solid %(border)s;
+    padding: 6px 9px; border-radius: %(r_input)dpx; font-size: %(fs_sm)dpx; }
 QSplitter::handle { background: %(border)s; }
 QSplitter::handle:horizontal { width: 1px; }
 """ % dict(

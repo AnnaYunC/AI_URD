@@ -49,6 +49,12 @@ offscreen plugin 在多數機器上一個字型都沒有，QFontMetrics 會全�
    Intake 的「效益指標 Benefit (KPI)」明明放得下也被折成兩行，ⓘ 浮在盒子
    外面。現在 ⓘ 是標題的一部分（`common.InlineInfo`），這一條掃 Intake、
    URD 每一節、AI Analysis 上所有帶 ⓘ 的標題。
+
+7. **每一個 tooltip 的字都看得見。**（2026-10-15 使用者回報 URD 的 ⓘ「字不是白的」）
+   Qt 把持有 tooltip 的 widget **自己的樣式表**套到提示框上，而 widget 層級永遠
+   贏過全域 QSS。標題寫了不帶選擇器的深色 `color:`，疊上舊版深色提示框就看不見
+   —— 實測 27 處，全域那條「白字」的規則一處都救不回來。這一條走過工作台每一頁、
+   每一個有 tooltip 的元件，真的把提示框畫出來取樣對比。
 """
 
 import os
@@ -432,6 +438,114 @@ def control_inline_titles() -> list:
     return bad
 
 
+def _tip_contrast(wd, text):
+    """把 wd 的 tooltip 真的畫出來：字與底的明度最大差距。畫不出來回 None。
+
+    **提示框只會為畫在螢幕上、而且是作用中的視窗出現**（WA_DontShowOnScreen
+    的視窗叫 showText 什麼都不會發生），所以呼叫端要先把視窗放到螢幕上。"""
+    from PyQt5.QtCore import QPoint
+    from PyQt5.QtGui import QColor
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QToolTip
+    QToolTip.showText(wd.mapToGlobal(QPoint(2, 2)), text, wd)
+    QTest.qWait(60)
+    tips = [x for x in QApplication.allWidgets()
+            if x.metaObject().className() == "QTipLabel" and x.isVisible()]
+    if not tips:
+        return None
+    img = tips[0].grab().toImage()
+    bg = QColor(img.pixel(1, img.height() // 2)).lightness()
+    far = max(abs(QColor(img.pixel(x, y)).lightness() - bg)
+              for x in range(0, img.width(), 2) for y in range(0, img.height(), 2))
+    QToolTip.hideText()
+    QTest.qWait(20)
+    return far
+
+
+TIP_MIN_CONTRAST = 120     # 明度差（0–255）。深底深字實測只有 5
+
+
+def tip_control() -> int:
+    """負向控制（在**另一個行程**裡跑）：用舊版的深色提示框，URD 標題那種
+    「不帶選擇器的深色 color:」必須量得出看不見。印出對比值。
+
+    要另開行程，是因為提示框建立之後換全域 QSS 不會回頭套到它身上。"""
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QLabel as _QL
+    app = QApplication(sys.argv[:1])
+    app.setStyle("Fusion")
+    app.setPalette(T.palette())
+    # 把全域 QSS 裡的 QToolTip 那一條換回舊版（在後面再接一條的寫法 Qt 不一定採用）。
+    import re as _re
+    old_qss = _re.sub(r"QToolTip \{[^}]*\}",
+                      "QToolTip { background: #202124; color: #FFFFFF; border: none;"
+                      " padding: 6px 9px; }", T.qss())
+    assert old_qss != T.qss(), "找不到 QToolTip 那一條，負向控制換不回舊版"
+    app.setStyleSheet(old_qss)
+    app.setFont(T.app_font())
+    probe = _QL("Background")
+    probe.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
+    probe.show()
+    probe.raise_()
+    probe.activateWindow()
+    QTest.qWait(150)
+    c = _tip_contrast(probe, "說明說明")
+    print("TIP_CONTROL", c)
+    return 0
+
+
+def audit_tooltips(win) -> list:
+    """第 7 條：工作台每一頁、每一個有 tooltip 的元件，提示框的字都看得見。"""
+    import subprocess
+    from PyQt5.QtTest import QTest
+    from PyQt5.QtWidgets import QWidget
+    # 提示框只為螢幕上的作用中視窗出現 —— 這一條要把視窗真的放上螢幕。
+    win.setAttribute(Qt.WA_DontShowOnScreen, False)
+    win.hide()
+    win.show()
+    win.raise_()
+    win.activateWindow()
+    QTest.qWait(200)
+    bad, n, measured = [], 0, 0
+    pages = [("Intake", getattr(win, "tab_intake", None)), ("URD", win.tab_urd),
+             ("Analysis", win.tab_analysis), ("Export", win.tab_export)]
+    for name, tab in pages:
+        if tab is None or win.tabs.indexOf(tab) < 0:
+            continue
+        win.tabs.setCurrentWidget(tab)
+        for _ in range(3):
+            QApplication.processEvents()
+        keys = FIELD_SECTIONS if tab is win.tab_urd else [None]
+        for k in keys:
+            if k:
+                win.tab_urd.outline.select(k)
+                QApplication.processEvents()
+            for wd in tab.findChildren(QWidget):
+                tip = wd.toolTip()
+                if not tip or not wd.isVisible():
+                    continue
+                n += 1
+                c = _tip_contrast(wd, tip)
+                if c is None:
+                    continue
+                measured += 1
+                if c < TIP_MIN_CONTRAST:
+                    bad.append((name, "tooltip 的字看不見",
+                                "%s 對比 %d（%s）" % (wd.metaObject().className(), c,
+                                                    wd.styleSheet()[:40])))
+    # **量到 0 個就是失敗**：提示框一個都沒畫出來時，上面那個迴圈會安靜地全部跳過。
+    if measured < max(1, n // 2):
+        bad.append(("tooltip", "提示框沒有畫出來，量不到東西", "%d / %d" % (measured, n)))
+    out = subprocess.run([sys.executable, os.path.abspath(__file__), "--tip-control"],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         timeout=60)
+    line = [l for l in out.stdout.splitlines() if l.startswith("TIP_CONTROL")]
+    c = line[-1].split()[-1] if line else "None"
+    if c == "None" or int(c) >= TIP_MIN_CONTRAST:
+        bad.append(("負向控制", "舊版深色提示框沒有被抓到", "對比 %s" % c))
+    return bad
+
+
 def run_pipeline(win):
     """同步跑完 Mock pipeline，回傳 Project 或 None。"""
     worker = PipelineWorker(
@@ -535,6 +649,9 @@ def sweep(app, scale: float, width: int, height: int) -> list:
     win.tab_urd.summary.btn_ev.setChecked(True)
     QApplication.processEvents()
     bad += audit_clicks(win)
+    # tooltip 的顏色跟縮放無關，量一次就好（走一遍要幾秒）。
+    if scale == T.SCALE_STEPS[0]:
+        bad += audit_tooltips(win)
 
     win.close()
     win.deleteLater()
@@ -628,6 +745,8 @@ def audit_popup():
 
 
 def main() -> int:
+    if "--tip-control" in sys.argv:
+        return tip_control()
     width, height = 1920, 1080
     if "--width" in sys.argv:
         width = int(sys.argv[sys.argv.index("--width") + 1])

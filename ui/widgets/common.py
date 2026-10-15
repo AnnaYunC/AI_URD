@@ -412,9 +412,13 @@ class Pill(QLabel):
         f.setBold(bold)
         self.setFont(f)
         # font-size 必須同時寫進 QSS：全域 QWidget 的 font-size 會蓋掉 setFont()。
+        # **帶選擇器**：不帶的話這些宣告也會套到這顆膠囊的 tooltip 上（Qt 把持有者
+        # 的樣式表交給提示框），提示框變成淡靛底、圓角膠囊、粗體 —— 2026-10-15 的
+        # tooltip 對比檢查抓到。`QLabel { }` 也不行：提示框本身就是 QLabel。
+        self.setObjectName("StatusPill")
         self.setStyleSheet(
-            "background:%s; color:%s; border-radius:%dpx; padding:2px 10px;"
-            "font-size:%dpx; font-weight:%d;"
+            "QLabel#StatusPill { background:%s; color:%s; border-radius:%dpx; padding:2px 10px;"
+            "font-size:%dpx; font-weight:%d; }"
             % (bg, fg, T.R_PILL, T.FS_SM, 700 if bold else 500))
         # QLabel 的 sizeHint 不會計入 QSS 的 padding，放進 table cellWidget 會被裁頭尾，
         # 因此明確算一次寬高。
@@ -822,21 +826,35 @@ def show_info_popup(anchor: QWidget, text: str, pos=None):
         return None
     pop = getattr(anchor, "_info_popup", None)
     if pop is None:
-        pop = QFrame(anchor, Qt.Popup)
+        # **掛在視窗底下，不掛在 anchor 底下**：anchor 常是一個寫了不帶選擇器
+        # 樣式（粗體、20px）的標題，子元件會繼承它 —— 小視窗的字就跟著變粗、
+        # 變大，跟 hover 的提示框長得不一樣（2026-10-15 回報）。
+        pop = QFrame(anchor.window(), Qt.Popup)
         pop.setObjectName("InfoPop")
         pop.setStyleSheet(
             "QFrame#InfoPop { background:%s; border:1px solid %s; border-radius:%dpx; }"
             "QFrame#InfoPop QLabel { background: transparent; border: none; color:%s;"
-            " font-size:%dpx; }" % (T.SURFACE, T.BORDER, T.R_INPUT, T.TEXT, T.FS_SM))
+            " font-size:%dpx; font-weight:400; }" % (T.SURFACE, T.BORDER, T.R_INPUT, T.TEXT, T.FS_SM))
         pl = QVBoxLayout(pop)
         pl.setContentsMargins(T.S3, T.S2 + 2, T.S3, T.S2 + 2)
         lb = QLabel()
         lb.setWordWrap(True)
-        lb.setMaximumWidth(T.sp(380))
+        # 字型也寫進 QFont：寬度是拿 fontMetrics 算的，QSS 要等 polish 才生效。
+        f = lb.font()
+        f.setPixelSize(T.FS_SM)
+        f.setBold(False)
+        lb.setFont(f)
         pl.addWidget(lb)
         pop._lb = lb
         anchor._info_popup = pop
-    pop._lb.setText(text)
+    # 寬度自己算：可換行 QLabel 的寬度是 Qt 估的，短短一句也會被折成兩行
+    # （「…現在的處／境是什麼？」）。最長的一行有多寬就給多寬，上限 380。
+    lb = pop._lb
+    fm = lb.fontMetrics()
+    longest = max((fm.horizontalAdvance(x) for x in str(text).splitlines() or [""]), default=0)
+    lb.setFixedWidth(min(longest + 4, T.sp(380)))
+    lb.setText(text)
+    lb.setFixedHeight(lb.heightForWidth(lb.width()))
     pop.adjustSize()
     if pos is None:
         pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
@@ -1008,7 +1026,9 @@ class InlineInfo(QObject):
             self._hover = on
             self._render()
         if on and self._text:
-            QToolTip.showText(QCursor.pos(), self._text, self.lb)
+            # **不傳 widget**：傳了的話 Qt 會把標題自己的樣式（20px 粗體、深色字）
+            # 套到提示框上，ⓘ 的說明就跟別處長得不一樣（2026-10-15 回報）。
+            QToolTip.showText(QCursor.pos(), self._text)
         else:
             QToolTip.hideText()
 

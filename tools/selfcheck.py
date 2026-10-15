@@ -1174,7 +1174,11 @@ CHECKS = [
     ("tools/uitest_editing.py", "def test_card_surface", "有工具取樣卡片的白底"),
     # --- 2026-10-14：說明文字收成 ⓘ；Export 交接註記 ---
     ("ui/widgets/common.py", "class InfoDot(QWidget)", "說明收成 ⓘ"),
-    ("ui/widgets/common.py", "pop = QFrame(anchor, Qt.Popup)", "ⓘ 點一下開自己的小視窗，不靠 QToolTip"),
+    ("ui/widgets/common.py", "pop = QFrame(anchor.window(), Qt.Popup)", "ⓘ 點一下開自己的小視窗（掛在視窗底下，不繼承標題的粗體）"),
+    ("ui/theme.py", "QToolTip { background: %(surface)s; color: %(text)s;", "提示框是淺色（深色底會被 widget 的深色字蓋成看不見）"),
+    ("ui/widgets/common.py", "QToolTip.showText(QCursor.pos(), self._text)", "ⓘ 的 hover 提示不帶 widget（不繼承標題樣式）"),
+    ("ui/widgets/common.py", "QLabel#StatusPill {", "Pill 的樣式帶選擇器，不外洩到自己的 tooltip"),
+    ("tools/uitest_readability.py", "def audit_tooltips", "有工具在守每一個 tooltip 的對比，含負向控制"),
     ("ui/tab_urd.py", "InlineInfo(t, tr(self.spec.hint) if self.spec.hint else \"\")", "URD 欄位說明是標題最後一個字後面的 ⓘ"),
     ("ui/tab_intake.py", "InlineInfo(t, hint)", "Intake 卡片說明是標題最後一個字後面的 ⓘ"),
     ("ui/w_export.py", "h.setVisible(md.isChecked())", "沒勾 MD 時交接註記選項不出現（不是變灰）"),
