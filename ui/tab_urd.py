@@ -41,7 +41,7 @@ from core.schema import (SECTIONS, Evidence, Field, FieldSpec, Requirement,
                          resolve_source)
 from . import theme as T
 from .widgets.flow_canvas import FlowView
-from .widgets.common import (toast, InfoDot, with_info, ClampedLabel, ClickableFrame, CountBadge, EmptyState, Pill,
+from .widgets.common import (toast, InfoDot, InlineInfo, NavRail, RailRow, with_info, ClampedLabel, ClickableFrame, CountBadge, EmptyState, Pill,
                              ProgressDot,
                              card, edit_box, hline, label, body_text,
                              forward_text_clicks,
@@ -233,61 +233,31 @@ class SummaryBar(QWidget):
 # ==========================================================================
 # Outline
 # ==========================================================================
-class OutlineRow(ClickableFrame):
+class OutlineRow(RailRow):
+    """URD 的一個章節。形狀在 `common.RailRow`（AI Analysis 用同一個）。"""
+
     def __init__(self, idx: int, spec: SectionSpec, parent=None):
-        super().__init__(parent)
-        self.setObjectName("OutlineRow")
-        self.setCursor(Qt.PointingHandCursor)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(T.S3, T.S2 + 2, T.S3, T.S2 + 2)
-        lay.setSpacing(T.S3)
-        self.num = QLabel(str(idx + 1))
-        self.num.setFixedWidth(T.sp(12))
-        self.num.setStyleSheet("color:%s; font-size:%dpx; background:transparent;"
-                               % (T.TEXT_3, T.FS_XS))
-        self.dot = ProgressDot(T.sp(14))
-        self.text = QLabel(spec.title)
-        self.text.setWordWrap(True)
-        lay.addWidget(self.num, 0, Qt.AlignTop)
-        lay.addWidget(self.dot, 0, Qt.AlignTop)
-        lay.addWidget(self.text, 1)
-        self.set_active(False)
-
-    def set_active(self, on: bool):
-        self.setStyleSheet(
-            "QFrame#OutlineRow { background:%s; border:none; border-radius:%dpx; }"
-            "QFrame#OutlineRow QLabel { background: transparent; border: none; }"
-            % (T.PRIMARY_SOFT if on else "transparent", T.R_INPUT))
-        self.text.setStyleSheet(
-            "font-size:%dpx; color:%s; font-weight:%d; background:transparent;"
-            % (T.FS_MD, T.PRIMARY if on else T.TEXT, 600 if on else 400))
+        super().__init__(idx, spec.title, parent=parent)
 
 
-class OutlineRail(QWidget):
+class OutlineRail(NavRail):
     section_selected = pyqtSignal(str)
 
     def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("Rail")
-        self.setFixedWidth(T.sp(250))
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(T.S3, T.S4, T.S3, T.S4)
-        lay.setSpacing(T.S1)
         # **標題與按鈕必須是同一個詞。** 舊版標題寫 OUTLINE、按鈕寫
         # 「隱藏章節」，使用者要自己在腦中把兩者連起來才知道那顆按鈕
         # 管的是這一欄（2026-09-02 回報「對不上、不直覺」）。
         # 這兩個標題是我們自己的 UI 標籤，不是 URD 內容 ——
         # URD 的章節名要維持英文（公司 template），這裡不必。
-        head = label(tr("章節"), "Overline")
-        head.setContentsMargins(T.S3, 0, 0, T.S2)
-        lay.addWidget(head)
+        super().__init__(tr("章節"), parent)
+        lay = self.lay
         self.rows: List[OutlineRow] = []
         for i, spec in enumerate(SECTIONS):
             row = OutlineRow(i, spec)
             row.clicked.connect(lambda k=spec.key: self.select(k))
             self.rows.append(row)
             lay.addWidget(row)
-        lay.addStretch(1)
+        self.finish()
         self._current = SECTIONS[0].key
         self.rows[0].set_active(True)
 
@@ -435,14 +405,15 @@ class FieldCard(QFrame):
         # 出現水平捲軸（§6.9 明文禁止的那一種）。標題是內容不是 chrome，
         # 換行不是截斷（同 `RequirementDetailCard` 的處理）。
         t.setWordWrap(True)
-        row.addWidget(t)
-        if self.spec.hint:
-            # 欄位說明收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
-            # 它是**寫給操作者的指引**，不是文件內容，所以跟著介面語系走。
-            row.addWidget(InfoDot(tr(self.spec.hint)), 0, Qt.AlignVCenter)
+        # 欄位說明是標題**最後一個字後面**的 ⓘ（`InlineInfo`）。它是寫給
+        # 操作者的指引，不是文件內容，所以跟著介面語系走。標題吃掉 pill 以外
+        # 的整段寬度，放不下才換行 —— 舊版標題與 ⓘ 是兩個並排的元件，
+        # 「Purpose / Business Objective」被提早折成兩行、ⓘ 浮在旁邊
+        # （2026-10-15 使用者回報）。
+        InlineInfo(t, tr(self.spec.hint) if self.spec.hint else "")
+        row.addWidget(t, 1)
         if self.spec.optional:
-            row.addWidget(Pill.plain("Optional"))
-        row.addStretch(1)
+            row.addWidget(Pill.plain("Optional"), 0, Qt.AlignTop)
         self.pill_src = Pill.source(self.fld.source)
         row.addWidget(self.pill_src)
         # **「人改過」要在標題列就看得到**，不能只寫在 footer 的狀態文字裡
@@ -1793,8 +1764,8 @@ class EvidencePanel(QWidget):
         # **還沒選欄位時用空狀態，不是一行灰字**（2026-10-14 SaaS 對照審查）。
         # 一行灰字讀起來像「還在載入」；空狀態講清楚這裡為什麼是空的、要做
         # 什麼它才會有東西。選了欄位之後就再也不需要它，`show_evidence()` 收起。
-        self.empty = EmptyState(tr("點一個欄位看佐證"),
-                                tr("這裡會列出它對應的逐字稿原文，點引文可以跳到 Transcript。"))
+        self.empty = EmptyState(tr("點一個欄位看佐證"), info=tr(
+            "這裡會列出它對應的逐字稿原文，點引文可以跳到 Transcript。"))
         lay.addWidget(self.empty)
         self.hint = label("", "Faint")
         self.hint.setWordWrap(True)

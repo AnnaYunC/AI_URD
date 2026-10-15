@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 
-from PyQt5.QtCore import (QEvent, QObject, QPointF, QRectF, QSize, Qt,
+from PyQt5.QtCore import (QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt,
                           pyqtSignal)
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
@@ -570,40 +570,16 @@ class MiniBar(QWidget):
         lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(4)
         row = QHBoxLayout(); row.setContentsMargins(0, 0, 0, 0)
         self.lb = label(title, "Label")
-        # 說明圖示：滑鼠移上去才出現，不佔畫面也不製造噪音。
-        # 四個子項的名字都是抽象名詞（Specificity / Quantification…），
-        # 使用者看得到分數卻不知道那一項在評什麼（2026-09-02 回報）。
-        # **這顆 ⓘ 是按鈕，不是只有 tooltip 的裝飾。**
-        #
-        # 2026-09-04 使用者連續回報兩次「小 icon 沒有跳出說明文字」。
-        # 第一次我把熱區從 12x19 放大到 20x20 並加上 WhatsThisCursor ——
-        # 結果第二次的回報是「hover 只出現一個問號」：那個問號正是我加的
-        # 游標，而說明文字**還是沒有出現**。
-        #
-        # 根因不是熱區，是**只靠 hover**：tooltip 要不要彈、彈多久、
-        # 在遠端桌面/VDI 上會不會被吃掉，都不是我們控制得了的；而它在
-        # 截圖裡也不存在，使用者截圖回報時我們也看不到。
-        # 這個專案本來就有一條原則寫在 `set_help()` 的 docstring 裡：
-        # 「一個點了沒反應的 ⓘ 比沒有更糟」——所以正解是讓它**真的可以點**，
-        # 點了把說明就地展開（`help_box`），不依賴任何 hover 行為。
-        # tooltip 保留（hover 有效的人多一條路），游標改成 PointingHandCursor
-        # ——那才是「這裡可以點」的標準訊號，問號游標反而在誤導。
-        self.info = QPushButton("ⓘ")
-        self.info.setVisible(False)
-        self.info.setFlat(True)
-        self.info.setCursor(Qt.PointingHandCursor)
-        self.info.setFixedSize(T.sp(20), T.sp(20))
-        self.info.setStyleSheet(
-            "QPushButton { border:none; background:transparent; padding:0px;"
-            " color:%s; font-size:%dpx; }"
-            "QPushButton:hover { color:%s; }" % (T.TEXT_3, T.FS_MD, T.PRIMARY))
-        self.info.clicked.connect(self._toggle_help)
+        # 說明 ⓘ：**跟 Intake／URD 同一個元件**（行內、點一下開小視窗）。
+        # 2026-09-04 使用者回報兩次「hover 不出現說明」（遠端桌面），所以點擊是
+        # 保證會出現的那條路；2026-10-15 使用者要求這四顆也要跟別處一樣是
+        # popup —— 舊版是字型字元「ⓘ」的按鈕、點了把說明就地攤開，同一個圖示
+        # 在這一頁跟別頁的行為不一樣。
+        self.info = InlineInfo(self.lb)
         self.val = label("0", "Label")
         self.val.setAlignment(Qt.AlignRight)
-        row.addWidget(self.lb)
-        row.addWidget(self.info)
-        row.addStretch(1)
-        row.addWidget(self.val)
+        row.addWidget(self.lb, 1)
+        row.addWidget(self.val, 0, Qt.AlignTop)
         lay.addLayout(row)
         self.bar = _Bar()
         lay.addWidget(self.bar)
@@ -617,15 +593,7 @@ class MiniBar(QWidget):
             d = label(desc, "Faint")
             d.setWordWrap(True)
             lay.addWidget(d)
-        # 點 ⓘ 之後就地展開的完整說明。預設收起：四個子項的說明各有
-        # 三四行，全部攤開會把評分卡片撐成一面牆，那不是「一眼看完分數」
-        # 該有的樣子。wordWrap 一定要開——不開的話 QLabel 的最小寬度就是
-        # 整段文字的寬度，會把整張卡片撐爆（§6.9 踩過）。
         self._help = ""
-        self.help_box = label("", "Faint")
-        self.help_box.setWordWrap(True)
-        self.help_box.setVisible(False)
-        lay.addWidget(self.help_box)
         # 獨立一行而不是接在 desc 後面：接在後面的話字級一大就會超出欄寬，
         # 而 QLabel 被壓縮時是**靜默**裁掉尾巴的（§8）。
         self.meta = label("", "Faint")
@@ -640,41 +608,19 @@ class MiniBar(QWidget):
         self.bar.set_value(v)
 
     def set_help(self, text: str):
-        """設定說明。空字串就不顯示圖示 —— 一個點了沒反應的 ⓘ 比沒有更糟。
-
-        tooltip 仍然掛在圖示／標題／橫條三個地方（hover 有效的人多一條
-        路），但**可靠的那條路是點擊**：見 `_toggle_help()`。
-        """
+        """設定說明。空字串就不顯示圖示 —— 一個點了沒反應的 ⓘ 比沒有更糟。"""
         text = (text or "").strip()
         self._help = text
-        self.info.setVisible(bool(text))
-        self.info.setToolTip(
-            tr("點一下看這一項在評什麼") if text else "")
-        for w in (self.lb, self.bar):
-            w.setToolTip(text)
-        if not text:
-            self.help_box.setVisible(False)
+        self.info.setText(text)
+        self.bar.setToolTip(text)
 
     def _toggle_help(self):
-        """點 ⓘ 就地展開/收起說明。
-
-        不用對話框：使用者要的是「這一項在評什麼」，跟旁邊的分數是同一
-        個上下文，跳一個視窗出來反而要他自己記著分數是多少。
-        """
-        if not self._help:
-            return
-        # **`isHidden()` 不是 `isVisible()`。** 後者會被祖先影響：只要
-        # AI Analysis 不是當前分頁，整條鏈都回報「看不見」，於是切換狀態
-        # 永遠算成「現在是收起的」，點兩次都只會展開。§6.4 為了側欄收合
-        # 踩過一模一樣的坑。
-        show = self.help_box.isHidden()
-        self.help_box.setText(self._help if show else "")
-        self.help_box.setVisible(show)
+        """點 ⓘ：開說明小視窗（`show_info_popup`），不是就地攤開。"""
+        if self._help:
+            self.info.show_popup()
 
     def help_visible(self) -> bool:
-        """說明有沒有展開。同上：問的是這個 widget 自己的狀態，
-        不是「現在畫面上看不看得到」。"""
-        return not self.help_box.isHidden()
+        return self.info.popup_visible()
 
     def set_meta(self, text: str):
         self.meta.setText(text or "")
@@ -831,15 +777,95 @@ def paint_status(p, w: float, h: float, kind: str, color: str = ""):
         p.drawText(rect, Qt.AlignCenter, glyph)
 
 
-class InfoDot(QWidget):
-    """說明文字收成一個小 ⓘ（2026-10-14 使用者：「使用者除了讀 URD 還要讀工具
-    的手冊，有點累」）。**滑鼠移上去看得到，點一下也看得到** —— 2026-09-04
-    使用者回報過兩次「hover 才出現的說明沒有跳出來」（遠端桌面／VDI 上 tooltip
-    不可靠），所以點擊是保證會出現的那條路。
+def _paint_info(p: QPainter, w: float, color: str):
+    """ⓘ 的畫法。InfoDot 與行內 ⓘ 共用 —— 同一個語意只能有一種長相。"""
+    p.setRenderHint(QPainter.Antialiasing)
+    c = QColor(color)
+    p.setPen(QPen(c, max(1.2, w * 0.08)))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QRectF(1.0, 1.0, w - 2.0, w - 2.0))
+    p.setPen(Qt.NoPen)
+    p.setBrush(c)
+    p.drawEllipse(QPointF(w / 2.0, w * 0.31), w * 0.07, w * 0.07)
+    p.drawRoundedRect(QRectF(w * 0.44, w * 0.43, w * 0.12, w * 0.32), w * 0.05, w * 0.05)
 
-    只收「怎麼用這個工具」的說明。**警語、結論、狀態不收進來**（「AI 推測」、
-    「訪談中沒有談到」、已問幾題）—— 那些是內容本身，藏起來就等於沒講。
-    圖示是畫的，不是字型字元（CLAUDE.md 第六條）。
+
+_INFO_URI = {}
+
+
+def _info_uri(color: str, size: int) -> str:
+    """ⓘ 畫成 PNG 的 data URI，給 rich text 的 `<img>` 用。畫兩倍大再縮回來，
+    高 DPI 螢幕上才不會糊。QTextDocument 吃 data URI（§7.1 匯出那條已驗過）。"""
+    key = (color, size)
+    if key not in _INFO_URI:
+        from PyQt5.QtCore import QBuffer, QByteArray, QIODevice
+        from PyQt5.QtGui import QPixmap
+        pm = QPixmap(size * 2, size * 2)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        _paint_info(p, float(size * 2), color)
+        p.end()
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QIODevice.WriteOnly)
+        pm.save(buf, "PNG")
+        _INFO_URI[key] = "data:image/png;base64," + bytes(ba.toBase64()).decode("ascii")
+    return _INFO_URI[key]
+
+
+def show_info_popup(anchor: QWidget, text: str, pos=None):
+    """點 ⓘ 開的小視窗。**自己畫的 `Qt.Popup`，不是 QToolTip**：使用者那台的
+    tooltip 本身就不可靠（2026-09-04 回報兩次，遠端桌面）—— 用
+    `QToolTip.showText()` 的話，hover 不出現的環境裡點了一樣不會出現。
+    點外面就自己關。每個 anchor 共用一個視窗。"""
+    if not text:
+        return None
+    pop = getattr(anchor, "_info_popup", None)
+    if pop is None:
+        pop = QFrame(anchor, Qt.Popup)
+        pop.setObjectName("InfoPop")
+        pop.setStyleSheet(
+            "QFrame#InfoPop { background:%s; border:1px solid %s; border-radius:%dpx; }"
+            "QFrame#InfoPop QLabel { background: transparent; border: none; color:%s;"
+            " font-size:%dpx; }" % (T.SURFACE, T.BORDER, T.R_INPUT, T.TEXT, T.FS_SM))
+        pl = QVBoxLayout(pop)
+        pl.setContentsMargins(T.S3, T.S2 + 2, T.S3, T.S2 + 2)
+        lb = QLabel()
+        lb.setWordWrap(True)
+        lb.setMaximumWidth(T.sp(380))
+        pl.addWidget(lb)
+        pop._lb = lb
+        anchor._info_popup = pop
+    pop._lb.setText(text)
+    pop.adjustSize()
+    if pos is None:
+        pos = anchor.mapToGlobal(anchor.rect().bottomLeft())
+    # 不要超出螢幕右緣與下緣（靠右的 ⓘ 會把視窗推出去）。
+    from PyQt5.QtWidgets import QApplication
+    scr = QApplication.screenAt(pos) or QApplication.primaryScreen()
+    if scr is not None:
+        g = scr.availableGeometry()
+        x = min(pos.x(), g.right() - pop.width() - T.S2)
+        y = pos.y() if pos.y() + pop.height() < g.bottom() else pos.y() - pop.height() - T.S5
+        pos = pos.__class__(max(g.left(), x), y)
+    pop.move(pos)
+    pop.show()
+    return pop
+
+
+def info_popup_visible(anchor: QWidget) -> bool:
+    pop = getattr(anchor, "_info_popup", None)
+    return pop is not None and pop.isVisible()
+
+
+class InfoDot(QWidget):
+    """獨立的 ⓘ。**只給不是文字的東西用**（勾選框、整列控制項）。
+    標題旁邊的說明一律走 `InlineInfo`：ⓘ 要黏在最後一個字後面。
+
+    說明文字收成 ⓘ 的理由（2026-10-14 使用者：「使用者除了讀 URD 還要讀工具
+    的手冊，有點累」）：只收「怎麼用這個工具」的說明。**警語、結論、狀態不收
+    進來**（「AI 推測」、「訪談中沒有談到」）—— 那些是內容本身。
+    滑鼠移上去看得到（tooltip），**點一下一定看得到**（`show_info_popup`）。
     """
 
     def __init__(self, text: str = "", parent=None):
@@ -870,62 +896,226 @@ class InfoDot(QWidget):
         super().leaveEvent(e)
 
     def mouseReleaseEvent(self, e):
-        """點一下：開一個**自己畫的小視窗**，不是 QToolTip。
-
-        使用者那台的 tooltip 本身就不可靠（2026-09-04 回報兩次）—— 用
-        `QToolTip.showText()` 的話，hover 不出現的環境裡點擊一樣不會出現。
-        `Qt.Popup` 是一般的視窗，點外面就自己關。"""
         if self._text:
             self.show_popup()
         super().mouseReleaseEvent(e)
 
     def show_popup(self):
-        if getattr(self, "_popup", None) is None:
-            pop = QFrame(self, Qt.Popup)
-            pop.setObjectName("InfoPop")
-            pop.setStyleSheet(
-                "QFrame#InfoPop { background:%s; border:1px solid %s; border-radius:%dpx; }"
-                "QFrame#InfoPop QLabel { background: transparent; border: none; color:%s;"
-                " font-size:%dpx; }" % (T.SURFACE, T.BORDER, T.R_INPUT, T.TEXT, T.FS_SM))
-            pl = QVBoxLayout(pop)
-            pl.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
-            lb = QLabel()
-            lb.setWordWrap(True)
-            lb.setMaximumWidth(T.sp(360))
-            pl.addWidget(lb)
-            pop._lb = lb
-            self._popup = pop
-        self._popup._lb.setText(self._text)
-        self._popup.adjustSize()
-        self._popup.move(self.mapToGlobal(self.rect().bottomLeft()))
-        self._popup.show()
+        return show_info_popup(self, self._text)
+
+    def popup_visible(self) -> bool:
+        return info_popup_visible(self)
 
     def paintEvent(self, _e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        c = QColor(T.PRIMARY if self._hover else T.TEXT_3)
-        w = float(self.width())
-        p.setPen(QPen(c, max(1.2, w * 0.08)))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(QRectF(1.0, 1.0, w - 2.0, w - 2.0))
-        p.setPen(Qt.NoPen)
-        p.setBrush(c)
-        p.drawEllipse(QPointF(w / 2.0, w * 0.31), w * 0.07, w * 0.07)
-        p.drawRoundedRect(QRectF(w * 0.44, w * 0.43, w * 0.12, w * 0.32), w * 0.05, w * 0.05)
+        _paint_info(p, float(self.width()), T.PRIMARY if self._hover else T.TEXT_3)
         p.end()
 
 
+class InlineInfo(QObject):
+    """把 ⓘ 畫進一個 QLabel **最後一個字的後面**（2026-10-15 使用者回報）。
+
+    舊版是「標題 QLabel ＋ 旁邊一顆 InfoDot」兩個元件並排。標題一換行就壞了：
+    QLabel 的盒子比最後一行寬，ⓘ 擺在盒子外面，看起來浮在半空中
+    （Intake 的「效益指標 Benefit (KPI)」、URD 的「Purpose / Business Objective」）。
+    更糟的是，可換行的 QLabel 在 Qt 裡的 sizeHint 是一個「看起來順眼」的估計寬，
+    放在有 stretch 的列裡，明明放得下也會提早換行。
+
+    業界的做法（Linear、Notion、Material 的 inline info）是讓圖示**是文字的一部分**：
+    rich text 的 `<img>` 跟著最後一個字走，前面一個 `&nbsp;` 讓它不會自己落單到
+    下一行。點擊走 `linkActivated`，所以不需要知道圖示畫在哪裡。
+
+    **對外，那個 QLabel 仍然是一個純文字標籤**：`lb.text()` 回傳標題、
+    `lb.setText()` 改標題（ⓘ 跟著保留）。不這樣做的話 `text()` 拿到的是 HTML，
+    而程式與驗收工具裡到處都在拿標籤文字比對章節名稱 —— 那類比對失敗不拋錯，
+    只會讓一條檢查安靜地找不到東西；而之後有人 `setText()` 一個新標題，
+    ⓘ 就無聲無息地消失。兩個都在 Python 層蓋掉（Qt 內部用的是 C++ 的版本，
+    不受影響）。
+    """
+
+    def __init__(self, lb: QLabel, text: str = "", title: str = None):
+        super().__init__(lb)
+        self.lb = lb
+        self._title = lb.text() if title is None else str(title)
+        self._text = ""
+        self._hover = False
+        lb.setTextFormat(Qt.RichText)
+        lb.setWordWrap(True)
+        lb.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        lb.setOpenExternalLinks(False)
+        lb.linkActivated.connect(self._on_link)
+        lb.linkHovered.connect(self._on_hover)
+        lb._inline_info = self
+        lb.text = self.title
+        lb.setText = self.set_title
+        self.setText(text)
+
+    # -- 給呼叫端 --------------------------------------------------------
+    def title(self) -> str:
+        return self._title
+
+    def set_title(self, t: str):
+        self._title = str(t or "")
+        self._render()
+
+    def text(self) -> str:
+        return self._text
+
+    def setText(self, text: str):
+        self._text = str(text or "")
+        self._render()
+
+    def isHidden(self) -> bool:
+        """沒有說明就沒有 ⓘ（一個點了沒反應的 ⓘ 比沒有更糟）。"""
+        return not self._text
+
+    def show_popup(self, pos=None):
+        if pos is None:
+            pos = self._icon_pos()
+        return show_info_popup(self.lb, self._text, pos)
+
+    def popup_visible(self) -> bool:
+        return info_popup_visible(self.lb)
+
+    # -- 內部 ------------------------------------------------------------
+    def _icon_pos(self):
+        """ⓘ 大概在哪裡：最後一行的尾端。只用來擺小視窗，不必精確。"""
+        from PyQt5.QtGui import QCursor
+        if self.lb.underMouse():
+            return QCursor.pos() + QPoint(0, T.S4)
+        return self.lb.mapToGlobal(self.lb.rect().bottomLeft())
+
+    def _render(self):
+        t = html.escape(self._title)
+        if self._text:
+            sz = T.sp(16)
+            col = T.PRIMARY if self._hover else T.TEXT_3
+            t += ('&nbsp;<a href="urd-info" style="text-decoration:none;">'
+                  '<img src="%s" width="%d" height="%d" style="vertical-align:middle;"></a>'
+                  % (_info_uri(col, sz), sz, sz))
+            self.lb.setToolTip("")
+        QLabel.setText(self.lb, t)
+
+    def _on_link(self, _href):
+        if self._text:
+            self.show_popup()
+
+    def _on_hover(self, href):
+        from PyQt5.QtGui import QCursor
+        from PyQt5.QtWidgets import QToolTip
+        on = bool(href)
+        if on != self._hover:
+            self._hover = on
+            self._render()
+        if on and self._text:
+            QToolTip.showText(QCursor.pos(), self._text, self.lb)
+        else:
+            QToolTip.hideText()
+
+
+def info_of(lb: QLabel):
+    """一個 QLabel 身上的行內 ⓘ（沒有就是 None）。"""
+    return getattr(lb, "_inline_info", None)
+
+
 def with_info(widget: QWidget, text: str) -> QHBoxLayout:
-    """標題＋緊貼在後面的 ⓘ。回傳一列 layout（後面自動補 stretch）。"""
+    """標題＋說明 ⓘ。回傳一列 layout，`row.info` 是那顆 ⓘ。
+
+    標題是 QLabel 時走 `InlineInfo`：ⓘ 黏在最後一個字後面，標題吃滿這一列、
+    放不下才換行（不再被 Qt 的 sizeHint 估計值提早折行）。其他元件（勾選框）
+    才退回並排一顆 `InfoDot`。
+    """
     row = QHBoxLayout()
     row.setContentsMargins(0, 0, 0, 0)
     row.setSpacing(T.S1 + 2)
+    if isinstance(widget, QLabel):
+        row.info = InlineInfo(widget, text)
+        row.addWidget(widget, 1)
+        return row
     row.addWidget(widget)
     dot = InfoDot(text)
     row.addWidget(dot, 0, Qt.AlignVCenter)
     row.addStretch(1)
     row.info = dot
     return row
+
+
+# --------------------------------------------------------------------------
+# 左側導覽列 —— **URD、AI Analysis 共用同一個形狀**（2026-10-15 使用者要求）
+#
+#     章節
+#     1  ◯  Background & Objective        ← 序號（淡）＋ 進度圈 ＋ 標題
+#     2  ◯  Overview
+#
+# 序號是淡灰小字、目前那一列主色淺底＋主色粗體。進度圈是 `ProgressDot`：
+# 空＝還沒開始、琥珀＝做了一部分、綠＝完成。每一頁的「完成」各自定義，
+# 但長相只有一種。
+# --------------------------------------------------------------------------
+class RailRow(ClickableFrame):
+    def __init__(self, idx: int, title: str, sub: str = "", parent=None):
+        super().__init__(parent)
+        self.setObjectName("OutlineRow")
+        self.setCursor(Qt.PointingHandCursor)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(T.S3, T.S2 + 2, T.S3, T.S2 + 2)
+        lay.setSpacing(T.S3)
+        self.num = QLabel(str(idx + 1))
+        self.num.setFixedWidth(T.sp(12))
+        self.num.setStyleSheet("color:%s; font-size:%dpx; background:transparent;"
+                               % (T.TEXT_3, T.FS_XS))
+        self.dot = ProgressDot(T.sp(14))
+        col = QVBoxLayout(); col.setContentsMargins(0, 0, 0, 0); col.setSpacing(0)
+        self.text = QLabel(title)
+        self.text.setWordWrap(True)
+        col.addWidget(self.text)
+        # 第二行（英文名）：只有中英並列的頁面才有。淡、小一階。
+        self.sub = QLabel(sub)
+        self.sub.setWordWrap(True)
+        self.sub.setStyleSheet("font-size:%dpx; color:%s; background:transparent;"
+                               % (T.FS_XS, T.TEXT_3))
+        self.sub.setVisible(bool(sub))
+        col.addWidget(self.sub)
+        # 序號與圓圈對齊第一行文字的中線，不是整列的中線。
+        lay.addWidget(self.num, 0, Qt.AlignTop)
+        lay.addWidget(self.dot, 0, Qt.AlignTop)
+        lay.addLayout(col, 1)
+        self.active = False
+        self.set_active(False)
+
+    def isChecked(self) -> bool:
+        return self.active
+
+    def set_active(self, on: bool):
+        self.active = bool(on)
+        self.setStyleSheet(
+            "QFrame#OutlineRow { background:%s; border:none; border-radius:%dpx; }"
+            "QFrame#OutlineRow QLabel { background: transparent; border: none; }"
+            % (T.PRIMARY_SOFT if on else "transparent", T.R_INPUT))
+        self.text.setStyleSheet(
+            "font-size:%dpx; color:%s; font-weight:%d; background:transparent;"
+            % (T.FS_MD, T.PRIMARY if on else T.TEXT, 600 if on else 400))
+
+
+class NavRail(QWidget):
+    """左側導覽列的外殼：`Rail` 底色、固定寬、上方一個 Overline 標題。"""
+
+    def __init__(self, heading: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Rail")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFixedWidth(T.sp(250))
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(T.S3, T.S4, T.S3, T.S4)
+        self.lay.setSpacing(T.S1)
+        head = label(heading, "Overline")
+        head.setContentsMargins(T.S3, 0, 0, T.S2)
+        self.lay.addWidget(head)
+
+    def add_row(self, row: RailRow):
+        self.lay.addWidget(row)
+
+    def finish(self):
+        self.lay.addStretch(1)
 
 
 def chevron_qicon(direction: str, color: str = "", size: int = 14):
@@ -1260,7 +1450,9 @@ class EmptyState(QFrame):
     `done`（沒有缺口 —— 好事）與 `question`（還沒有東西 —— 中性）。
     """
 
-    def __init__(self, title: str, desc: str = "", kind: str = "question", parent=None):
+    def __init__(self, title: str, desc: str = "", kind: str = "question", parent=None,
+                 info: str = ""):
+        """`info`：寫給操作者的指引，收成標題後面的 ⓘ（不是一行灰字）。"""
         super().__init__(parent)
         self.setObjectName("EmptyState")
         self.setStyleSheet(
@@ -1275,6 +1467,8 @@ class EmptyState(QFrame):
         self.title = QLabel(title)
         self.title.setWordWrap(True)
         self.title.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;" % (T.TEXT, T.FS_MD))
+        if info:
+            InlineInfo(self.title, info)
         col.addWidget(self.title)
         self.desc = QLabel(desc)
         self.desc.setWordWrap(True)

@@ -19,8 +19,11 @@
 * 長文字一律**先給摘要**（`common.Expandable`）：原因、影響、評語、解法都是
   兩行加「展開」。**題目本身不截斷** —— 那是要拿去問人的那一句。
 * 修正卡片的主要動作「跳至欄位」是外框按鈕，「複製建議」是文字按鈕。
-* 追問清單是 checklist：每一題「未問／已問」，「標記已問」是手動的。
-  **「已回答／已放入 URD」不是手動的**，只從回填的追問表本地算（2026-10-14
+* 追問清單是**一份參考清單**，不是 checklist（2026-10-15 使用者：「就提供一個
+  list 給 user 參考，不需要未問／已問」）。題號與匯出的追問表同一套
+  （`render.outline_questions()` 的 Q-ID），會議裡講「Q-03」兩邊對得起來。
+  手動的「已問」拿掉了：真正的進度是回填的追問表，那是本地算的、不會跟手動
+  勾選打架（一件事兩份真相）。**「已回答／已放入 URD」仍然不是手動的**，只從回填的追問表本地算（2026-10-14
   使用者選擇，不做第二份真相），而且它們掛在**回填的那一份表的題目上**，
   不是這一輪的題目上 —— 這一輪的題目是在答案被吸收之後重新產生的，硬把舊
   答案對到新題目上，會讓一題沒人問過的題目顯示「已回答」。
@@ -51,20 +54,19 @@ from core import i18n
 from core.i18n import tr
 from PyQt5.QtCore import QPoint, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter
-from PyQt5.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStyle,
+from PyQt5.QtWidgets import (QApplication, QFrame, QGridLayout,
+                             QHBoxLayout, QLabel, QPushButton, QScrollArea,
                              QVBoxLayout, QWidget)
 
 from core.schema import (FIELD_SPEC_BY_KEY, LOCAL_SUBSCORES, QUALITY_SUBSCORES,
                          SECTION_BY_KEY, SECTIONS, ST_CONFIRMED, ST_EDITED, StrategyItem,
                          URDDocument)
-from export.render import outline_gaps
+from export.render import outline_questions
 from . import theme as T
-from .widgets.common import (InfoDot, with_info,
-                             ClampedLabel, ClickableFrame, EmptyState, Expandable, MiniBar,
+from .widgets.common import (InlineInfo, NavRail, RailRow,
+                             ClampedLabel, EmptyState, Expandable, MiniBar,
                              NumberBadge, Pill, ScoreRing, StatusIcon, card, hline, body_text,
-                             label, link_button, number_qicon, reading_column, spacer,
-                             status_qicon, toast)
+                             label, link_button, reading_column, spacer, toast)
 
 # 「優先處理的缺口」最多列幾則。三則是一眼看得完的量；全部列出來就變成第 2 節
 # 的重複，使用者分不出兩區的差別。
@@ -81,6 +83,14 @@ def nav_items():
             ("fixes", tr("優先修正"), "Priority Fixes"),
             ("questions", tr("追問清單"), "Follow-up Questions"),
             ("solution", tr("可能解法"), "Possible Solutions"))
+
+
+def bilingual(zh: str, en: str) -> str:
+    """中文介面：「審查總覽 Review Overview」；其他語系：只有英文。
+    與 Intake 的欄名（`tab_intake._title`）同一個寫法。"""
+    if not i18n.current().startswith("zh") or not zh:
+        return en
+    return "%s %s" % (zh, en)
 
 
 def _subscore_zh(key: str) -> str:
@@ -283,110 +293,87 @@ class _Bar(QWidget):
         p.end()
 
 
-class _AspectChart(QFrame):
-    """追問清單的總覽圖：整體已問幾題，以及每個面向各幾題、問了幾題。
+class _AspectIndex(QFrame):
+    """追問清單最上面一列：每個面向幾題，點一下捲到那一組。
 
-    **這張圖回答的是「下一場會議要花時間在哪裡」**（2026-10-14 使用者問：
-    這一段字太多看不到重點）。一眼看得出哪個面向的題目最多、哪個還沒開始問；
-    點一列就捲到那一組。數字全是本地數的。
+    以前這裡是「已問 N / M」的進度圖 —— 已問拿掉之後，它剩下的價值是
+    **目錄**：一眼看出下一場會議要花時間在哪個面向，點了直接過去。
+    數字全是本地數的。
     """
 
     def __init__(self, on_jump, parent=None):
         super().__init__(parent)
-        self.setObjectName("AspChart")
-        self.setStyleSheet(
-            "QFrame#AspChart { background:%s; border:1px solid %s; border-radius:%dpx; }"
-            "QFrame#AspChart QLabel { background: transparent; border: none; }"
-            % (T.SURFACE, T.BORDER, T.R_CARD))
+        self.setObjectName("AspIndex")
+        self.setStyleSheet("QFrame#AspIndex { background: transparent; border: none; }")
         self._on_jump = on_jump
-        self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
+        self._lay = QHBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
         self._lay.setSpacing(T.S2)
-        top = QHBoxLayout(); top.setSpacing(T.S3)
         self.lb_total = QLabel("")
         self.lb_total.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
-                                    % (T.FS_MD, T.TEXT))
-        top.addWidget(self.lb_total)
-        self.bar_total = _Bar()
-        top.addWidget(self.bar_total, 1, Qt.AlignVCenter)
-        self._lay.addLayout(top)
-        self._grid = QGridLayout()
-        self._grid.setHorizontalSpacing(T.S3)
-        self._grid.setVerticalSpacing(T.S1)
-        self._grid.setColumnStretch(1, 1)
-        self._lay.addLayout(self._grid)
-        self._rows = {}
+                                    % (T.FS_SM, T.TEXT))
+        self._chips = []
 
     def set_data(self, groups):
-        """groups：[(aspect_key, 名稱, 已問, 總數)]。"""
-        while self._grid.count():
-            it = self._grid.takeAt(0)
+        """groups：[(aspect_key, 名稱, 題數)]。"""
+        while self._lay.count():
+            it = self._lay.takeAt(0)
             if it.widget():
                 it.widget().setParent(None)
-        self._rows = {}
-        for i, (key, name, done, total) in enumerate(groups):
-            nm = ClickableFrame()
-            nl = QHBoxLayout(nm); nl.setContentsMargins(0, 0, 0, 0)
-            lb = QLabel(name)
-            lb.setStyleSheet("color:%s; font-size:%dpx;" % (T.PRIMARY, T.FS_SM))
-            nl.addWidget(lb)
-            nm.setCursor(Qt.PointingHandCursor)
-            nm.setToolTip(tr("捲到這一組"))
-            nm.clicked.connect(lambda k=key: self._on_jump(k))
-            bar = _Bar()
-            bar.set_value(done, total)
-            cnt = QLabel("%d / %d" % (done, total))
-            cnt.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
-            self._grid.addWidget(nm, i, 0)
-            self._grid.addWidget(bar, i, 1, Qt.AlignVCenter)
-            self._grid.addWidget(cnt, i, 2, Qt.AlignRight)
-            self._rows[key] = (bar, cnt, total)
-        done = sum(g[2] for g in groups)
-        total = sum(g[3] for g in groups)
-        self.lb_total.setText(tr("已問 %d / %d 題") % (done, total))
-        self.bar_total.set_value(done, total)
+        self._chips = []
+        total = sum(g[2] for g in groups)
+        self.lb_total = QLabel(tr("共 %d 題") % total)
+        self.lb_total.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;"
+                                    % (T.FS_SM, T.TEXT))
+        self._lay.addWidget(self.lb_total)
+        for key, name, n in groups:
+            b = QPushButton("%s %d" % (name, n))
+            b.setObjectName("Pill")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(tr("捲到這一組"))
+            b.clicked.connect(lambda _c=False, k=key: self._on_jump(k))
+            self._lay.addWidget(b)
+            self._chips.append(b)
+        self._lay.addStretch(1)
 
 
 class _QuestionRow(QFrame):
-    """追問清單的一題，**checklist 的形狀**（2026-10-14 第二輪）：
+    """追問清單的一題。**參考清單的形狀**（2026-10-15）：
 
-        [☐]  [未問] [AI 建議]                                   複製
-             題目本身（不截斷，那是要拿去問人的那一句）
-             補進 Requirement Detail · 一行理由（全文在 tooltip）
+        Q-03 [AI 建議]                                              複製
+        題目本身（不截斷，那是要拿去問人的那一句）
+        補進 Requirement Detail · 一行理由（全文在 tooltip）
 
-    勾選框就是「已問」—— 這一次它真的有作用（以前那個預設打勾、按了沒反應
-    的勾選框才是問題，2026-10-14 第一輪拿掉的是它）。狀態 chip 緊貼在題目
-    上方，不放在右邊遠處。**勾的時候就地改這一列，不重建清單**（鐵則 14）。
+    題號就是匯出的追問表上的 Q-ID。沒有勾選框、沒有「未問／已問」。
     """
 
-    def __init__(self, key: str, question: str, meta: str, pills, asked: bool,
-                 on_toggle, on_copy, on_remove=None):
+    def __init__(self, key: str, qid: str, question: str, meta: str, pills,
+                 on_copy, on_remove=None):
         super().__init__()
         self.key = key
+        self.qid = qid
         self.question = question
         self.setObjectName("QRow")
         self.setStyleSheet(
             "QFrame#QRow { background:%s; border:1px solid %s; border-radius:%dpx; }"
-            "QFrame#QRow QLabel, QFrame#QRow QCheckBox { background: transparent; border: none; }"
+            "QFrame#QRow QLabel { background: transparent; border: none; }"
             % (T.SURFACE, T.BORDER, T.R_INPUT))
         l = QHBoxLayout(self)
-        l.setContentsMargins(T.S3, T.S2, T.S3, T.S2)
+        l.setContentsMargins(T.S3, T.S2 + 2, T.S3, T.S2 + 2)
         l.setSpacing(T.S3)
-        self.btn_ask = QCheckBox()
-        self.btn_ask.setToolTip(tr("問過了就勾起來（存在專案檔裡）"))
-        self.btn_ask.setCursor(Qt.PointingHandCursor)
-        self.btn_ask.clicked.connect(lambda _c=False: on_toggle(self))
-        l.addWidget(self.btn_ask, 0, Qt.AlignTop)
         col = QVBoxLayout(); col.setSpacing(2)
-        chips = QHBoxLayout(); chips.setSpacing(T.S1)
-        self.chip_holder = QHBoxLayout(); self.chip_holder.setSpacing(0)
-        chips.addLayout(self.chip_holder)
+        chips = QHBoxLayout(); chips.setSpacing(T.S2)
+        self.lb_qid = QLabel(qid)
+        self.lb_qid.setStyleSheet("color:%s; font-size:%dpx; font-weight:600;"
+                                  % (T.TEXT_2, T.FS_SM))
+        chips.addWidget(self.lb_qid, 0, Qt.AlignVCenter)
         for p in pills:
             chips.addWidget(p)
         chips.addStretch(1)
         col.addLayout(chips)
         self.lb_q = QLabel(question); self.lb_q.setWordWrap(True)
         self.lb_q.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lb_q.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_MD))
         col.addWidget(self.lb_q)
         if meta:
             m = ClampedLabel(meta, 1)
@@ -403,29 +390,13 @@ class _QuestionRow(QFrame):
             acts.addWidget(rm)
         l.addLayout(acts, 0)
         l.setAlignment(acts, Qt.AlignTop)
-        self._chip = None
-        self.set_asked(asked)
-
-    def set_asked(self, asked: bool):
-        self.asked = asked
-        self.btn_ask.blockSignals(True)
-        self.btn_ask.setChecked(asked)
-        self.btn_ask.blockSignals(False)
-        if self._chip is not None:
-            self.chip_holder.removeWidget(self._chip)
-            self._chip.setParent(None)
-        self._chip = (Pill(tr("已問"), T.GREEN, T.GREEN_SOFT) if asked
-                      else Pill(tr("未問"), T.TEXT_2, T.GREY_SOFT, bold=False))
-        self.chip_holder.addWidget(self._chip)
-        # 問過的題目退一階：不再搶眼，但仍然讀得到。
-        self.lb_q.setStyleSheet("color:%s; font-size:%dpx;"
-                                % (T.TEXT_3 if asked else T.TEXT, T.FS_MD))
 
 
 class AnalysisTab(QWidget):
     jump_requested = pyqtSignal(str, str)      # section_key, field_key
     export_strategy = pyqtSignal()
-    # 「已問」的標記變了（工作台把專案標成有未存的變更）。
+    # 追問清單變了（加入／移除補問；工作台把專案標成有未存的變更）。
+    # 名字是歷史包袱：以前也管「已問」的勾選。
     asked_changed = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -434,9 +405,8 @@ class AnalysisTab(QWidget):
         self.docs = {}
         self.bars = {}
         self._sections = []          # [(key, wrap)]，頁內導覽依這個順序
-        self._nav = {}               # key -> QPushButton
+        self._nav = {}               # key -> RailRow
         self._first_fix = None       # 「從第一個問題開始修正」要跳去的建議
-        self._asked: List[str] = []  # 跟 Project.asked 是同一個 list（就地改）
         self._rows: List[_QuestionRow] = []
         self._visited = set()        # 看過的節（閱讀型的步驟靠它算「已完成」）
         self._sug_chips = []         # [(建議, 「已處理」chip)]，URD 一改就重算
@@ -448,7 +418,9 @@ class AnalysisTab(QWidget):
     # ------------------------------------------------------------------
     def _build(self):
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        # **外框跟 URD 分頁一模一樣**（2026-10-15 使用者要求兩頁的導覽一致）：
+        # 一圈 12px 邊距、裡面一張 `Card`，導覽列與捲動區都在那張卡片裡。
+        outer.setContentsMargins(T.S3, T.S3, T.S3, T.S3)
         outer.setSpacing(0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -458,24 +430,21 @@ class AnalysisTab(QWidget):
         self.scroll = scroll
         # 步驟導覽改成左側直排（跟 URD 分頁的「章節」同一個形狀，2026-10-14
         # 使用者建議）：四步一眼看完、狀態一直在視線裡，而且不佔垂直空間。
-        body = QHBoxLayout()
+        frame = QFrame()
+        frame.setObjectName("Card")
+        body = QHBoxLayout(frame)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         body.addWidget(self._build_nav())
-        outer.addLayout(body, 1)
+        outer.addWidget(frame, 1)
         holder, self.column, lay = reading_column(T.ANALYSIS_MAX)
         self._holder = holder
 
-        # ---- 頁首 ----
-        # 頁首導讀收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
-        head_row = with_info(label(tr("AI 審查與修正建議"), "H2"), "")
-        self.lb_intro = head_row.info
-        lay.addLayout(head_row)
-
-        # ======== 1. AI 審查總覽 ========
-        _w, sl0, _sub = self._section(
-            lay, "overview", tr("1. AI 審查總覽"),
-            tr("快速查看目前 URD 草稿的完整度、明確性、KPI 量化程度與 To-Be 流程清楚度。"))
+        # ======== 審查總覽 Review Overview ========
+        # **沒有頁首大標**（2026-10-15）：跟 URD 分頁一樣，畫面從第一節的標題
+        # 開始，序號在左邊的導覽列。導讀是這一節的 ⓘ（`lb_intro`）。
+        titles = {k: bilingual(zh, en) for k, zh, en in nav_items()}
+        _w, sl0, self.lb_intro = self._section(lay, "overview", titles["overview"], "")
 
         # 沒有訪談時的替代卡片
         self.no_iv, nl = card(padding=T.S5, spacing=T.S2)
@@ -506,16 +475,12 @@ class AnalysisTab(QWidget):
             # 「查看評分依據」才展開（2026-10-14 第二輪：分數卡片的字太多）。
             bar = MiniBar(_subscore_name(key))
             bar.set_help(tr(desc) + chr(10) + chr(10) + tr(SUBSCORE_HELP.get(key, desc)))
-            bar.lb.setToolTip(tr(desc))
             self.bars[key] = bar
             grid.addWidget(bar, i // 2, i % 2)
         grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
-        rcol = QVBoxLayout(); rcol.setSpacing(T.S2)
-        rcol.addLayout(grid)
-        self.btn_basis = link_button(tr("查看評分依據"), tr("四項各自在評什麼、怎麼扣分"))
-        self.btn_basis.clicked.connect(self._toggle_basis)
-        rcol.addWidget(self.btn_basis, 0, Qt.AlignLeft)
-        row.addLayout(rcol, 1)
+        # 評分依據在每一項的 ⓘ 裡（點一下開小視窗）。舊版另有一顆「查看評分
+        # 依據」把四段一次攤開 —— ⓘ 改成小視窗之後它就是重複的入口。
+        row.addLayout(grid, 1)
         sl.addLayout(row)
         sl.addWidget(hline())
         sl.addWidget(_caption(tr("AI 結論摘要")))
@@ -568,7 +533,7 @@ class AnalysisTab(QWidget):
 
         # ======== 2. URD 優先修正項目 ========
         _w, sl2, _sub = self._section(
-            lay, "fixes", tr("2. URD 優先修正項目"),
+            lay, "fixes", titles["fixes"],
             tr("以下項目會影響需求可驗收性與後續開發估算，建議先補齊 High / Medium 問題。"),
             narrow=True)
         self.sug_holder = QVBoxLayout()
@@ -582,8 +547,8 @@ class AnalysisTab(QWidget):
         btn.setToolTip(tr("匯出成可以帶去訪談、填完再丟回 Upload 的追問表"))
         btn.clicked.connect(self.export_strategy.emit)
         _w, sl3, self.lb_outline_sub = self._section(
-            lay, "questions", tr("3. 下次訪談追問清單"), "", right=btn, narrow=True)
-        self.chart = _AspectChart(self._jump_group)
+            lay, "questions", titles["questions"], "", right=btn, narrow=True)
+        self.chart = _AspectIndex(self._jump_group)
         sl3.addWidget(self.chart)
         self.outline_holder = QVBoxLayout()
         self.outline_holder.setSpacing(T.S2)
@@ -595,7 +560,7 @@ class AnalysisTab(QWidget):
         tag = Pill(tr("AI 推測"), "#FFFFFF", T.TEXT_2)
         tag.setToolTip(tr("訪談裡沒有人講過，也無法點回逐字稿"))
         self.sol_wrap, sol_lay, _sub = self._section(
-            lay, "solution", tr("4. 可能解法與交付建議"), "", right=tag, narrow=True)
+            lay, "solution", titles["solution"], "", right=tag, narrow=True)
         # **警語放在內容之前，不是之後。** 這一段最大的風險是使用者拿著
         # 「AI 說要用 X」去跟 IT 講，而那件事在他讀完內容的當下就已經形成了。
         note = _framed("SolNote", T.GREY_SOFT, "", T.R_INPUT)
@@ -652,13 +617,10 @@ class AnalysisTab(QWidget):
         v.setSpacing(T.S2)
         head = QHBoxLayout()
         head.setSpacing(T.S2)
-        # 節的說明是標題旁的 ⓘ，不是一行灰字（2026-10-14 使用者：說明文字太多）。
-        sub = InfoDot(subtitle)
+        # 節的說明是標題最後一個字後面的 ⓘ（`InlineInfo`），不是一行灰字。
         tl = _head(title)
-        tl.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
-        head.addWidget(tl)
-        head.addWidget(sub, 0, Qt.AlignVCenter)
-        head.addStretch(1)
+        sub = InlineInfo(tl, subtitle)
+        head.addWidget(tl, 1)
         if right is not None:
             head.addWidget(right, 0, Qt.AlignVCenter)
         v.addLayout(head)
@@ -692,95 +654,54 @@ class AnalysisTab(QWidget):
 
     # -- 流程導覽 --------------------------------------------------------
     def _build_nav(self) -> QWidget:
-        """左側直排的步驟導覽：① 審查總覽 ② 優先修正 ③ 追問清單 ④ 可能解法。
-
-        每一步：狀態圖示（目前＝藍圈序號、已完成＝綠勾、待處理＝灰圈序號）＋
-        中文標題＋英文標題（英文介面只有英文）。跟 URD 分頁的「章節」同一個
-        形狀與底色（`QWidget#Rail`，霧面層）。
-        """
-        rail = QWidget()
-        rail.setObjectName("Rail")
-        rail.setAttribute(Qt.WA_StyledBackground, True)
-        rail.setFixedWidth(T.sp(220))
-        v = QVBoxLayout(rail)
-        v.setContentsMargins(T.S3, T.S4, T.S3, T.S4)
-        v.setSpacing(T.S1)
-        v.addWidget(label(tr("步驟"), "Overline"))
-        v.addWidget(spacer(T.S1))
-        self._nav_group = QButtonGroup(self)
-        self._nav_group.setExclusive(True)
+        """左側導覽：**跟 URD 分頁的「章節」同一個元件**（`common.NavRail`／
+        `RailRow`，2026-10-15 使用者要求）。序號（淡）＋進度圈＋標題，
+        中文介面多一行英文名。目前那一節主色淺底。"""
+        rail = NavRail(tr("章節"))
         zh = i18n.current().startswith("zh")
         for i, (key, text, en) in enumerate(nav_items()):
-            b = QPushButton()
-            b.setObjectName("Step")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setProperty("step", i + 1)
-            b.setMinimumHeight(T.sp(52) if zh else T.sp(40))
-            bl = QHBoxLayout(b)
-            bl.setContentsMargins(T.S2, T.S1, T.S2, T.S1)
-            bl.setSpacing(T.S2)
-            ic = QLabel()
-            ic.setFixedSize(T.sp(20), T.sp(20))
-            bl.addWidget(ic, 0, Qt.AlignVCenter)
-            col = QVBoxLayout(); col.setSpacing(0)
-            t1 = QLabel(text)
-            col.addWidget(t1)
-            t2 = QLabel(en)
-            t2.setVisible(zh)
-            col.addWidget(t2)
-            bl.addLayout(col, 1)
-            for w in (ic, t1, t2):
-                w.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            b._icon_lb, b._t1, b._t2 = ic, t1, t2
-            b.clicked.connect(lambda _c=False, k=key: self.scroll_to(k))
-            self._nav_group.addButton(b)
-            self._nav[key] = b
-            v.addWidget(b)
-        v.addStretch(1)
-        self._nav_group.buttonToggled.connect(self._paint_nav)
-        self._nav["overview"].setChecked(True)
+            row = RailRow(i, text if zh else en, en if zh else "")
+            row.clicked.connect(lambda k=key: self.scroll_to(k))
+            rail.add_row(row)
+            self._nav[key] = row
+        rail.finish()
+        self._nav["overview"].set_active(True)
         self._paint_nav()
         return rail
+
+    def _set_current(self, key: str):
+        for k, row in self._nav.items():
+            row.set_active(k == key)
+        self._paint_nav()
 
     def nav_state(self, key: str) -> str:
         """done / current / todo。
 
-        **「已完成」要是真的做完了，不是捲過去了**：
-        ① 審查總覽、④ 可能解法是閱讀 —— 看過就算；
-        ② 優先修正：每一則建議指到的欄位都改過或確認過（`_handled`）；
-        ③ 追問清單：每一題都勾了已問。
+        **「已完成」要是真的做完了，不是捲過去了**：審查總覽、追問清單、
+        可能解法是閱讀 —— 看過就算；優先修正：每一則建議指到的欄位都改過或
+        確認過（`_handled`）。
         """
         if key in self._nav and self._nav[key].isChecked():
             return "current"
-        if key in ("overview", "solution"):
-            return "done" if key in self._visited else "todo"
         if key == "fixes":
             ranked = self._ranked
             return "done" if ranked and all(self._handled(s) for s in ranked) else "todo"
-        if key == "questions":
-            return "done" if self._rows and all(r.asked for r in self._rows) else "todo"
-        return "todo"
+        return "done" if key in self._visited else "todo"
+
+    def nav_ratio(self, key: str) -> float:
+        """導覽列進度圈的比例。優先修正是「處理了幾則」，其他是看過沒有。"""
+        if key == "fixes":
+            ranked = self._ranked
+            if not ranked:
+                return 1.0 if key in self._visited else 0.0
+            return sum(1 for s in ranked if self._handled(s)) / float(len(ranked))
+        return 1.0 if key in self._visited or self.nav_state(key) == "done" else 0.0
 
     def _paint_nav(self, *_a):
-        """目前那一步：主色實心＋白圈序號；已完成：綠勾；待處理：灰圈序號。"""
-        sz = T.sp(18)
         tips = {"done": tr("已完成"), "current": tr("目前"), "todo": tr("待處理")}
-        for key, b in self._nav.items():
-            n = b.property("step")
-            st = self.nav_state(key)
-            if st == "current":
-                icon = number_qicon(n, "#FFFFFF", T.PRIMARY, sz)
-            elif st == "done":
-                icon = status_qicon("done", T.GREEN, sz)
-            else:
-                icon = number_qicon(n, "#FFFFFF", T.TEXT_3, sz)
-            b._icon_lb.setPixmap(icon.pixmap(sz, sz))
-            on = st == "current"
-            b._t1.setStyleSheet("font-size:%dpx; font-weight:%d; color:%s;"
-                                % (T.FS_MD, 600 if on else 400, T.PRIMARY if on else T.TEXT))
-            b._t2.setStyleSheet("font-size:%dpx; color:%s;" % (T.FS_XS, T.TEXT_3))
-            b.setToolTip(tips[st])
+        for key, row in self._nav.items():
+            row.dot.set_ratio(self.nav_ratio(key))
+            row.setToolTip(tips[self.nav_state(key)])
 
     def _section_top(self, wrap) -> int:
         return wrap.mapTo(self._holder, QPoint(0, 0)).y()
@@ -792,7 +713,8 @@ class AnalysisTab(QWidget):
         self.scroll.verticalScrollBar().setValue(self._section_top(wrap))
         # 最後一節常常捲不到頂（下面沒有內容了），`_sync_nav` 會判成別節 ——
         # 使用者剛按的那一顆要亮著。
-        self._nav[key].setChecked(True)
+        self._visited.add(key)
+        self._set_current(key)
 
     def current_section(self) -> str:
         """目前畫面上方是哪一節：頂端已經捲過去的最後一節；捲到底就是最後一節。"""
@@ -819,7 +741,7 @@ class AnalysisTab(QWidget):
         if cur:
             self._visited.add(cur)
         if cur and not self._nav[cur].isChecked():
-            self._nav[cur].setChecked(True)
+            self._set_current(cur)
         else:
             self._paint_nav()
 
@@ -833,10 +755,10 @@ class AnalysisTab(QWidget):
     # ------------------------------------------------------------------
     def set_document(self, doc: URDDocument, solution=None, docs=None, asked=None):
         """`docs` 是 `Project.docs()`（正典文字），用來算回填追問表每一題的狀態。
-        `asked` 是 `Project.asked`（**同一個 list，就地改**）；沒給就只存在畫面上。"""
+        `asked` 是舊版「已問」勾選的存檔（`Project.asked`）。畫面不再用它，
+        參數留著讓呼叫端與舊專案檔不必改。"""
         self.doc = doc
         self.docs = dict(docs or {})
-        self._asked = asked if asked is not None else []
         a = doc.analysis
         has_iv = doc.has_interview()
         self.score_card.setVisible(has_iv)
@@ -844,7 +766,7 @@ class AnalysisTab(QWidget):
         self.lb_intro.setText(tr(
             "AI 已根據逐字稿與目前 URD 草稿檢查完整度、明確性、KPI 量化程度與 To-Be 流程清楚度。"
             "請先處理高優先級修正項目，再依追問清單補齊訪談資訊。") if has_iv else tr(
-            "這次沒有訪談逐字稿，沒有訪談品質可評。請直接看第 3 節的追問清單，"
+            "這次沒有訪談逐字稿，沒有訪談品質可評。請直接看追問清單，"
             "帶去訪談之後再回來重跑。"))
 
         self.ring.set_value(a.total)
@@ -1194,59 +1116,44 @@ class AnalysisTab(QWidget):
 
     # -- 追問清單 --------------------------------------------------------
     def _fill_outline(self, doc: URDDocument):
-        """與 `export/render.to_outline_markdown()` 同一個結構。
-
-        兩個入口顯示不同內容的話，使用者不會知道該信哪一份 —— §11.6a 已經
-        為了這件事把 Analysis 的按鈕與 Export 頁接到同一個函式。
+        """**與匯出的追問表同一份資料**（`render.outline_questions()`）：同樣的
+        題目、同樣的順序、同樣的 Q-ID。兩個入口顯示不同內容的話，使用者不會
+        知道該信哪一份（§11.6a）。
         """
         self._clear(self.outline_holder)
         self._rows = []
         from core import aspect as asp
-        gaps = outline_gaps(doc)
-        strategy = doc.analysis.strategy
+        qs = outline_questions(doc)
         sc = asp.scheme()
-        self._n_gaps, self._n_ai = len(gaps), len(strategy)
+        self._n_gaps = sum(1 for q in qs if q["kind"] == "gap")
+        self._n_ai = sum(1 for q in qs if q["kind"] == "ai")
+        self._n_user = sum(1 for q in qs if q["kind"] == "user")
 
-        # 主軸是面向，不是 Section（2026-09-02 使用者說明：會議照面向問，
-        # 而面向本來就對得回 URD 的欄位）。每一題仍然標出它會補進哪一欄。
-        buckets = {}
-        for g in gaps:
-            buckets.setdefault(g.get("aspect") or asp.OTHER,
-                               {"gap": [], "ai": []})["gap"].append(g)
-        for st in strategy:
-            key = asp.normalize(getattr(st, "aspect", "") or "")
-            if key == asp.OTHER and st.section:
-                key = asp.of_field("", st.section)
-            buckets.setdefault(key, {"gap": [], "ai": []})["ai"].append(st)
-
-        if not buckets:
+        if not qs:
             self.outline_holder.addWidget(EmptyState(
                 tr("沒有缺口"),
                 tr("每個必填欄位都有訪談佐證，AI 也沒有其他建議。"), kind="done"))
-        # 面向名稱與說明是**我們自己的標籤**，不是 AI 產的內容，所以在畫面上
-        # 跟著介面語系（匯出那一側跟著文件語言，見 `Scheme.label`）。
+        # 面向名稱是**我們自己的標籤**，在畫面上跟著介面語系（匯出跟著文件語言）。
         ui_lang = i18n.current()
         self._groups = []
         self._group_heads = {}
         for a in sc.aspects:
-            rows = buckets.get(a.key)
+            rows = [q for q in qs if q["aspect"] == a.key]
             if not rows:
                 continue
             start = len(self._rows)
-            hd = self._sub_header(sc.label(a.key, ui_lang))
+            hd = self._sub_header("%s　%d" % (sc.label(a.key, ui_lang), len(rows)))
             hd.setToolTip(sc.hint(a.key, ui_lang))
             self._group_heads[a.key] = hd
             self.outline_holder.addWidget(hd)
-            # 一行：問完會補齊哪幾欄（本地收集）、該找誰問（查表）。
+            # 一行：問完會補齊哪幾欄、該找誰問（查表）。這是內容，不是說明。
             meta = self._group_meta(rows, sc.ask(a.key, ui_lang))
             if meta:
                 m = ClampedLabel(meta, 1)
                 m.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
                 self.outline_holder.addWidget(m)
-            for g in rows["gap"]:
-                self.outline_holder.addWidget(self._gap_row(g))
-            for st in rows["ai"]:
-                self.outline_holder.addWidget(self._strategy_row(st))
+            for q in rows:
+                self.outline_holder.addWidget(self._question_row(q))
             self._groups.append((a.key, sc.label(a.key, ui_lang), hd, start, len(self._rows)))
         self._fill_answered(doc)
         self._refresh_counts()
@@ -1258,40 +1165,25 @@ class AnalysisTab(QWidget):
                                                      - T.S3)
 
     def _refresh_counts(self):
-        n = len(self._rows)
-        done = sum(1 for r in self._rows if r.asked)
-        n_user = sum(1 for st in self.doc.analysis.strategy
-                     if getattr(st, "origin", "") == "user") if self.doc else 0
+        n_ai = self._n_ai
         self.lb_outline_sub.setText(tr(
-            "以下問題可用於下一次與需求單位／IT／廠商討論，補齊 URD 缺口。"
-            "必問 %d 項　·　AI 建議追問 %d 題　·　已問 %d / %d。")
-            % (self._n_gaps, self._n_ai - n_user, done, n))
-        self.lb_outline_sub.setVisible(True)
-        self.lb_step2_sub.setText(tr("必問 %d 項、AI 建議 %d 題，已問 %d 題。")
-                                  % (self._n_gaps, self._n_ai - n_user, done))
-        self.badge2.set_state("done" if n and done == n else "active")
-        groups = []
-        for key, name, hd, a, b in getattr(self, "_groups", []):
-            rows = self._rows[a:b]
-            d = sum(1 for r in rows if r.asked)
-            groups.append((key, name, d, len(rows)))
-            try:
-                hd.setText(tr("%s　·　已問 %d / %d") % (name, d, len(rows)))
-            except RuntimeError:
-                pass
-        self.chart.set_data(groups)
-        self.chart.setVisible(bool(groups))
+            "下一次與需求單位／IT／廠商討論時參考，用來補齊 URD 的缺口。"
+            "題號（Q-ID）與匯出的追問表相同。必問 %d 項　·　AI 建議 %d 題。")
+            % (self._n_gaps, n_ai))
+        self.lb_step2_sub.setText(tr("必問 %d 項、AI 建議 %d 題") % (self._n_gaps, n_ai))
+        self.badge2.set_state("active")
+        self.chart.set_data([(key, name, b - a)
+                             for key, name, _hd, a, b in getattr(self, "_groups", [])])
+        self.chart.setVisible(bool(getattr(self, "_groups", [])))
         self._paint_nav()
 
     @staticmethod
     def _group_meta(rows, ask: str) -> str:
         """「目的：補齊 Business KPI、Purpose & Objective　·　建議詢問對象：…」"""
         targets = []
-        for g in rows["gap"]:
-            if g.get("field") and g["field"] not in targets:
-                targets.append(g["field"])
-        for st in rows["ai"]:
-            t = _section_title(st.section) if st.section else ""
+        for q in rows:
+            t = q["question"] if q["kind"] == "gap" else (
+                _section_title(q["section"]) if q["section"] else "")
             if t and t not in targets:
                 targets.append(t)
         parts = []
@@ -1301,32 +1193,35 @@ class AnalysisTab(QWidget):
             parts.append(tr("建議詢問對象：%s") % ask)
         return "　·　".join(parts)
 
-    def _gap_row(self, g: dict) -> QWidget:
-        pills = [Pill(tr("必問"), T.TEXT_2, T.GREY_SOFT)]
-        if g["kind"] == "unconfirmed":
-            pills.append(Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT))
-        key = question_key("gap", g["section"], g["field"])
-        return self._add_row(key, "%s — %s" % (g["field"], g["section"]), g["why"], pills)
-
-    def _strategy_row(self, s) -> QWidget:
-        user = getattr(s, "origin", "") == "user"
+    def _question_row(self, q: dict) -> QWidget:
+        kind = q["kind"]
+        if kind == "gap":
+            pills = [Pill(tr("必問"), T.TEXT_2, T.GREY_SOFT)]
+            if q.get("gap_kind") == "unconfirmed":
+                pills.append(Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT))
+            return self._add_row(question_key("gap", q["section"], q["question"]), q["qid"],
+                                 "%s — %s" % (q["question"], q["section"]), q["why"], pills)
         parts = []
-        if s.section:
-            parts.append(tr("補進 %s") % _section_title(s.section))
-        if s.rationale:
-            parts.append(s.rationale)
+        if q["section"]:
+            parts.append(tr("補進 %s") % _section_title(q["section"]))
+        if q["why"]:
+            parts.append(q["why"])
+        user = kind == "user"
         pill = (Pill(tr("補問"), T.INDIGO, T.INDIGO_SOFT, bold=False) if user
                 else Pill(tr("AI 建議"), T.PRIMARY, T.PRIMARY_SOFT, bold=False))
+        on_remove = None
         if user:
             pill.setToolTip(tr("你從修正建議加進來的題目，不是 AI 建議的"))
-        return self._add_row(question_key("ai", s.question), s.question,
-                             "　·　".join(parts), [pill],
-                             on_remove=(lambda row, st=s: self._remove_user_q(st))
-                             if user else None)
+            st = next((x for x in self.doc.analysis.strategy
+                       if getattr(x, "origin", "") == "user" and x.question == q["question"]),
+                      None)
+            if st is not None:
+                on_remove = (lambda row, st=st: self._remove_user_q(st))
+        return self._add_row(question_key("ai", q["question"]), q["qid"], q["question"],
+                             "　·　".join(parts), [pill], on_remove=on_remove)
 
-    def _add_row(self, key, question, meta, pills, on_remove=None) -> QWidget:
-        r = _QuestionRow(key, question, meta, pills, key in self._asked,
-                         self._toggle_asked, self._copy, on_remove)
+    def _add_row(self, key, qid, question, meta, pills, on_remove=None) -> QWidget:
+        r = _QuestionRow(key, qid, question, meta, pills, self._copy, on_remove)
         self._rows.append(r)
         return r
 
@@ -1383,25 +1278,6 @@ class AnalysisTab(QWidget):
                       else tr("加入追問清單"))
         except RuntimeError:
             pass
-
-    def _toggle_asked(self, row: "_QuestionRow"):
-        """標記已問／取消。**就地改這一列**，不重建清單（鐵則 14）。"""
-        if row.asked:
-            while row.key in self._asked:
-                self._asked.remove(row.key)
-        elif row.key not in self._asked:
-            self._asked.append(row.key)
-        row.set_asked(not row.asked)
-        self._refresh_counts()
-        self.asked_changed.emit()
-
-    def _toggle_basis(self):
-        """一次展開／收起四項的評分依據。"""
-        show = not any(b.help_visible() for b in self.bars.values())
-        for b in self.bars.values():
-            if b.help_visible() != show:
-                b._toggle_help()
-        self.btn_basis.setText(tr("收起評分依據") if show else tr("查看評分依據"))
 
     def _fill_answered(self, doc: URDDocument):
         """回填的追問表：**每一題的狀態都是本地算的**（2026-10-14 使用者選擇）。

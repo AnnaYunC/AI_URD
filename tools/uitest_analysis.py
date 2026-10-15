@@ -662,13 +662,10 @@ def test_actionable():
     check(n_caps == sum(1 for s in sugs if s.remedy),
           "沒有 remedy 的卡片不印空的「建議寫入 URD」標題",
           "%d 個標題、%d 則有內容" % (n_caps, sum(1 for s in sugs if s.remedy)))
-    # 2026-10-14 第一輪拿掉的是「預設打勾、按了沒作用」的勾選框。第二輪的勾選框
-    # 就是「已問」—— 所以規則改成：**每一個勾選框都要真的有作用**。
+    # 2026-10-15：追問清單改成參考清單，「已問」勾選框整個拿掉。這一頁不該再有
+    # 任何勾選框 —— 一個看起來能勾、勾了卻不影響任何東西的框，比沒有更糟。
     boxes = tab.findChildren(QCheckBox)
-    check(all(b.receivers(b.clicked) > 0 for b in boxes)
-          and all(not b.isChecked() for b in boxes),
-          "**分析頁的勾選框都有作用，而且預設沒勾**（勾 = 已問，不是裝飾）",
-          "%d 個" % len(boxes))
+    check(not boxes, "**分析頁沒有勾選框**（已問拿掉了，不留一個裝飾用的框）", str(len(boxes)))
     old = Suggestion(**{k: v for k, v in s0.__dict__.items() if k not in ("impact", "remedy")})
     check(old.impact == "" and old.remedy == "", "舊專案檔沒有這兩個鍵也讀得回來")
 
@@ -723,11 +720,14 @@ def test_page_structure():
     check(keys == ["overview", "fixes", "questions", "solution"],
           "四節的順序：總覽 → 修正 → 追問 → 解法", str(keys))
     from PyQt5.QtWidgets import QLabel
-    titles = " ".join(lb.text() for lb in tab.column.findChildren(QLabel))
-    for t in ("AI 審查與修正建議", "1. AI 審查總覽", "2. URD 優先修正項目",
-              "3. 下次訪談追問清單"):
+    titles = [lb.text() for lb in tab.column.findChildren(QLabel)]
+    # 2026-10-15：標題中英並列、不帶序號（序號在左邊的導覽列），沒有頁首大標
+    # —— 跟 URD 分頁同一個結構。
+    for t in ("審查總覽 Review Overview", "優先修正 Priority Fixes",
+              "追問清單 Follow-up Questions"):
         check(t in titles, "頁面上有「%s」" % t)
-    check(bool(tab.lb_intro.text()), "頁首有一段導讀")
+    check("AI 審查與修正建議" not in titles, "沒有頁首大標（跟 URD 一樣從第一節開始）")
+    check(bool(tab.lb_intro.text()), "第一節的 ⓘ 有一段導讀")
     check(tab.sol_wrap.isHidden() and tab._nav["solution"].isHidden(),
           "沒有落地路徑時第 4 節與導覽鈕一起藏")
 
@@ -785,8 +785,8 @@ def test_workbench():
     1. 狀態橫幅：一句結論＋顏色跟著結論走（有 High 就是紅）。
     2. 建議下一步：三步各有一顆會動的按鈕；沒有可能解法時第 3 步不出現。
     3. 長文字先給摘要，真的被截斷才有「展開」，按下去看得到全文。
-    4. 追問清單是 checklist：「標記已問」改得到狀態、存進專案檔、讓專案變成
-       有未存的變更；**「已回答」不是手動的**。
+    4. 追問清單是**參考清單**（2026-10-15 使用者）：沒有勾選框、沒有未問／已問；
+       每一題的 Q-ID 與匯出的追問表一模一樣。**「已回答」不是手動的**。
     5. 回填的追問表每一題各自標「已回答／已放入 URD」（本地算的）。
     6. 寬度：整頁 ANALYSIS_MAX，第 2–4 節 CARD_MAX。
     """
@@ -812,12 +812,23 @@ def test_workbench():
     for _ in range(4):
         app.processEvents()
 
-    # 1. 步驟導覽：左側直排，中英標題，序號是畫的
-    pm = tab._nav["overview"]._icon_lb.pixmap()
-    check(all(b.objectName() == "Step" for b in tab._nav.values())
-          and pm is not None and not pm.isNull(),
-          "步驟導覽是左側直排（Step 按鈕＋畫出來的序號）")
-    check(tab._nav["fixes"]._t2.text() == "Priority Fixes", "每一步有英文標題")
+    # 1. 導覽列：**跟 URD 的「章節」是同一個元件**（2026-10-15 使用者要求一致）
+    from ui.tab_urd import OutlineRail
+    from ui.widgets.common import NavRail, RailRow
+    rail = tab._nav["overview"].parentWidget()
+    urd_rail = OutlineRail()
+    check(all(type(r) is RailRow for r in tab._nav.values()) and isinstance(rail, NavRail)
+          and isinstance(urd_rail.rows[0], RailRow),
+          "**導覽列與 URD 章節同一個元件**（NavRail＋RailRow）")
+    check(rail.width() == urd_rail.minimumWidth() == urd_rail.maximumWidth()
+          and rail.objectName() == urd_rail.objectName() == "Rail",
+          "寬度與底色也一樣", "%d vs %d" % (rail.width(), urd_rail.minimumWidth()))
+    check(tab._nav["fixes"].num.text() == "2" and tab._nav["fixes"].sub.text() == "Priority Fixes"
+          and tab._nav["fixes"].text.text() == "優先修正",
+          "每一列：序號＋中文標題＋英文名")
+    check(tab._nav["overview"].isChecked() and not tab._nav["fixes"].isChecked(),
+          "目前那一節亮著，其他不亮")
+    urd_rail.deleteLater()
 
     # 2. 建議下一步
     check("High" in tab.lb_step1.text() and tab.btn_fix_first.objectName() == "Primary",
@@ -854,26 +865,23 @@ def test_workbench():
           "高 %d / 預算 %d" % (short.short.height(), short.short.budget()))
     short.close()
 
-    # 4. checklist
+    # 4. 參考清單：題號＝追問表的 Q-ID，沒有未問／已問
+    from PyQt5.QtWidgets import QCheckBox
+    from export.render import qa_sheet_groups
     rows = tab.findChildren(_QuestionRow)
-    from export.render import outline_gaps
-    check(len(rows) == len(outline_gaps(doc)) + len(doc.analysis.strategy),
-          "每一題（必問＋AI 建議）都是一列 checklist", str(len(rows)))
-    r0 = rows[0]
-    check(not r0.asked and "未問" in " ".join(l.text() for l in r0.findChildren(QLabel)),
-          "預設是「未問」")
-    r0.btn_ask.click()
-    app.processEvents()
-    check(r0.asked and r0.key in p.asked and changed,
-          "**按「標記已問」-> 狀態變、寫進 Project.asked、通知有未存的變更**",
-          str(p.asked[:1]))
-    check("已問 1 /" in tab.lb_outline_sub.text(), "節首的進度跟著動", tab.lb_outline_sub.text())
-    d = p.to_dict()
-    check(d.get("asked") == p.asked, "存檔時帶著「已問」的標記", str(d.get("asked")))
-    r0.btn_ask.click()
-    check(not r0.asked and r0.key not in p.asked, "再按一次取消")
+    sheet_ids = [r[0] for _a, rr in qa_sheet_groups(doc) for r in rr]
+    check([r.qid for r in rows] == sheet_ids,
+          "**畫面上每一題的 Q-ID 與匯出的追問表一模一樣**（順序也一樣）",
+          "%s vs %s" % ([r.qid for r in rows][:4], sheet_ids[:4]))
+    words = [l.text() for r in rows for l in r.findChildren(QLabel)]
+    check(not any(r.findChildren(QCheckBox) for r in rows)
+          and "未問" not in words and "已問" not in words,
+          "**沒有勾選框、沒有「未問／已問」**（使用者：給一份清單參考就好）")
     check(not any(b.text() in ("標記已回答", "已回答") for b in tab.findChildren(QPushButton)),
           "**沒有手動的「已回答」**（只從回填的表算）")
+    chips = tab.chart._chips
+    check(len(chips) == len(tab._groups) and all(c.receivers(c.clicked) > 0 for c in chips),
+          "最上面一列面向索引，每一顆都接了捲動", str(len(chips)))
 
     # 5. 回填的追問表：每一題的狀態
     qa = TranscriptDoc(filename="追問表.docx", kind="qa", source_id="Q1")
@@ -894,22 +902,23 @@ def test_workbench():
           and dict(tab._sections)["fixes"].maximumWidth() == T.CARD_MAX,
           "整頁 %d、長文字的節 %d" % (T.ANALYSIS_MAX, T.CARD_MAX))
 
-    # 負向控制：「標記已問」沒有寫回專案的 list 時，上面那條會叫。
-    orig = AnalysisTab._toggle_asked
+    # 負向控制：畫面自己排一套順序（不走 outline_questions）時，Q-ID 那條會叫。
+    import ui.tab_analysis as TA
+    orig = TA.outline_questions
 
-    def broken(self, row):
-        row.set_asked(not row.asked)
-    AnalysisTab._toggle_asked = broken
+    def shuffled(d):
+        qs = orig(d)
+        return list(reversed(qs))
+    TA.outline_questions = shuffled
     try:
         t2 = AnalysisTab()
-        lst = []
-        t2.set_document(_mock_project()["p"].doc, asked=lst)
-        rr = t2.findChildren(_QuestionRow)[0]
-        rr.btn_ask.click()
-        caught = rr.asked and rr.key not in lst
+        t2.set_document(_mock_project()["p"].doc)
+        d2 = t2.doc
+        ids = [r.qid for r in t2.findChildren(_QuestionRow)]
+        caught = ids != [r[0] for _a, rr in qa_sheet_groups(d2) for r in rr]
     finally:
-        AnalysisTab._toggle_asked = orig
-    check(caught, "負向控制：沒寫回專案時，畫面變了但專案沒記住（檢查量得到）")
+        TA.outline_questions = orig
+    check(caught, "負向控制：畫面與追問表順序不同時，Q-ID 那條真的會叫")
     tab.close()
 
 
@@ -920,10 +929,9 @@ def test_workbench_stage2():
     1. 導覽有三種狀態，「已完成」要是真的做完（② 修正：建議指到的欄位都處理過；
        ③ 追問：每一題都勾了）。URD 一改，狀態當場跟著動。
     2. 橫幅不是紅色（沒有任何東西擋住提交）。
-    3. 分數底下沒有說明句；「查看評分依據」一次展開四項。
+    3. 分數底下沒有說明句；評分依據在每一項的 ⓘ 裡，點了開小視窗。
     4. 「加入追問清單」：清單多一題「補問」、可以移除；**匯出的追問表也有它，
        而且不算進 AI 建議**。
-    5. 勾選框就是已問：勾了 chip 變「已問」、總覽圖跟著動。
     6. 導入 AI 可能性有高中低。
     """
     print("\n[AI Analysis 第二階段]")
@@ -980,10 +988,13 @@ def test_workbench_stage2():
     from core.schema import QUALITY_SUBSCORES
     descs = [d for _k, _t, d in QUALITY_SUBSCORES]
     check(not [d for d in descs if d in texts], "分數底下沒有說明句（在評分依據裡）")
-    tab.btn_basis.click()
-    check(all(b.help_visible() for b in tab.bars.values()), "「查看評分依據」一次展開四項")
-    tab.btn_basis.click()
-    check(not any(b.help_visible() for b in tab.bars.values()), "再按一次收起")
+    check(not hasattr(tab, "btn_basis"), "沒有「查看評分依據」（ⓘ 已經是入口，不要兩個）")
+    for b in tab.bars.values():
+        b._toggle_help()
+        app.processEvents()
+        ok = b.help_visible()
+        b.lb._info_popup.close()
+        check(ok, "%s 的 ⓘ 點了開小視窗" % b.lb.text())
 
     # 4. 加入追問清單
     s0 = tab._ranked[0]
@@ -1004,15 +1015,9 @@ def test_workbench_stage2():
     check(len(tab.findChildren(_QuestionRow)) == n0
           and render.qa_sheet_counts(doc)[3] == user0, "再按一次就拿掉")
 
-    # 5. 勾選框 = 已問
-    r0 = tab.findChildren(_QuestionRow)[0]
-    r0.btn_ask.click()
-    app.processEvents()
-    check(r0.asked and r0.btn_ask.isChecked()
-          and "已問" in [l.text() for l in r0.findChildren(QLabel)],
-          "勾起來 -> chip 變「已問」")
-    check("已問 1 /" in tab.chart.lb_total.text(), "總覽圖跟著動", tab.chart.lb_total.text())
-    r0.btn_ask.click()
+    # 5. 面向索引的總數跟著清單走
+    check(("共 %d 題" % len(tab.findChildren(_QuestionRow))) == tab.chart.lb_total.text(),
+          "面向索引寫出總題數", tab.chart.lb_total.text())
 
     # 6. 導入 AI 可能性
     from ai import mockdata

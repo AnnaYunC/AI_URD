@@ -5,9 +5,10 @@ from __future__ import annotations
 import os
 from typing import Optional
 
+from core import i18n
 from core.i18n import tr
-from PyQt5.QtCore import Qt, QUrl, pyqtSignal
-from PyQt5.QtGui import QDesktopServices
+from PyQt5.QtCore import Qt, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QDesktopServices, QIcon
 from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout,
                              QHBoxLayout, QLabel, QScrollArea,
                              QMessageBox, QPushButton, QSizePolicy, QTextBrowser, QVBoxLayout,
@@ -20,9 +21,9 @@ from core import translate as tr_mod
 from core.schema import URDDocument
 from export import docx_writer, pdf_writer, render
 from . import theme as T
-from .widgets.common import (ClickableFrame, ElidedLabel, NumberBadge, StatusIcon, card,
+from .widgets.common import (ClickableFrame, ElidedLabel, StatusIcon, card,
                              chevron_qicon, hline, label, link_button, reading_column,
-                             spacer, toast, with_info)
+                             spacer, status_qicon, toast, with_info)
 
 
 class StatusLine(QWidget):
@@ -209,9 +210,12 @@ class ExportPage(QWidget):
         self._build()
 
     def _build(self):
-        # 比舊版寬 40px：URD 的五個格式標籤排成每列三個，英文的
-        # 「Markdown」在 320 的欄寬裡放不下（`uitest_scale` 會量）。
-        left_w = T.sp(346)
+        # **設定欄固定寬，預覽吃剩下的**（2026-10-15 使用者：「左側設定寬度好像
+        # 太大」）。業界的匯出／列印對話框（Chrome 列印、Figma Export、Google
+        # Docs 下載）都是這個比例：設定是一條窄欄、文件本身才是主角。
+        # 400 是能讓 URD 的五顆格式（含縮排）一列排完、英文也不截斷的寬度；
+        # 舊版 2:3 在 1920 下設定欄有 740px，一半是空白。跟著縮放（`sp`）。
+        left_w = T.EXPORT_PANEL_W
         lay = QHBoxLayout(self)
         lay.setContentsMargins(T.S5, T.S5, T.S5, T.S5)
         lay.setSpacing(T.S4)
@@ -228,8 +232,7 @@ class ExportPage(QWidget):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(T.S2)
-        ll.addWidget(label(tr("匯出設定"), "H3"))
-        ll.addLayout(self._step_head(1, tr("選擇文件")))
+        ll.addLayout(self._step_head(1, tr("文件"), "Documents"))
 
         for key, title, desc in documents():
             block, bl = self._block(key, title, desc)
@@ -239,7 +242,7 @@ class ExportPage(QWidget):
             ll.addWidget(block)
 
         ll.addWidget(spacer(T.S2))
-        ll.addLayout(self._step_head(2, tr("設定格式")))
+        ll.addLayout(self._step_head(2, tr("選項"), "Options"))
         self._build_advanced(ll)
         ll.addStretch(1)
 
@@ -262,37 +265,43 @@ class ExportPage(QWidget):
         lc.setSpacing(T.S2)
         lc.addWidget(left_scroll, 1)
         lc.addWidget(hline())
-        lc.addLayout(self._step_head(3, tr("匯出摘要")))
-        self.lb_sum_docs = ElidedLabel("")
-        self.lb_sum_docs.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
-        lc.addWidget(self.lb_sum_docs)
-        self.lb_sum_fmt = ElidedLabel("")
-        self.lb_sum_fmt.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
-        lc.addWidget(self.lb_sum_fmt)
+        lc.addLayout(self._step_head(3, tr("摘要"), "Summary"))
+        # **摘要是一張「鍵：值」的小表**（2026-10-15 使用者：「文字有點太多、
+        # 沒有重點」）。業界結帳頁／匯出對話框的做法：左邊淡色的短鍵、右邊是值，
+        # 掃一眼就讀完；解釋一律進 tooltip 或「查看」。
+        self._sum = QGridLayout()
+        self._sum.setContentsMargins(T.sp(20), 0, 0, 0)   # 對齊段落標題的文字
+        self._sum.setHorizontalSpacing(T.S3)
+        self._sum.setVerticalSpacing(T.S1 + 2)
+        self._sum.setColumnStretch(1, 1)
+        self.lb_sum_docs = self._sum_row(0, tr("文件"))
+        self.lb_sum_fmt = self._sum_row(1, tr("格式"))
 
-        # 複核狀態：**一行短狀態**（2026-10-14 使用者要求，不要大段橘字）。
-        # 「只算這 N 項」的解釋在 tooltip 與「查看」的對話框裡。
+        # 複核：一個狀態點＋「0/10 已確認」＋「查看」。「只算這 N 項」的解釋在
+        # tooltip 與「查看」的對話框裡。
         self.row_confirm = QWidget()
         rc = QHBoxLayout(self.row_confirm)
-        rc.setContentsMargins(0, 0, 0, 0); rc.setSpacing(T.S2)
+        rc.setContentsMargins(0, 0, 0, 0); rc.setSpacing(T.S1 + 2)
         self.ic_confirm = StatusIcon("dot", size=T.sp(14))
         rc.addWidget(self.ic_confirm, 0, Qt.AlignVCenter)
         self.lb_confirm = ElidedLabel("")
-        self.lb_confirm.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
+        self.lb_confirm.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
         rc.addWidget(self.lb_confirm, 1)
         self.btn_pending = link_button(tr("查看"))
         self.btn_pending.clicked.connect(self._show_pending)
         self.btn_pending.setVisible(False)
         rc.addWidget(self.btn_pending, 0, Qt.AlignVCenter)
-        lc.addWidget(self.row_confirm)
+        self.lb_confirm_key = self._sum_key(tr("複核"))
+        self._sum.addWidget(self.lb_confirm_key, 2, 0)
+        self._sum.addWidget(self.row_confirm, 2, 1)
         # **輸出語言沒被遵守，要在匯出之前就看得到**（2026-09-17 實測：
         # output_lang=en 的 URD，Appendix 整段是中文，畫面卻一切正常）。一行。
         self.row_offlang = QWidget()
         ro = QHBoxLayout(self.row_offlang)
-        ro.setContentsMargins(0, 0, 0, 0); ro.setSpacing(T.S2)
+        ro.setContentsMargins(0, 0, 0, 0); ro.setSpacing(T.S1 + 2)
         ro.addWidget(StatusIcon("warn", size=T.sp(14)), 0, Qt.AlignVCenter)
         self.lb_offlang = ElidedLabel("")
-        self.lb_offlang.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
+        self.lb_offlang.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
         ro.addWidget(self.lb_offlang, 1)
         self.btn_offlang = link_button(tr("查看"))
         self.btn_offlang.clicked.connect(self._show_offlang)
@@ -300,19 +309,26 @@ class ExportPage(QWidget):
         self.row_offlang.setVisible(False)
         self.lb_offlang.setVisible(False)
         self.btn_offlang.setVisible(False)
-        lc.addWidget(self.row_offlang)
+        self.lb_offlang_key = self._sum_key(tr("語言"))
+        self.lb_offlang_key.setVisible(False)
+        self._sum.addWidget(self.lb_offlang_key, 3, 0)
+        self._sum.addWidget(self.row_offlang, 3, 1)
 
         # **「檔案會存到哪」只在這一刻有人在意**（§UX：just-in-time），所以
         # 根位置的設定入口在匯出鈕正上方，而不是右上角的選單裡。
         # 整個程式只有這一個入口 —— 兩個地方改同一件事就是兩份真相。
-        loc = QHBoxLayout(); loc.setContentsMargins(0, 0, 0, 0); loc.setSpacing(T.S2)
+        locw = QWidget()
+        loc = QHBoxLayout(locw); loc.setContentsMargins(0, 0, 0, 0); loc.setSpacing(T.S2)
         self.loc_label = ElidedLabel("")
-        self.loc_label.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
+        self.loc_label.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
         loc.addWidget(self.loc_label, 1)
         self.btn_loc = link_button(tr("變更…"))
         self.btn_loc.clicked.connect(self.change_location.emit)
         loc.addWidget(self.btn_loc)
-        lc.addLayout(loc)
+        self._sum.addWidget(self._sum_key(tr("存到")), 4, 0)
+        self._sum.addWidget(locw, 4, 1)
+        lc.addLayout(self._sum)
+        lc.addWidget(spacer(T.S1))
 
         self.btn = QPushButton()
         self.btn.setObjectName("Primary")
@@ -340,8 +356,8 @@ class ExportPage(QWidget):
         fb.addStretch(1)
         lc.addLayout(fb)
         self._sync_feedback_buttons()
-        left_col.setMinimumWidth(left_w + T.sp(14))
-        lay.addWidget(left_col, 2)
+        left_col.setFixedWidth(left_w + T.sp(14))
+        lay.addWidget(left_col, 0)
 
         # ---- 右：預覽 ----
         right, rl = card(padding=0, spacing=0)
@@ -394,7 +410,7 @@ class ExportPage(QWidget):
             % (T.SURFACE, T.BORDER, T.R_INPUT, T.sp(44)))
         pl.addWidget(self.preview, 1)
         rl.addWidget(holder, 1)
-        lay.addWidget(right, 3)
+        lay.addWidget(right, 1)
 
     # -- 文件區塊 ---------------------------------------------------------
     def _block(self, key: str, title: str, desc: str):
@@ -494,16 +510,34 @@ class ExportPage(QWidget):
         return w
 
     @staticmethod
-    def _step_head(n: int, text: str) -> QHBoxLayout:
-        """段落標題：序號圓點＋粗體字。三段的層級靠它分，不靠大段說明。"""
-        h = QHBoxLayout(); h.setSpacing(T.S2); h.setContentsMargins(0, T.S1, 0, 0)
-        badge = NumberBadge(n, T.sp(18))
-        badge.set_state("active")
-        h.addWidget(badge, 0, Qt.AlignVCenter)
-        lb = QLabel(text)
-        lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_SM, T.TEXT))
+    def _step_head(n: int, text: str, en: str = "") -> QHBoxLayout:
+        """段落標題：**跟 URD 左側「章節」同一個序號樣式**（2026-10-15 使用者要求
+        每個分頁的呈現統一）—— 淡灰小字的序號＋標題，中文介面標題中英並列。
+        不用實心藍圓：藍色實心在這個程式裡的意思是「目前／主要動作」，三個段落
+        標題全部塗藍，等於沒有一個是重點。"""
+        h = QHBoxLayout(); h.setSpacing(T.S2); h.setContentsMargins(0, T.S2, 0, T.S1)
+        num = QLabel(str(n))
+        num.setFixedWidth(T.sp(12))
+        num.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_XS))
+        h.addWidget(num, 0, Qt.AlignVCenter)
+        zh = i18n.current().startswith("zh")
+        lb = QLabel(("%s %s" % (text, en) if zh else en) if en else text)
+        lb.setStyleSheet("font-size:%dpx; font-weight:600; color:%s;" % (T.FS_MD, T.TEXT))
         h.addWidget(lb, 1)
         return h
+
+    @staticmethod
+    def _sum_key(text: str) -> QLabel:
+        lb = QLabel(text)
+        lb.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_3, T.FS_SM))
+        return lb
+
+    def _sum_row(self, r: int, key: str) -> "ElidedLabel":
+        v = ElidedLabel("")
+        v.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT, T.FS_SM))
+        self._sum.addWidget(self._sum_key(key), r, 0)
+        self._sum.addWidget(v, r, 1)
+        return v
 
     def _build_advanced(self, ll):
         """第 ② 段：URD 的內容選項與語言，收在「進階選項」裡。
@@ -693,7 +727,7 @@ class ExportPage(QWidget):
             folder = self.project.folder() if self.project else workspace_dir()
         except Exception:                                      # noqa: BLE001
             folder = workspace_dir()
-        self.loc_label.setText(tr("存到：%s") % os.path.basename(folder))
+        self.loc_label.setText(os.path.basename(folder))
         self.loc_label.setToolTip(folder)
         self.btn_loc.setToolTip(tr("變更所有專案資料夾的存放位置（一次設定，之後沿用）"))
 
@@ -703,6 +737,7 @@ class ExportPage(QWidget):
         if not self.project:
             self.lb_confirm.setText("")
             self.row_confirm.setVisible(False)
+            self.lb_confirm_key.setVisible(False)
             return
         st = confirmation_needed_stats(self.project.doc)
         self._pending = list(st.pending)
@@ -712,8 +747,10 @@ class ExportPage(QWidget):
             self.lb_confirm.setToolTip("")
             self.btn_pending.setVisible(False)
             self.row_confirm.setVisible(False)
+            self.lb_confirm_key.setVisible(False)
             return
         self.row_confirm.setVisible(True)
+        self.lb_confirm_key.setVisible(True)
         done = not st.pending
         self.ic_confirm.set_kind("done" if done else "dot", T.GREEN if done else T.AMBER)
         # 第二句是**看得到的**，不是 tooltip：使用者以為壞掉的原因就是
@@ -723,7 +760,7 @@ class ExportPage(QWidget):
         # 第一行與「查看」的對話框** —— 2026-09-04 曾因為「hover 才看得到」把它
         # 放在畫面上，這次使用者明確要求精簡；「查看」是一顆按得到的鈕，
         # 不只是 hover。
-        self.lb_confirm.setText(tr("複核狀態：%d/%d 已確認") % (st.reviewed, st.at_risk))
+        self.lb_confirm.setText(tr("%d/%d 已確認") % (st.reviewed, st.at_risk))
         self.btn_pending.setVisible(bool(st.pending))
         self.btn_pending.setText(tr("查看"))
         # **把「是哪幾項」講出來。** 只給 0/10 的話，使用者只能亂點一通，
@@ -742,7 +779,6 @@ class ExportPage(QWidget):
             if len(st.pending) > 12:
                 tip.append(tr("…另外還有 %d 項") % (len(st.pending) - 12))
         self.lb_confirm.setToolTip("\n".join(tip))
-        self.lb_confirm.setStyleSheet("color:%s; font-size:%dpx;" % (T.TEXT_2, T.FS_SM))
 
     def refresh_offlang(self):
         """「有幾段內容不是目標語言」。每次進這頁或文件有異動都重算。
@@ -755,6 +791,7 @@ class ExportPage(QWidget):
             self.row_offlang.setVisible(False)
             self.lb_offlang.setVisible(False)
             self.btn_offlang.setVisible(False)
+            self.lb_offlang_key.setVisible(False)
             return
         try:
             self._offlang = tr_mod.off_language(self.project.doc)
@@ -764,14 +801,15 @@ class ExportPage(QWidget):
         self.row_offlang.setVisible(bool(n))
         self.lb_offlang.setVisible(bool(n))
         self.btn_offlang.setVisible(bool(n))
+        self.lb_offlang_key.setVisible(bool(n))
         if not n:
             return
         self.lb_offlang.setText(
-            tr("語言：%d 段不是%s") % (n, self._lang_name(self.project.doc.meta.output_lang)))
+            tr("%d 段不是%s") % (n, self._lang_name(self.project.doc.meta.output_lang)))
         self.lb_offlang.setToolTip(tr("AI 沒有遵守輸出語言，這幾段會原樣印進匯出的檔案。"
                                       "按「查看」看是哪幾段、怎麼修。"))
         self.lb_offlang.setStyleSheet(
-            "color:%s; font-size:%dpx;" % (T.AMBER, T.FS_XS))
+            "color:%s; font-size:%dpx;" % (T.AMBER, T.FS_SM))
 
     def _show_offlang(self):
         if not self._offlang:
@@ -988,18 +1026,18 @@ class ExportPage(QWidget):
         picked = [(k, self._selected(k)) for k in ("intake", "urd", "qa")]
         picked = [(k, f) for k, f in picked if f]
         if not picked:
-            self.lb_sum_docs.setText(tr("將匯出：（還沒有勾選文件）"))
+            self.lb_sum_docs.setText(tr("（還沒有勾選）"))
             self.lb_sum_fmt.setText("")
             self.lb_sum_fmt.setVisible(False)
             return
-        self.lb_sum_docs.setText(tr("將匯出：%s") % "、".join(short[k] for k, _f in picked))
+        self.lb_sum_docs.setText("、".join(short[k] for k, _f in picked))
         label_of = {k: ("Word" if k == "qa" else "、".join(names.get(x, x.upper()) for x in f))
                     for k, f in picked}
         if len(set(label_of.values())) == 1:
             fmt = next(iter(label_of.values()))
         else:
             fmt = "　·　".join("%s：%s" % (short[k], label_of[k]) for k, _f in picked)
-        self.lb_sum_fmt.setText(tr("格式：%s") % fmt)
+        self.lb_sum_fmt.setText(fmt)
         self.lb_sum_fmt.setToolTip(fmt)
         self.lb_sum_fmt.setVisible(True)
 
@@ -1156,19 +1194,39 @@ class ExportPage(QWidget):
         return feedback.from_project(self.project)
 
     def _copy_feedback_code(self):
-        """複製到剪貼簿，並把複製了什麼**照實印出來**。
+        """複製到剪貼簿，**按鈕自己說「已複製」兩秒再變回來**（2026-10-15
+        使用者：按下去之後那一塊字太多、沒有重點）。
 
-        使用者要貼進一份記名的表單，他有權在貼之前看到內容 —— 而這一行
-        刻意不含專案名稱、檔名或任何會議內容（`core/feedback.py`）。"""
+        這是 GitHub／Stripe／VS Code 的複製鈕做法：回饋出現在手指按的地方，
+        不另外冒一行狀態字、也不再疊一個 toast（舊版兩者都有，同一件事講兩次）。
+        使用者仍然有權在貼之前看到內容（要貼進一份記名的表單）：按鈕的
+        tooltip 就是那一行，而它刻意不含專案名稱、檔名或會議內容
+        （`core/feedback.py`）。"""
         code = self.feedback_code()
         if not code:
             self.status.setText(tr("還沒有分析結果，沒有回饋代碼可以複製"))
             return
         QApplication.clipboard().setText(code)
-        # 不印整串（2026-10-14 使用者要求）。使用者仍然有權在貼之前看到內容
-        # —— 「查看詳情」與 tooltip 都是那一行。
-        self.status.set_detail(tr("回饋代碼已複製"), tr("回饋代碼"), code)
-        toast(self, tr("已複製回饋代碼"))
+        self.status.setText("")
+        self._flash_copied(self.btn_fb, code)
+
+    def _flash_copied(self, btn, code: str):
+        if not hasattr(self, "_fb_timer"):
+            # 計時器掛在自己底下：視窗重建時跟著銷毀（CLAUDE.md 第六條）。
+            self._fb_timer = QTimer(self)
+            self._fb_timer.setSingleShot(True)
+            self._fb_timer.timeout.connect(self._restore_fb)
+        btn.setText(tr("已複製"))
+        btn.setIcon(status_qicon("done", T.GREEN, 14))
+        btn.setToolTip(tr("已複製：%s") % code)
+        self._fb_timer.start(2000)
+
+    def _restore_fb(self):
+        try:
+            self.btn_fb.setText(tr("複製回饋代碼"))
+            self.btn_fb.setIcon(QIcon())
+        except RuntimeError:
+            pass
 
     def _open_usage_form(self):
         """複製代碼＋開表單 A。沒有分析結果時不開 —— 表單 A 第二題必填代碼。"""
@@ -1181,9 +1239,7 @@ class ExportPage(QWidget):
             return
         QApplication.clipboard().setText(code)
         if _open_external(url):
-            self.status.set_detail(tr("回饋代碼已複製，表單已開啟（第一題貼上）"),
-                                   tr("回饋代碼"), code)
-            toast(self, tr("已複製回饋代碼"))
+            self.status.set_detail(tr("已複製，表單已開啟"), tr("回饋代碼"), code)
         else:
             self.status.setText(tr("已複製回饋代碼，但開不了瀏覽器，請自行開啟：%s") % url)
 
@@ -1199,9 +1255,7 @@ class ExportPage(QWidget):
         if not _open_external(url):
             self.status.setText(tr("開不了瀏覽器，請自行開啟：%s") % url)
         elif code:
-            self.status.set_detail(tr("回饋代碼已複製，表單已開啟（第二題貼上）"),
-                                   tr("回饋代碼"), code)
-            toast(self, tr("已複製回饋代碼"))
+            self.status.set_detail(tr("已複製，表單已開啟"), tr("回饋代碼"), code)
 
     def _sync_feedback_buttons(self):
         """依設定檔決定開表單的按鈕在不在。沒有網址 = 不出現（不是灰掉），

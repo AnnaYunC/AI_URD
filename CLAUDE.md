@@ -129,6 +129,11 @@ access violation 兩次。要全域監聽就接訊號（例如 `QApplication.foc
 同一類的另一條：**子元件的訊號不要接到呼叫 `self` 的 lambda**，接 bound method，
 延後執行用掛在自己底下的 `QTimer(self)`。換縮放時整個視窗重建，子元件在銷毀
 途中還會發訊號，lambda 會打進一個拆了一半的物件（2026-10-14 導覽列實測）。
+**標題旁的說明一律走 `common.with_info()`／`InlineInfo`**（ⓘ 是標題 rich text 的一部分，
+黏在最後一個字後面），**不要再「標題 QLabel ＋ 並排一顆 InfoDot」**：可換行標籤的寬度是
+Qt 估的，放得下也會提早換行、ⓘ 浮在旁邊（2026-10-15 使用者回報，`uitest_readability`
+第 6 項守著）。`InfoDot` 只給勾選框這類不是文字的東西。左側導覽列一律用
+`common.NavRail`／`RailRow`（URD 與 AI Analysis 共用）。
 **容器的樣式表一律帶選擇器**（`* { }` 或 `QWidget#X { }`）：不帶選擇器的
 「透明」會蓋掉裡面每一顆按鈕的底色（全域 QSS 再具體也蓋不回來），而裸宣告
 後面一接規則，整張樣式表會被 Qt 靜默丟掉。`uitest_editing.test_primary_visible`

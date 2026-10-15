@@ -645,9 +645,12 @@ def test_confirm_stats_are_navigable(win, app):
     # 2026-10-14 使用者要求改成一行短狀態（「複核狀態：1/7 已確認　查看」）。
     # 「只算這 N 項」因此移到 tooltip 第一行與「查看」的對話框 —— 「查看」是一顆
     # 按得到的鈕，所以 2026-09-04 那個「hover 才看得到＝等於沒有」的問題不會回來。
-    check(win.tab_export.lb_confirm.text().startswith("複核狀態：")
-          and chr(10) not in win.tab_export.lb_confirm.text(),
-          "**複核狀態是一行短狀態**", win.tab_export.lb_confirm.text())
+    # 2026-10-15：摘要改成「鍵：值」小表，鍵是「複核」、值只剩「1/7 已確認」。
+    check(win.tab_export.lb_confirm.text().endswith("已確認")
+          and chr(10) not in win.tab_export.lb_confirm.text()
+          and win.tab_export.lb_confirm_key.text() == "複核"
+          and not win.tab_export.lb_confirm_key.isHidden(),
+          "**複核狀態是摘要表裡的一格**（鍵「複核」＋短值）", win.tab_export.lb_confirm.text())
     check("只算這" in win.tab_export.lb_confirm.toolTip(),
           "「只算這 N 項」仍然在 tooltip 第一行", win.tab_export.lb_confirm.toolTip()[:30])
     check(not win.tab_export.btn_pending.isHidden()
@@ -1181,20 +1184,25 @@ def test_score_denominator(win):
     # **不要只靠 hover**：tooltip 彈不彈、彈多久、在遠端桌面會不會被吃掉
     # 都不是我們控制得了的，截圖裡也看不到。所以現在 ⓘ 是一顆真的按鈕，
     # 點下去把說明就地展開。這裡驗的是那條可靠的路徑，不是 tooltip。
-    from PyQt5.QtWidgets import QPushButton
+    # 2026-10-15：四顆 ⓘ 跟其他頁同一個元件（`InlineInfo`，標題後面的行內圖示），
+    # 點了開小視窗 —— 不再是字型字元的按鈕、點了就地攤開。
+    from ui.widgets.common import InlineInfo
     for k, b in tab.bars.items():
-        check(isinstance(b.info, QPushButton) and not b.info.isHidden(),
-              "%s 的 ⓘ 是一顆真的按鈕而且看得到" % k, type(b.info).__name__)
-        check(b.info.receivers(b.info.clicked) > 0,
+        check(isinstance(b.info, InlineInfo) and not b.info.isHidden(),
+              "%s 的 ⓘ 是行內 ⓘ 而且看得到" % k, type(b.info).__name__)
+        check(b.lb.receivers(b.lb.linkActivated) > 0,
               "%s 的 ⓘ 有接線（點了要真的有反應）" % k)
-        check(not b.help_visible(), "%s 的說明預設收起（四段全攤開會變一面牆）" % k)
-        b.info.click()
-        check(b.help_visible() and SUBSCORE_HELP[k][:12] in b.help_box.text(),
-              "**%s 點一下就地展開說明**，不依賴 hover" % k,
-              b.help_box.text()[:30])
-        b.info.click()
-        check(not b.help_visible(), "%s 再點一次收起來" % k)
-        check(bool(b.lb.toolTip()),
+        check(not b.help_visible(), "%s 的說明預設收起" % k)
+        b.lb.linkActivated.emit("urd-info")
+        QApplication.processEvents()
+        pop = getattr(b.lb, "_info_popup", None)
+        check(b.help_visible() and pop is not None and SUBSCORE_HELP[k][:12] in pop._lb.text(),
+              "**%s 點一下開說明小視窗**，不依賴 hover" % k,
+              pop._lb.text()[:30] if pop is not None else "")
+        if pop is not None:
+            pop.close()
+        check(not b.help_visible(), "%s 點外面（關掉）就收起來" % k)
+        check(bool(b.bar.toolTip()),
               "%s 的 tooltip 仍然掛著（hover 有效的人多一條路）" % k)
 
 
@@ -1374,9 +1382,10 @@ def test_export_panel(win, app):
           "**文件卡片只剩勾選、名稱與格式**（進階選項在第 ② 段，不在卡片裡）")
     check(not ex.btn_adv.icon().isNull(), "進階選項的箭頭是畫出來的圖示")
     ex.checks["intake"].setChecked(True) if not ex._blocks["intake"].isHidden() else None
-    check(ex.lb_sum_docs.text().startswith("將匯出：") and "URD" in ex.lb_sum_docs.text()
-          and ex.lb_sum_fmt.text().startswith("格式："),
-          "匯出摘要寫出將匯出哪幾份、什麼格式", ex.lb_sum_docs.text() + " / " + ex.lb_sum_fmt.text())
+    check("URD" in ex.lb_sum_docs.text() and "DOCX" in ex.lb_sum_fmt.text()
+          and "：" not in ex.lb_sum_docs.text() + ex.lb_sum_fmt.text(),
+          "匯出摘要寫出將匯出哪幾份、什麼格式（值裡不再重複鍵名）",
+          ex.lb_sum_docs.text() + " / " + ex.lb_sum_fmt.text())
     ex.fmt["urd"]["pdf"].setChecked(True)
     check("URD：" in ex.lb_sum_fmt.text() or "PDF" in ex.lb_sum_fmt.text(),
           "格式不一樣時摘要逐份列出", ex.lb_sum_fmt.text())
@@ -1606,14 +1615,18 @@ def test_feedback_code(win, project, app):
         w_export._open_external = orig_open
     check(app.clipboard().text() == code, "按下複製鈕，剪貼簿裡就是那一行",
           app.clipboard().text())
-    # 2026-10-14 使用者要求：不直接顯示整串，改成「回饋代碼已複製　查看詳情」。
-    # 使用者仍然看得到自己要貼的是什麼 —— 在「查看詳情」與 tooltip 裡。
+    # 2026-10-15 使用者：按下去之後那一塊字太多。**回饋出現在按的地方**：按鈕
+    # 自己變成「已複製」兩秒，不另外冒一行狀態字、也不疊 toast。
+    # 使用者仍然看得到自己要貼的是什麼 —— 在那顆按鈕的 tooltip 裡。
     st = win.tab_export.status
-    check(code not in st.text() and "已複製" in st.text(),
-          "畫面上不印整串代碼，只說已複製", st.text())
-    check(st.detail() == code and not st.btn_detail.isHidden()
-          and st.btn_detail.receivers(st.btn_detail.clicked) > 0,
-          "「查看詳情」看得到複製了什麼（使用者有權在貼之前看到內容）")
+    fb = win.tab_export.btn_fb
+    check(fb.text() == "已複製" and not fb.icon().isNull(),
+          "**按鈕自己說「已複製」並帶一個勾**", fb.text())
+    check(not st.text() and code not in st.text(),
+          "**沒有另外一行狀態字**（同一件事不講兩次）", st.text())
+    check(code in fb.toolTip(), "tooltip 看得到複製了什麼（使用者有權在貼之前看到內容）")
+    win.tab_export._fb_timer.timeout.emit()
+    check(fb.text() == "複製回饋代碼" and fb.icon().isNull(), "兩秒後變回原本的樣子")
 
     # 負向控制：情境判斷退化成「永遠是 S1」時，只有參考資料那一組要叫。
     orig = feedback.scenario_codes
@@ -1857,7 +1870,7 @@ def test_info_dots(win, app):
                      Qt.LeftButton, Qt.NoModifier)
     QApplication.sendEvent(d, ev)
     app.processEvents()
-    pop = getattr(d, "_popup", None)
+    pop = getattr(d, "_info_popup", None)
     check(pop is not None and pop.isVisible() and pop._lb.text() == "這是一段說明",
           "**點一下就開一個小視窗**（不是 QToolTip —— 使用者那台的 tooltip 不可靠）")
     if pop is not None:
@@ -1870,10 +1883,11 @@ def test_info_dots(win, app):
     card = FieldCard(FIELD_SPEC_BY_KEY[key], doc.fields[key], doc=doc)
     from core.i18n import tr
     hint = tr(FIELD_SPEC_BY_KEY[key].hint)
+    from ui.widgets.common import info_of
     labels = [l.text() for l in card.findChildren(QLabel)]
-    dots = [x.text() for x in card.findChildren(InfoDot)]
+    dots = [info_of(l).text() for l in card.findChildren(QLabel) if info_of(l) is not None]
     check(hint not in labels and hint in dots,
-          "URD 欄位說明在標題旁的 ⓘ，不是一行灰字", key)
+          "URD 欄位說明是標題後面的 ⓘ，不是一行灰字", key)
     card.close()
 
 

@@ -43,6 +43,12 @@ offscreen plugin 在多數機器上一個字型都沒有，QFontMetrics 會全�
    而逼出水平捲軸。三者都不會拋錯，只會讓人覺得畫面在抖。
    這一條同時驗**分頁器／章節標題／卡片三者切齊**（Qt 的 layout 預設有 9px
    邊距，忘了清就會差一點點）。
+
+6. **帶 ⓘ 的標題，放得下一行就不可以換行。**（2026-10-15 使用者回報）
+   舊版是「可換行的 QLabel ＋ 並排一顆 ⓘ」：Qt 給可換行標籤的寬度是估計值，
+   Intake 的「效益指標 Benefit (KPI)」明明放得下也被折成兩行，ⓘ 浮在盒子
+   外面。現在 ⓘ 是標題的一部分（`common.InlineInfo`），這一條掃 Intake、
+   URD 每一節、AI Analysis 上所有帶 ⓘ 的標題。
 """
 
 import os
@@ -332,13 +338,107 @@ def audit_clicks(win) -> list:
     return out
 
 
+def _find_row(layout, w):
+    """包著 w 的那一個 layout（遞迴往下找）。"""
+    for i in range(layout.count()):
+        it = layout.itemAt(i)
+        if it.widget() is w:
+            return layout
+        if it.layout() is not None:
+            r = _find_row(it.layout(), w)
+            if r is not None:
+                return r
+    return None
+
+
+def _premature_wrap(lb, extra: int = 0) -> bool:
+    """這個標題**在它那一列放得下一行**，卻被折成了不只一行？
+
+    「放不放得下」量的是整列：列寬扣掉同一列其他元件（pill、按鈕）與間距。
+    舊版的 bug 正是標籤自己被 Qt 估成很窄、旁邊卻空著一大段 —— 只拿標籤
+    自己的寬度來比，永遠量不到。「有沒有換行」看文字需要的高度
+    （`heightForWidth`），不看標籤的實際高度（旁邊有一顆高的按鈕時，標籤會
+    被拉高，那不是換行）。`extra` 是並排 ⓘ 的寬度（舊寫法用）。"""
+    from ui.widgets.common import info_of
+    inf = info_of(lb)
+    title = inf.title() if inf is not None else QLabel.text(lb)
+    if inf is not None and inf.text():
+        extra = T.sp(16) + lb.fontMetrics().horizontalAdvance(" ") + 4
+    need = lb.fontMetrics().horizontalAdvance(title) + extra
+    room = lb.width()
+    par = lb.parentWidget()
+    row = _find_row(par.layout(), lb) if par is not None and par.layout() else None
+    if row is not None:
+        others = [row.itemAt(i).widget() for i in range(row.count())
+                  if row.itemAt(i).widget() not in (None, lb)
+                  and not row.itemAt(i).widget().isHidden()]
+        taken = sum(o.width() for o in others) + row.spacing() * len(others)
+        room = row.geometry().width() - taken
+    wrapped = lb.heightForWidth(lb.width()) > lb.heightForWidth(10000) + 2
+    return need <= room and wrapped
+
+
+def audit_inline_titles(win, where: str, root) -> list:
+    """第 6 條：帶 ⓘ 的標題不提早換行。"""
+    from ui.widgets.common import info_of
+    bad = []
+    n = 0
+    for lb in root.findChildren(QLabel):
+        inf = info_of(lb)
+        if inf is None or not inf.text() or not lb.isVisibleTo(root):
+            continue
+        n += 1
+        if _premature_wrap(lb):
+            bad.append((where, "標題放得下卻換行", "%s（寬 %d、高 %d）"
+                        % (inf.title()[:20], lb.width(), lb.height())))
+    if n == 0:
+        bad.append((where, "掃不到任何帶 ⓘ 的標題", "檢查量不到東西"))
+    return bad
+
+
+def control_inline_titles() -> list:
+    """負向控制：用舊版的寫法（可換行 QLabel ＋ 並排 InfoDot ＋ stretch）排一張
+    Intake 寬度的卡片標題 —— 第 6 條的判準必須抓得到它。"""
+    from PyQt5.QtWidgets import QHBoxLayout, QSizePolicy, QWidget
+    from ui.widgets.common import InfoDot, InlineInfo, label
+    out = []
+    for old in (True, False):
+        w = QWidget()
+        w.setAttribute(Qt.WA_DontShowOnScreen, True)
+        row = QHBoxLayout(w)
+        row.setContentsMargins(0, 0, 0, 0)
+        t = label("效益指標 Benefit (KPI)", "H3")
+        t.setWordWrap(True)
+        if old:
+            t.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
+            row.addWidget(t)
+            row.addWidget(InfoDot("說明"), 0, Qt.AlignVCenter)
+            row.addStretch(1)
+        else:
+            InlineInfo(t, "說明")
+            row.addWidget(t, 1)
+        row.addWidget(label("Extracted", "Faint"))
+        w.resize(T.sp(320), T.sp(80))
+        w.show()
+        for _ in range(3):
+            QApplication.processEvents()
+        out.append(_premature_wrap(t))
+        w.close()
+    bad = []
+    if not out[0]:
+        bad.append(("負向控制", "舊寫法（並排 ⓘ）沒有被抓到", "第 6 條的判準量不到東西"))
+    if out[1]:
+        bad.append(("行內 ⓘ", "同一個標題用 InlineInfo 仍然換行", ""))
+    return bad
+
+
 def run_pipeline(win):
     """同步跑完 Mock pipeline，回傳 Project 或 None。"""
     worker = PipelineWorker(
         Meta(title="Offer 核准流程數位化", requestor_name="陳彥廷",
              department="HR Digital Solutions",
              transcript_file="sample_transcript.txt"),
-        win.upload.transcript, MockProvider(delay=0))
+        win.upload.transcript, MockProvider(delay=0), want_intake=True)
     win.processing.reset()
     win.stack.setCurrentIndex(PAGE_PROCESSING)
     worker.step_started.connect(win.processing.on_step_started)
@@ -361,6 +461,7 @@ def sweep(app, scale: float, width: int, height: int) -> list:
     app.setStyleSheet(T.qss())
 
     bad = [("body_text()", p, "") for p in test_leading()]
+    bad += control_inline_titles()
 
     win = MainWindow("mock")
     win.setAttribute(Qt.WA_DontShowOnScreen, True)
@@ -389,6 +490,7 @@ def sweep(app, scale: float, width: int, height: int) -> list:
         # 拿它來比行寬上限會永遠失敗。上限用 tab 自己算的（收起側欄會放寬）。
         bad += audit_column(win, "URD/" + key, win.tab_urd.narrow,
                             win.tab_urd.read_cap(), MAX_CHARS)
+        bad += audit_inline_titles(win, "URD/" + key, win.tab_urd.narrow)
 
     # AI Analysis 也要看：body_text 是共用的，字級一起變成 16px，
     # 只在 URD 套上限的話這一頁反而比改之前更難讀。而沒有訪談的執行裡，
@@ -397,6 +499,14 @@ def sweep(app, scale: float, width: int, height: int) -> list:
     QApplication.processEvents()
     bad += audit_column(win, "Analysis", win.tab_analysis.column,
                         T.ANALYSIS_MAX, MAX_CHARS_WIDE)
+    bad += audit_inline_titles(win, "Analysis", win.tab_analysis.column)
+    if getattr(win, "tab_intake", None) is not None and win.project.intake is not None:
+        win.tabs.setCurrentWidget(win.tab_intake)
+        for _ in range(3):
+            QApplication.processEvents()
+        bad += audit_inline_titles(win, "Intake", win.tab_intake)
+    else:
+        bad.append(("Intake", "這一輪沒有產出 Intake Form", "量不到 Intake 的標題"))
 
     win.tabs.setCurrentWidget(win.tab_urd)
     QApplication.processEvents()

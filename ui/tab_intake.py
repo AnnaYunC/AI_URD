@@ -38,7 +38,7 @@ from PyQt5.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLay
                              QWidget)
 
 from . import theme as T
-from .widgets.common import (InfoDot, Pill, card, edit_box, hline, label, link_button,
+from .widgets.common import (InfoDot, InlineInfo, Pill, card, edit_box, hline, label, link_button,
                              reading_column, spacer, toast, with_info)
 
 
@@ -264,13 +264,13 @@ class IntakeTab(QWidget):
         row = QHBoxLayout()
         row.setSpacing(T.S2)
         t = label(title, "H3")
-        t.setWordWrap(True)
-        t.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
-        row.addWidget(t)
-        if hint:
-            # 卡片說明收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
-            row.addWidget(InfoDot(hint), 0, Qt.AlignVCenter)
-        row.addStretch(1)
+        # 卡片說明是標題**最後一個字後面**的 ⓘ（`InlineInfo`）。標題吃掉右邊
+        # 標籤以外的整段寬度、放不下才換行。舊版是 `Maximum` 寬度的可換行
+        # QLabel ＋ 一顆並排的 InfoDot：Qt 給可換行標籤的寬度是估計值，
+        # 「效益指標 Benefit (KPI)」明明放得下也被折成兩行，ⓘ 浮在盒子外面
+        # （2026-10-15 使用者回報）。
+        InlineInfo(t, hint)
+        row.addWidget(t, 1)
         if key:
             row.addWidget(self._revert_btn(key), 0, Qt.AlignTop)
             row.addWidget(self._tag(key), 0, Qt.AlignTop)
@@ -426,10 +426,8 @@ class IntakeTab(QWidget):
         # 那兩件事在畫面上必須分得出來。
         cl.addWidget(spacer(T.S2))
         cl.addWidget(hline())
-        note = label(tr("下面兩欄由你填寫，AI 不會代填。"), "Faint")
-        note.setWordWrap(True)
-        note.setStyleSheet("color:%s; font-size:%dpx;" % (T.AMBER, T.FS_SM))
-        cl.addWidget(note)
+        # 「AI 不會代填」不再印成一行琥珀字（2026-10-15 使用者：版面上只留標題）。
+        # 兩欄旁邊的「需要你填」標籤已經講了這件事，它的 tooltip 講了為什麼。
 
         self.in_priority = QComboBox()
         self.in_priority.addItem(tr("（未填）"), "")
