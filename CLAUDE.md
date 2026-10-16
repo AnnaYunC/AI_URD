@@ -230,7 +230,7 @@ git push origin main                  # ← 這一步才算交付
 - **公司那台不能 `git pull`，只能一個檔案一個檔案手動貼**（2026-10-16 使用者確認）。
   所以 `selfcheck` 一開頭就要**直接列出哪幾個檔案沒貼到或還是舊版**，不能讓使用者
   從契約訊息的行號反推。做法是 `tools/manifest.json`：每個隨程式散佈的檔案一個指紋
-  （正規化過，行尾 CRLF、BOM、行尾空白不算），由 `tools/manifest.py` 產生。
+  （拿掉所有空白後比對：換行、BOM、縮排都不算 —— 編輯器重排縮排曾造成誤報），由 `tools/manifest.py` 產生。
   - 開發機跑 `selfcheck` 會**自動重建**它 —— **每次 commit 都要把它一起加進去**，
     而且要在改完 `core/version.py` 的 `BUILD` **之後**才跑 selfcheck。
     漏加的話下一次 selfcheck 會在開發機上叫（「上一個 commit 的 manifest 對不上」），

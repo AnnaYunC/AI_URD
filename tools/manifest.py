@@ -5,9 +5,11 @@
 selfcheck 印出 29 條「契約不一致」—— 每一條都在描述舊檔的症狀，
 使用者得自己從行號反推「是哪幾個檔案沒貼」。這份清單把答案直接給出來。
 
-指紋比的是**正規化後的內容**：去掉 BOM、行尾一律 LF、每行行尾空白與檔尾空行
-不算。手動複製貼上常常改到這些，但它們不影響程式行為，算進去的話每個檔案都會
-被誤判成舊的 —— 那種清單沒有人會信。
+指紋比的是**拿掉所有空白之後的內容**（BOM、換行、縮排、行尾空白都不算）。
+手動貼上與編輯器存檔常常改到這些 —— 2026-10-16 實測：公司那台的
+`config/intake_scope.json` 內容一字不差，只是被編輯器重新排成 4 格縮排，
+第一版（只忽略換行與行尾空白）就把它誤報成舊檔，連帶三個九月以後沒動過的檔案。
+誤報的清單沒有人會信，所以寧可寬：只差在空白的兩個版本，實務上不會是新舊版。
 
 開發機（有 .git）上 selfcheck 會自動重建這份清單；**commit 時要一起加進去**
 （`git add tools/manifest.json`）。公司那台只比對、不重建。
@@ -18,6 +20,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -36,6 +39,10 @@ USER_EDITABLE = ("config/tgenie_profile.json", "config/env_constraints.json",
                  "config/solution_scheme.json", "config/priority_scheme.json",
                  "config/aspect_scheme.json")
 _BINARY = (".ttf", ".otf", ".png", ".ico")
+# 指紋算法的版本。manifest.py 與 manifest.json 只貼了其中一個的話，兩邊算法不同，
+# 每個檔案都會被報成舊的 —— selfcheck 看到版本不同就直接說「這兩個要一起貼」。
+# 1 = 只忽略換行與行尾空白（2026-10-16 早上）；2 = 忽略所有空白。
+ALGO = 2
 
 
 def in_scope(rel: str) -> bool:
@@ -47,9 +54,8 @@ def in_scope(rel: str) -> bool:
 
 def fingerprint(data: bytes, rel: str) -> str:
     if not rel.lower().endswith(_BINARY):
-        text = data.decode("utf-8", errors="replace").lstrip("﻿")
-        lines = [ln.rstrip() for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
-        data = "\n".join(lines).rstrip("\n").encode("utf-8")
+        text = data.decode("utf-8", errors="replace").replace("﻿", "")
+        data = re.sub(r"\s+", "", text).encode("utf-8")
     return hashlib.sha256(data).hexdigest()[:16]
 
 
@@ -82,7 +88,7 @@ def _build_stamp() -> str:
 
 
 def build() -> dict:
-    return {"build": _build_stamp(),
+    return {"build": _build_stamp(), "algo": ALGO,
             "files": {r: fingerprint(_read(r), r) for r in tracked()}}
 
 

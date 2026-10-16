@@ -2108,6 +2108,10 @@ def _report_stale_files() -> int:
         from core.version import BUILD
     except Exception:                                     # noqa: BLE001
         BUILD = ""
+    if m.get("algo", 1) != getattr(MF, "ALGO", 1):
+        print("tools/manifest.py 與 tools/manifest.json 不是同一版 —— 這兩個檔案要一起貼，"
+              "貼完再跑一次才列得出哪些檔案是舊的。\n")
+        return 1
     r = MF.compare(m)
     if BUILD and m.get("build") and BUILD != m.get("build"):
         print("注意：tools/manifest.json 是 %s 的，core/version.py 是 %s 的 —— "
