@@ -396,6 +396,18 @@ def test_route_card():
           sc.tag("it_system"))
     check(not any(w.startswith("可用") for w in words)
           and "IT System Change" not in words, "**不印「可用：…」**")
+    check(not any(w.startswith("建議工具") for w in words),
+          "正式系統改善不印「建議工具」（它點的是改善類型，不是工具）")
+    # 使用既有工具：點名的是一個找得到的工具，要印出來（2026-10-16 使用者）
+    tri3 = [{"route": k, "answer": "yes" if k == "existing_tool" else "no", "reason": "r"}
+            for k in keys]
+    sp3 = sol.SolutionPreview.from_dict({"route": "existing_tool",
+                                         "options": ["process_automation", "it_change"],
+                                         "triage": tri3})
+    tab.set_document(URDDocument.blank(Meta(title="t")), sp3)
+    w3 = [l.text() for l in tab.sol_wrap.findChildren(QLabel)]
+    want = "建議工具：%s" % sc.option_label("process_automation")
+    check(want in w3, "使用既有工具印出「建議工具：…」，只列這條路線的工具", str(w3[:8]))
     kinds = [g.kind for g in tab.sol_wrap.findChildren(Glyph)]
     check(all(TA.ROUTE_GLYPH[k] in kinds for k in keys),
           "分流判斷的每一條路線都有自己的圖示", str(kinds))

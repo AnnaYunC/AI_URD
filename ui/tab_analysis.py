@@ -880,6 +880,15 @@ class AnalysisTab(QWidget):
         hl.addLayout(row)
         # 「可用：系統優化、IT System Change…」那一列不印了（2026-10-15 使用者）。
         # AI 點名的工具仍然存在 `sp.options`，PRD 交接註記照樣帶給下游。
+        # **例外是「必須點名工具」的路線**（AI 自助、使用既有工具）：那裡點名的是
+        # 一個找得到的具體工具，使用者要知道去找哪一個（2026-10-16 使用者）。
+        tools = [sc.option_label(o, lang) for o in sp.options
+                 if known and sc.option_route(o) == sp.route
+                 and any(r.key == sp.route and r.require_option for r in sc.routes)]
+        if tools:
+            tl = label(tr("建議工具：%s") % "、".join(tools), "Body")
+            tl.setWordWrap(True)
+            hl.addWidget(tl)
         phases = sc.phases(sp.route, lang)
         if phases:
             ph = label(tr("進行方式：%s") % "　→　".join(phases), "Faint")

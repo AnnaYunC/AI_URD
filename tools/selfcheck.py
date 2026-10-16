@@ -1154,6 +1154,7 @@ CHECKS = [
     ("ui/tab_analysis.py", "ROUTE_GLYPH = {", "解法路線各一個圖示"),
     ("ui/tab_analysis.py", "def _route_badge", "路線卡片與分流判斷用同一組路線圖示"),
     ("tools/uitest_solution.py", "def test_route_card", "路線卡片一個名稱＋誰來做，不印「可用」"),
+    ("ui/tab_analysis.py", "建議工具：%s", "必須點名工具的路線印出建議工具"),
     ("ui/tab_analysis.py", "def _ai_card", "導入 AI 可能性帶高中低"),
     ("core/schema.py", "    origin: str = \"\"", "追問題目分得出 AI 建議或使用者補問"),
     ("export/render.py", "return len(qs), gap, len(qs) - gap - user, user", "補問不算進 AI 建議"),

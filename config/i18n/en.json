@@ -78,6 +78,7 @@
   "不是目標語言的段落": "Passages not in the target language",
   "不補的話：": "If left as is: ",
   "不足時的備選：%s": "Fallback if this falls short: %s",
+  "建議工具：%s": "Suggested tool: %s",
   "之後的專案檔會存到：\n%s\n\n已經存在舊位置的檔案不會自動搬家，用 Open 仍然開得起來。": "New project files will be saved to:\n%s\n\nFiles already in the old location are not moved; you can still open them with Open.",
   "介面語言": "Interface language",
   "介面顯示設定：文字大小與語言": "Display settings: text size and language",
