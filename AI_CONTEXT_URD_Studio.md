@@ -67,6 +67,26 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-16：selfcheck 直接列出沒貼到的檔案（`tools/manifest.json`）
+
+公司那台只能手動貼檔案。使用者貼了新的 `selfcheck.py`、九個畫面檔還是舊的，
+selfcheck 印出 29 條「提示框不得被樣式表套成黑底」—— 每一條都在描述舊檔的症狀，
+卻沒有一句說「這九個檔案沒貼」。
+
+* `tools/manifest.py` 產生 `tools/manifest.json`：隨程式散佈的檔案（程式、提示詞、
+  設定、字型、`.spec`）各一個指紋。**指紋是正規化過的**：去 BOM、行尾一律 LF、
+  行尾空白與檔尾空行不算 —— 手動貼上常改到這些，算進去的話每個檔都會被誤判成舊的。
+* `selfcheck` 第一段就印「以下 N 個檔案跟 GitHub 上的版本不一樣，請重新貼上」，
+  有這一段時返回碼是 1，下面的契約錯誤另加一句「多半是那幾個舊檔造成的」。
+  使用者可能自己改過的設定檔（`tgenie_profile.json` 等）另列一段、不算失敗；
+  程式自己會寫的 `glossary.json` 不列。
+* **開發機（有 .git）上 selfcheck 會自動重建清單**，並確認 HEAD 裡的清單跟 HEAD
+  裡的檔案對得上 —— 某次 commit 沒把清單一起加進去，推上去之後公司那台會把
+  已經貼對的檔案誤報成舊的，所以這裡先叫。
+* 驗過（模擬公司：無 .git 的複本）：舊版 `w_find.py` 與刪掉的 `render.py` 被點名、
+  改成 CRLF 的 `tab_urd.py` **沒有**被誤報、改過的 `tgenie_profile.json` 列在設定檔那段；
+  全部貼對時印「所有檔案都是最新版」、rc=0。
+
 ### 2026-10-15（九）：介面字型換成 Noto Sans TC（隨程式散佈）
 
 build `2026-10-15.13`。使用者要介面字型跟設計預覽一樣（Noto Sans TC）。

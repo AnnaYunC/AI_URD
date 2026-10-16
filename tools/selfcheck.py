@@ -1153,6 +1153,8 @@ CHECKS = [
     ("ui/tab_analysis.py", "SUBSCORE_GLYPH = {", "四項評分各一個圖示，評分條／篩選／清單共用"),
     ("ui/tab_analysis.py", "ROUTE_GLYPH = {", "解法路線各一個圖示"),
     ("ui/tab_analysis.py", "def _route_badge", "路線卡片與分流判斷用同一組路線圖示"),
+    ("tools/selfcheck.py", "_report_stale_files", "直接列出沒貼到或還是舊版的檔案"),
+    ("tools/manifest.py", "def head_consistent", "檔案清單跟 commit 對得上"),
     ("tools/uitest_solution.py", "def test_route_card", "路線卡片一個名稱＋誰來做，不印「可用」"),
     ("ui/tab_analysis.py", "建議工具：%s", "必須點名工具的路線印出建議工具"),
     ("ui/tab_analysis.py", "def _ai_card", "導入 AI 可能性帶高中低"),
@@ -2070,6 +2072,66 @@ CONTRACTS = [
 ]
 
 
+def _report_stale_files() -> int:
+    """跟 `tools/manifest.json` 比對，直接列出沒貼到或還是舊版的檔案。回傳 1 = 有。
+
+    開發機（有 .git）：先重建清單（commit 時要一起加進去），再確認 HEAD 裡的清單
+    跟 HEAD 裡的檔案對得上 —— 對不上的話推上去之後，公司那台會把貼對的檔案
+    誤報成舊的。公司那台：只比對。"""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    try:
+        import manifest as MF
+    except Exception:                                     # noqa: BLE001
+        print("（找不到 tools/manifest.py —— 請把它和 tools/manifest.json 一起貼上，"
+              "才能列出哪些檔案是舊的）\n")
+        return 1
+    if MF.is_dev():
+        try:
+            MF.write()
+            off = MF.head_consistent()
+        except Exception as e:                            # noqa: BLE001
+            print("（檔案清單重建失敗：%s）\n" % e)
+            return 1
+        if off:
+            print("【開發機】上一個 commit 的 tools/manifest.json 跟檔案對不上（%d 個），"
+                  "公司那台會誤報。重新 commit 一次清單：" % len(off))
+            for r in off[:12]:
+                print("    " + r)
+            print()
+            return 1
+        return 0
+    m = MF.load()
+    if not m:
+        print("（找不到 tools/manifest.json —— 請把它貼上，才能列出哪些檔案是舊的）\n")
+        return 1
+    try:
+        from core.version import BUILD
+    except Exception:                                     # noqa: BLE001
+        BUILD = ""
+    r = MF.compare(m)
+    if BUILD and m.get("build") and BUILD != m.get("build"):
+        print("注意：tools/manifest.json 是 %s 的，core/version.py 是 %s 的 —— "
+              "兩個其中一個沒貼到最新版。" % (m.get("build"), BUILD))
+    todo = r["missing"] + r["stale"]
+    if todo:
+        print("=" * 60)
+        print("以下 %d 個檔案跟 GitHub 上的版本（%s）不一樣，請重新貼上：" % (len(todo), m.get("build", "?")))
+        for rel in r["missing"]:
+            print("    %s　　（這台沒有這個檔案）" % rel)
+        for rel in r["stale"]:
+            print("    %s" % rel)
+        print("=" * 60)
+    if r["edited_config"]:
+        print("以下設定檔跟 GitHub 版不同（如果是你自己在公司改的，可以不用理）：")
+        for rel in r["edited_config"]:
+            print("    %s" % rel)
+    if todo or r["edited_config"]:
+        print()
+    else:
+        print("所有檔案都是最新版（%s）。\n" % m.get("build", "?"))
+    return 1 if todo else 0
+
+
 def main() -> int:
     # 版本戳記印在最前面。公司環境不一定能 git pull —— 有人是**一個檔案
     # 一個檔案手動貼**的，貼漏一個就會出現「程式行為跟說明對不上」而且
@@ -2083,6 +2145,10 @@ def main() -> int:
     except Exception:                                     # noqa: BLE001
         print("（找不到 core/version.py —— 這個檔案本身就是漏貼的）")
         print()
+
+    # **第一件事：哪幾個檔案還是舊的**（2026-10-16 使用者：公司只能手動貼，
+    # selfcheck 要直接列出沒更新的檔案，不要讓人從契約訊息反推）。
+    stale_rc = _report_stale_files()
 
     # **交接文件不在，不算缺陷。**
     #
@@ -2141,7 +2207,9 @@ def main() -> int:
         width = max(len(b[0]) for b in bad)
         for rel, desc, why in bad:
             print("  %-*s  %-22s %s" % (width, rel, desc, why))
-    if bad or contract_bad:
+    if stale_rc and (bad or contract_bad):
+        print("\n（上面的項目多半是那幾個舊檔造成的：先把最上面列出的檔案貼完，再跑一次。）")
+    if bad or contract_bad or stale_rc:
         return 1
     print("所有修改都已套用。")
     return 0

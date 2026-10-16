@@ -210,8 +210,8 @@ subtitle`、`FieldSpec.hint`、`QUALITY_SUBSCORES`、`SUBSCORE_HELP`）——
 
 ```bash
 python -m compileall -q core ai ui export tools main.py
-python tools/selfcheck.py            # rc=0 才往下
-git add <動到的檔案>                  # 不要 git add -A，會掃進逐字稿與 runs
+python tools/selfcheck.py            # rc=0 才往下；它也會重建 tools/manifest.json
+git add <動到的檔案> tools/manifest.json   # 不要 git add -A，會掃進逐字稿與 runs
 git commit                            # 訊息寫「為什麼」，不是「改了哪幾行」
 git push origin main                  # ← 這一步才算交付
 ```
@@ -227,6 +227,18 @@ git push origin main                  # ← 這一步才算交付
   `BUILD_NOTE` 寫一句這一批修了什麼。那一行會印在每一份診斷輸出的第一行，
   是唯一能確認「兩邊在討論同一版程式」的東西。
 - **push 完把 commit 的短碼告訴使用者**，他才對得起來自己拉到的是不是這一版。
+- **公司那台不能 `git pull`，只能一個檔案一個檔案手動貼**（2026-10-16 使用者確認）。
+  所以 `selfcheck` 一開頭就要**直接列出哪幾個檔案沒貼到或還是舊版**，不能讓使用者
+  從契約訊息的行號反推。做法是 `tools/manifest.json`：每個隨程式散佈的檔案一個指紋
+  （正規化過，行尾 CRLF、BOM、行尾空白不算），由 `tools/manifest.py` 產生。
+  - 開發機跑 `selfcheck` 會**自動重建**它 —— **每次 commit 都要把它一起加進去**，
+    而且要在改完 `core/version.py` 的 `BUILD` **之後**才跑 selfcheck。
+    漏加的話下一次 selfcheck 會在開發機上叫（「上一個 commit 的 manifest 對不上」），
+    推上去則會讓公司那台把**已經貼對的**檔案誤報成舊的。
+  - 新增一類隨程式散佈的檔案（新資料夾、新副檔名）時，要加進 `manifest.INCLUDE`。
+  - 請使用者更新時，告訴他「這一版動到哪些檔案」之外，也提醒**一定要連
+    `tools/manifest.json`、`tools/manifest.py`、`tools/selfcheck.py`、`core/version.py`
+    一起貼**；貼完跑 selfcheck，照它列出的清單補貼到全過為止。
 
 不確定該不該推的時候就推：這個 repo 的預設分支是 `main`，
 歷史是線性的，推錯一版的代價遠小於讓使用者帶著舊版進公司。
