@@ -70,6 +70,7 @@
   "tools/bundle.py": "4e6f3da5e14bcd31",
   "tools/doc_probe.py": "45f2aa5f67f81493",
   "tools/i18n_scan.py": "5f36457e2a976543",
+  "tools/manifest.py": "9c40f1994d8952ba",
   "tools/report.py": "ee652daeee682437",
   "tools/selfcheck.py": "a65f54be1e9288be",
   "tools/shoot.py": "a0a5daed4554c994",

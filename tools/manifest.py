@@ -68,7 +68,10 @@ def is_dev() -> bool:
 
 
 def tracked() -> list:
-    out = _git("-c", "core.quotepath=false", "ls-files").decode("utf-8")
+    # 也收「新加、還沒 commit」的檔案：清單是在 commit 之前重建的，只看已追蹤的
+    # 話，這一輪新增的檔案會漏掉（2026-10-16 manifest.py 自己就漏了一次）。
+    out = _git("-c", "core.quotepath=false", "ls-files", "--cached", "--others",
+               "--exclude-standard").decode("utf-8")
     return sorted(r for r in out.splitlines() if in_scope(r) and os.path.exists(os.path.join(ROOT, r)))
 
 
@@ -124,6 +127,10 @@ def head_consistent() -> list:
     names = sorted(files)
     if not names:
         return []
+    # HEAD 裡有、清單裡沒有的檔案：公司那台根本不會去比對它，貼漏了也不會被點名。
+    head_files = _git("-c", "core.quotepath=false", "ls-tree", "-r", "--name-only",
+                      "HEAD").decode("utf-8").splitlines()
+    unlisted = [r for r in head_files if in_scope(r) and r not in files]
     req = "".join("HEAD:%s\n" % n for n in names).encode("utf-8")
     raw = _git("cat-file", "--batch", inp=req)
     bad, i = [], 0
@@ -139,7 +146,7 @@ def head_consistent() -> list:
         i = nl + 1 + size + 1
         if fingerprint(body, n) != files[n]:
             bad.append(n)
-    return bad
+    return bad + ["%s（不在清單裡）" % r for r in unlisted]
 
 
 if __name__ == "__main__":
