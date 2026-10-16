@@ -19,10 +19,10 @@ import os
 APP_NAME = "URD Studio"
 
 # 每次要請使用者拉新版之前就往上加。格式：日期.當天第幾批
-BUILD = "2026-10-16.3"
+BUILD = "2026-10-16.4"
 
 # 這一批修了什麼 —— 一句話就好，讓使用者對得起來自己拉到的是不是這個
-BUILD_NOTE = "selfcheck 一開頭直接列出沒貼到或還是舊版的檔案（tools/manifest.json）"
+BUILD_NOTE = "回饋代碼加回耗時（第六段，接在最後面）"
 
 
 def git_head() -> str:

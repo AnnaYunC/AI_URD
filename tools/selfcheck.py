@@ -1302,8 +1302,8 @@ CHECKS = [
     ("ui/w_export.py", "QFrame#DocBlock QWidget#Clear", "卡片的透明一律帶選擇器"),
     ("tools/uitest_editing.py", "def test_export_panel", "有工具在守 Export 控制面板"),
     ("tools/uitest_scale.py", "ex.set_advanced(True)", "縮放稽核會打開進階選項再量"),
-    ("core/feedback.py", 'FIELDS = ("urd", "version", "outcome", "scenario", "run")', "回饋代碼照閱讀順序：URD 編號在最前面"),
-    ("core/feedback.py", "if len(parts) >= 6:", "舊的七段／八段回饋代碼照樣拆得開"),
+    ("core/feedback.py", 'FIELDS = ("urd", "version", "outcome", "scenario", "run", "minutes")', "回饋代碼照閱讀順序：URD 編號在最前面，耗時接在最後"),
+    ("core/feedback.py", "if len(parts) >= 7:", "舊的七段／八段回饋代碼照樣拆得開"),
     ("core/feedback.py", "urd_id=getattr(getattr(worker", "失敗時的代碼也帶 URD 編號"),
     # --- 2026-10-14：AI Analysis 從報告改成工作台 ---
     ("ui/theme.py", "QPushButton#Step:checked", "流程導覽的目前那一步是實心主色"),

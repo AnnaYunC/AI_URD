@@ -10,18 +10,21 @@
 runs 資料夾名稱（AI 品質問題只能靠 `runs/<時間>/` 重現）、
 這一次跑了多久、產出幾條需求、失敗在哪一步。
 
-格式是用 ` | ` 分隔的五段，**照閱讀的順序排**（2026-10-15 使用者要求）：
-哪一份 → 哪一版 → 結果如何 → 用了什麼素材 → 去哪裡查。
+格式是用 ` | ` 分隔的六段，**照閱讀的順序排**（2026-10-15 使用者要求）：
+哪一份 → 哪一版 → 結果如何 → 用了什麼素材 → 去哪裡查 → 跑了多久。
 
-    URD 編號 | 版本 | 結果 | 情境 | runs 資料夾
-    URD-329B74F6 | 2026-10-15.6 | ok | S1+S4+S6 | 20261007_143200
+    URD 編號 | 版本 | 結果 | 情境 | runs 資料夾 | 耗時
+    URD-329B74F6 | 2026-10-16.4 | ok | S1+S4+S6 | 20261007_143200 | 18min
 
-**只留特別的資訊**：耗時與需求數拿掉了（打開那份 URD 或 runs 就知道）。
+**只留特別的資訊**：需求數拿掉了（打開那份 URD 就知道）。耗時 2026-10-15 拿掉、
+**2026-10-16 加回來**：UAT 的總工時＝AI 跑的時間＋A13 人工校正，而 runs 資料夾在
+使用者的電腦上，工程師拿不到 —— 不放進代碼就沒有任何地方記得到。
+**接在最後面**，已經照五欄拆的人前五欄的位置不變。
 輸出語言只有**不是中文時**才出現，接在情境後面（`S1+en`）—— 預設值不佔位置。
 
-拿不到的段落一律寫 `-`，段數永遠是五。分流 Excel 依「`|` 的個數」判斷新舊格式
-（`docs/UAT表單設計說明.xlsx` 的「回饋代碼」工作表）：2026-10-15 之前的七段／八段
-代碼照樣拆得開，`parse()` 也一樣。
+拿不到的段落一律寫 `-`，段數永遠是六。分流 Excel 依「`|` 的個數」判斷格式
+（`docs/UAT表單設計說明.xlsx` 的「回饋代碼」工作表）：10/15–10/16 的五段、
+10/15 之前的七段／八段代碼都照樣拆得開，`parse()` 也一樣。
 
 **這一行不含任何會議內容**：沒有專案名稱、沒有檔名、沒有人名。
 它會被貼進一份記名的表單，而表單說明明寫了不收逐字稿與 URD 內文。
@@ -38,7 +41,7 @@ from typing import Iterable, List, Optional
 from .version import BUILD
 
 SEP = " | "
-FIELDS = ("urd", "version", "outcome", "scenario", "run")
+FIELDS = ("urd", "version", "outcome", "scenario", "run", "minutes")
 # 2026-10-15 之前的格式（七段，或加了 URD 編號的八段）。只給 `parse()` 讀舊代碼用。
 LEGACY_FIELDS = ("version", "scenario", "lang", "run", "minutes", "requirements", "outcome", "urd")
 # 預設的輸出語言不寫進代碼（只留特別的資訊）。
@@ -100,6 +103,7 @@ def build(*, kinds: Iterable[str], intake: bool = False, output_lang: str = "",
           run_dir: str = "", outcome: str = "ok", urd_id: str = "") -> str:
     """組出一行回饋代碼。所有參數都是純資料，方便在沒有 Qt 的地方驗。"""
     run = os.path.basename(os.path.normpath(run_dir)) if run_dir else ""
+    mins = run_minutes(run_dir) if run_dir else None
     scen = list(scenario_codes(kinds, intake))
     lang = str(output_lang or "").strip()
     if lang and lang != DEFAULT_LANG:
@@ -110,6 +114,7 @@ def build(*, kinds: Iterable[str], intake: bool = False, output_lang: str = "",
         _clean(outcome) or "-",
         "+".join(scen) or "-",
         run or "-",
+        ("%dmin" % mins) if mins is not None else "-",
     ]
     return SEP.join(_clean(p) or "-" for p in parts)
 
@@ -173,17 +178,18 @@ def form_url(kind: str) -> str:
 def parse(code: str) -> dict:
     """反向：一行代碼 -> 欄位。給分流與驗收工具用。
 
-    **新舊格式都讀**：段數 ≥ 6 就是 2026-10-15 之前的七段／八段（`LEGACY_FIELDS`），
-    換算成新的五個欄位；舊格式裡的輸出語言併回情境（跟新格式一樣只在非預設時出現）。"""
+    **新舊格式都讀**：段數 ≥ 7 就是 2026-10-15 之前的七段／八段（`LEGACY_FIELDS`），
+    換算成新的欄位；舊格式裡的輸出語言併回情境（跟新格式一樣只在非預設時出現）。
+    10/15–10/16 的五段代碼沒有耗時，補 `-`。"""
     parts = [p.strip() for p in (code or "").split("|")]
-    if len(parts) >= 6:
+    if len(parts) >= 7:
         parts += ["-"] * (len(LEGACY_FIELDS) - len(parts))
         old = dict(zip(LEGACY_FIELDS, parts[:len(LEGACY_FIELDS)]))
         scen = old["scenario"]
         if old["lang"] not in ("", "-", DEFAULT_LANG):
             scen = (scen + "+" + old["lang"]) if scen not in ("", "-") else old["lang"]
         return {"urd": old["urd"], "version": old["version"], "outcome": old["outcome"],
-                "scenario": scen, "run": old["run"]}
+                "scenario": scen, "run": old["run"], "minutes": old["minutes"]}
     parts += ["-"] * (len(FIELDS) - len(parts))
     return dict(zip(FIELDS, parts[:len(FIELDS)]))
 

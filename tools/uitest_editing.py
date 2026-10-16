@@ -25,6 +25,7 @@
 """
 
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1553,21 +1554,26 @@ def test_feedback_code(win, project, app):
     code = win.tab_export.feedback_code()
     f = feedback.parse(code)
     parts = [x.strip() for x in code.split("|")]
-    check(len(parts) == len(feedback.FIELDS) == 5, "代碼固定五段", code)
+    check(len(parts) == len(feedback.FIELDS) == 6, "代碼固定六段", code)
     # 2026-10-15 使用者：照閱讀順序排 —— 哪一份 → 哪一版 → 結果 → 素材 → 去哪裡查。
     check(parts[0] == project.doc.meta.urd_id and parts[0].startswith("URD-")
           and parts[1] == BUILD and parts[2] == "ok",
-          "**順序：URD 編號 → 版本 → 結果 → 情境 → runs**", code)
+          "**順序：URD 編號 → 版本 → 結果 → 情境 → runs → 耗時**", code)
     check(f["scenario"] == "S1", "單份逐字稿 -> S1（中文輸出不寫語言）", f["scenario"])
     check(f["run"] not in ("", "-"), "帶著 runs 資料夾名稱", f["run"])
-    check("min" not in code and "REQ" not in code,
-          "**只留特別的資訊**：沒有耗時與需求數", code)
+    # 2026-10-16 使用者：耗時加回來（UAT 的總工時要用），接在最後面；需求數仍然不放。
+    check(re.fullmatch(r"\d+min", parts[5]) is not None and "REQ" not in code,
+          "**耗時接在最後一段**（例：18min），沒有需求數", code)
+    check(feedback.parse("URD-1 | 2026-10-15.6 | ok | S1 | 20261015_143200")["minutes"] == "-"
+          and feedback.parse("URD-1 | 2026-10-15.6 | ok | S1 | 20261015_143200")["run"]
+          == "20261015_143200", "10/15–10/16 的五段代碼照樣拆得開（耗時補 -）")
     check(feedback.parse(feedback.build(kinds=["interview"], output_lang="en"))["scenario"]
           == "S1+en", "輸出語言不是中文時才出現，接在情境後面")
     old = "2026-10-13.1 | S1 | zh-TW | 20261013_143200 | 18min | 12REQ | ok"
     of = feedback.parse(old)
     check(of["outcome"] == "ok" and of["urd"] == "-" and of["version"] == "2026-10-13.1"
-          and of["run"] == "20261013_143200",
+          and of["run"] == "20261013_143200"
+          and of["minutes"] == "18min",
           "舊的七段代碼照樣拆得開（換算成新欄位）", str(of))
     old8 = old + " | URD-11112222"
     check(feedback.parse(old8)["urd"] == "URD-11112222", "舊的八段代碼帶得出 URD 編號")
@@ -1588,7 +1594,7 @@ def test_feedback_code(win, project, app):
         check(got == want, "情境 %s%s -> %s" % (kinds, "+intake" if intake else "", want), got)
 
     check(len(feedback.build(kinds=[], run_dir="").split("|")) == len(feedback.FIELDS),
-          "什麼都拿不到時仍然是五段（寫 -）")
+          "什麼都拿不到時仍然是六段（寫 -）")
     check(len(feedback.build(kinds=["interview"], outcome="fail@a|b").split("|"))
           == len(feedback.FIELDS),
           "段落裡有 | 也不會多拆一段")
@@ -1606,7 +1612,7 @@ def test_feedback_code(win, project, app):
                         attachments=[att], want_intake=True)
     fc = feedback.from_worker(wk, "Extract")
     ff = feedback.parse(fc)
-    check(len(fc.split("|")) == len(feedback.FIELDS), "失敗時的代碼也是五段", fc)
+    check(len(fc.split("|")) == len(feedback.FIELDS), "失敗時的代碼也是六段", fc)
     check(ff["urd"] == wk.meta.urd_id, "失敗時也帶得出 URD 編號", ff["urd"])
     check("Language" not in fc and "<" not in fc, "失敗時的輸出語言是代碼，不是物件", fc)
     check(ff["scenario"] == "S1+S4+S6", "失敗時的情境從 worker 的輸入判定", ff["scenario"])
