@@ -219,6 +219,7 @@ class MainWindow(QMainWindow):
         self.active_kind = ""
         self.thread: Optional[QThread] = None
         self.worker: Optional[PipelineWorker] = None
+        self._terms_dlg = None              # 正在等使用者確認的專有名詞對話框
         self.tr_thread: Optional[QThread] = None
         self.tr_worker = None
         # **版本要在視窗標題上看得到。**
@@ -469,6 +470,7 @@ class MainWindow(QMainWindow):
         self.worker.run_dir_ready.connect(self.processing.set_run_dir)
         self.worker.overall.connect(self.processing.on_overall)
         self.worker.terms_proposed.connect(self._on_terms_proposed)
+        self.worker.terms_timed_out.connect(self._on_terms_timed_out)
         self.worker.finished.connect(self._on_finished)
         self.worker.failed.connect(self._on_failed)
         self.thread.start()
@@ -561,15 +563,31 @@ class MainWindow(QMainWindow):
         if not self.isActiveWindow():
             from PyQt5.QtWidgets import QApplication
             QApplication.alert(self, 0)
-        dlg = TermsDialog(candidates, self)
+        timeout_s = getattr(self.worker, "terms_timeout_s", 0) if self.worker else 0
+        dlg = TermsDialog(candidates, self, timeout_s=timeout_s)
+        self._terms_dlg = dlg
         try:
             dlg.exec_()
             result = dlg.result_candidates()
         except Exception:                                   # noqa: BLE001
             result = []
         finally:
+            self._terms_dlg = None
             if self.worker:
                 self.worker.set_terms(result)
+
+    def _on_terms_timed_out(self):
+        """worker 等不到回覆、已經自己往下走了：把對話框收掉。
+
+        不收的話畫面上留著一個按什麼都沒有作用的對話框，使用者回來按了
+        「套用並繼續」，以為校正生效了，其實 worker 早就略過了。
+        `set_terms()` 照樣會在 `_on_terms_proposed` 的 finally 裡被叫到，
+        worker 那邊已經拿快照走了，晚到的結果不會被讀進去。
+        """
+        dlg = self._terms_dlg
+        if dlg is not None:
+            dlg.reject()
+        self.processing.append_log("warn", tr("專有名詞確認逾時，已略過校正，分析繼續進行。"))
 
     def _cancel(self):
         if self.worker and self.thread and self.thread.isRunning():

@@ -1261,9 +1261,28 @@ class RequirementTable(QFrame):
         d.setStyleSheet(T.with_tip("font-size:%dpx; color:%s; background:transparent;"
                         % (T.FS_SM, T.TEXT_2)))
         l.addWidget(t); l.addWidget(d)
+        # 標記列：「未經訪談確認」與「N 則補充」。前者跟 RequirementDetailCard
+        # 同一個判定 —— 以前只有點進細節才看得到，而審 20 條需求的人是在
+        # 清單上決定先看哪一條的。**不放 SOURCE 欄**：那欄 104px，這幾個字
+        # 放不下，被裁掉不會拋錯。列高是從這個 widget 的 sizeHint 算的，
+        # 多一列 pill 會自己長高（`_apply_row_heights`）。
+        tags = []
+        if self.doc.is_document_only(req.evidence):
+            warn = Pill(tr("未經訪談確認"), T.INDIGO, T.INDIGO_SOFT)
+            warn.setToolTip(tr("這條需求的佐證全部來自參考文件，沒有任何訪談佐證。"
+                               "文件記載的是現況，不等於有人提出的需求，請務必向使用者確認。"))
+            tags.append(warn)
         cnt = self.doc.note_count("req:%s" % req.id)
         if cnt:
-            l.addWidget(Pill.plain(tr("%d 則補充") % cnt), 0, Qt.AlignLeft)
+            tags.append(Pill.plain(tr("%d 則補充") % cnt))
+        if tags:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(T.S1)
+            for p in tags:
+                row.addWidget(p, 0, Qt.AlignLeft)
+            row.addStretch(1)
+            l.addLayout(row)
         return w
 
     @staticmethod

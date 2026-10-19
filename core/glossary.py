@@ -264,6 +264,10 @@ class Glossary:
     """詞表。``rules`` 為 correct -> [wrong...]，比對時長詞優先避免部分覆蓋。"""
     rules: List[dict] = field(default_factory=list)
     enabled: bool = True
+    # 使用者在詞表管理裡刪掉的**隨程式散佈**規則，[wrong, correct]。
+    # 共用詞表是唯讀資源（鐵則 8），刪不掉原檔，只能在個人檔裡記一筆「不要用」。
+    # 不記的話下一次載入它又會從共用詞表回來，使用者會以為刪除沒有作用。
+    disabled: List[List[str]] = field(default_factory=list)
 
     @staticmethod
     def _read(path: str) -> Optional[dict]:
@@ -293,13 +297,27 @@ class Glossary:
         if user is not None:
             gl = gl.extend(user.get("rules", []))
             gl.enabled = bool(user.get("enabled", gl.enabled))
+            gl.disabled = [[str(p[0]), str(p[1])] for p in user.get("disabled", [])
+                           if isinstance(p, (list, tuple)) and len(p) == 2]
+            gl._drop_disabled()
         return gl
+
+    def _drop_disabled(self):
+        off = {(w, c) for w, c in self.disabled}
+        if not off:
+            return
+        for r in self.rules:
+            c = str(r.get("correct", ""))
+            r["wrong"] = [w for w in r.get("wrong", []) if (str(w), c) not in off]
+        self.rules = [r for r in self.rules if r.get("wrong")]
 
     def save(self, path: str):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"enabled": self.enabled, "rules": self.rules},
-                      f, ensure_ascii=False, indent=2)
+            data = {"enabled": self.enabled, "rules": self.rules}
+            if self.disabled:
+                data["disabled"] = self.disabled
+            json.dump(data, f, ensure_ascii=False, indent=2)
 
     def sanitize(self) -> List[Tuple[str, str]]:
         """就地移除有害的既有規則，回傳被移除的 (wrong, correct)。
@@ -343,7 +361,8 @@ class Glossary:
             for w in r.get("wrong", []):
                 if w and w not in tgt["wrong"]:
                     tgt["wrong"].append(w)
-        return Glossary(rules=merged, enabled=self.enabled)
+        return Glossary(rules=merged, enabled=self.enabled,
+                        disabled=[list(p) for p in self.disabled])
 
     def learn(self, rules: List[dict], path: str) -> Tuple[int, str]:
         """把新確認的詞寫回設定檔，讓詞表隨著使用累積。
@@ -355,6 +374,10 @@ class Glossary:
         使用者卻以為已經記住了，下一份逐字稿又要重新確認一次同樣的詞。
         """
         before = sum(len(r.get("wrong", [])) for r in self.rules)
+        # 使用者剛確認過的詞，就算以前在詞表管理裡停用過，也是他現在要的。
+        back = {(str(w), str(r.get("correct", ""))) for r in rules or []
+                for w in r.get("wrong", [])}
+        self.disabled = [p for p in self.disabled if (p[0], p[1]) not in back]
         merged = self.extend(rules)
         self.rules = merged.rules
         after = sum(len(r.get("wrong", [])) for r in self.rules)
@@ -417,3 +440,151 @@ def summarize(log: List[Correction]) -> str:
     return "專有名詞校正：%d 行 %d 處（%s%s）" % (
         len({c.line_ref for c in log}), len(log), detail,
         "…" if len(kinds) > 5 else "")
+
+
+# ---------------------------------------------------------------------------
+# 詞表管理（§10 第 7 項）
+# ---------------------------------------------------------------------------
+# 以前只能手動編輯 `%LOCALAPPDATA%\URD Studio\config\glossary.json`。守門擋得掉
+# 子字串、否定詞、常用語，擋不掉「AI 猜錯專有名詞而使用者剛好也沒發現」——
+# 那一條錯的規則會在之後每一次執行都改到逐字稿。所以需要一個看得到、刪得掉
+# 的地方。
+#
+# **人手打的規則走跟 AI 提案同一套守門。** `point -> pain point` 這種每跑一次
+# 就疊一層的規則，人一樣打得出來；而詞表會持久化，錯了會持續惡化。
+
+@dataclass
+class GroupView:
+    """管理畫面上的一組：一個正確詞與它的錯誤寫法。"""
+    correct: str
+    wrong: List[str]
+    builtin: List[str]          # wrong 裡面來自隨程式散佈詞表的那些
+    lang: str = ""
+
+
+class GlossaryEditor:
+    """在記憶體裡編輯詞表，`save()` 才寫檔。取消就什麼都不留。
+
+    個人檔只寫「跟共用詞表不同的部分」＋停用清單：共用詞表是唯讀資源，
+    新版程式加進去的詞要能自動生效，不能被個人檔裡的舊拷貝蓋住。
+    """
+
+    def __init__(self, path: str, base_path: str = ""):
+        self.path = path
+        base = Glossary._read(base_path) or {"rules": list(DEFAULT_RULES)}
+        self._base = {(str(w), str(r.get("correct", "")))
+                      for r in base.get("rules", []) for w in r.get("wrong", [])}
+        self.gl = Glossary.load(path, base_path)
+
+    # -- 讀 ------------------------------------------------------------
+    def groups(self) -> List[GroupView]:
+        out = []
+        for r in self.gl.rules:
+            c = str(r.get("correct", ""))
+            ws = [str(w) for w in r.get("wrong", [])]
+            if not c or not ws:
+                continue
+            out.append(GroupView(c, ws, [w for w in ws if (w, c) in self._base],
+                                 str(r.get("lang", ""))))
+        return sorted(out, key=lambda g: g.correct.lower())
+
+    def count(self) -> int:
+        return sum(len(g.wrong) for g in self.groups())
+
+    # -- 改 ------------------------------------------------------------
+    def _pairs(self) -> List[Tuple[str, str]]:
+        return [(str(w), str(r.get("correct", "")))
+                for r in self.gl.rules for w in r.get("wrong", [])]
+
+    def _check(self, correct: str, wrong: str, ignore=()) -> str:
+        known = {w for w, _c in self._pairs() if (w, _c) not in ignore}
+        why = _reject(correct, wrong, known)
+        if why:
+            return why
+        if any(w == correct for w, _c in self._pairs() if (w, _c) not in ignore):
+            # 新的正確詞剛好是別組的錯詞：套用時它會先被換掉，這組永遠不生效。
+            return "正確詞是另一組的錯誤寫法，兩條規則會互相打架"
+        pairs = [(w, c) for w, c in self._pairs() if (w, c) not in ignore]
+        pairs.append((wrong, correct))
+        pairs.sort(key=lambda p: len(p[0]), reverse=True)
+        sample = "\n".join(t for p in pairs for t in p)
+        if not _idempotent(pairs, sample):
+            return "跟既有規則會連鎖取代（A→B、B→C），套用兩次結果不同"
+        return ""
+
+    def add(self, correct: str, wrongs: List[str]) -> List[Tuple[str, str]]:
+        """新增錯誤寫法。回傳被駁回的 (wrong, 理由)；通過的直接加進去。"""
+        correct = (correct or "").strip()
+        rejected: List[Tuple[str, str]] = []
+        if not correct:
+            return [(w, "沒有填正確詞") for w in wrongs if w.strip()] or [("", "沒有填正確詞")]
+        clean = []
+        for w in wrongs:
+            w = w.strip()
+            if w and w not in clean:
+                clean.append(w)
+        if not clean:
+            return [("", "沒有填錯誤寫法")]
+        for w in clean:
+            why = self._check(correct, w)
+            if why:
+                rejected.append((w, why))
+                continue
+            self.gl = self.gl.extend([{"correct": correct, "wrong": [w]}])
+            self.gl.disabled = [p for p in self.gl.disabled if (p[0], p[1]) != (w, correct)]
+        return rejected
+
+    def remove(self, correct: str, wrong: str):
+        for r in self.gl.rules:
+            if str(r.get("correct", "")) == correct:
+                r["wrong"] = [w for w in r.get("wrong", []) if str(w) != wrong]
+        self.gl.rules = [r for r in self.gl.rules if r.get("wrong")]
+        if (wrong, correct) in self._base and [wrong, correct] not in self.gl.disabled:
+            self.gl.disabled.append([wrong, correct])
+
+    def remove_group(self, correct: str):
+        for g in self.groups():
+            if g.correct == correct:
+                for w in list(g.wrong):
+                    self.remove(correct, w)
+
+    def rename(self, old: str, new: str) -> str:
+        """改正確詞。整組一起改；有任何一條過不了守門就整組不動，回傳理由。"""
+        new = (new or "").strip()
+        if new == old:
+            return ""
+        g = next((x for x in self.groups() if x.correct == old), None)
+        if g is None:
+            return "找不到這一組"
+        mine = {(w, old) for w in g.wrong}
+        for w in g.wrong:
+            why = self._check(new, w, ignore=mine)
+            if why:
+                return "%s：%s" % (w, why)
+        lang = g.lang
+        self.remove_group(old)
+        rule = {"correct": new, "wrong": list(g.wrong)}
+        if lang:
+            rule["lang"] = lang
+        self.gl = self.gl.extend([rule])
+        return ""
+
+    # -- 存 ------------------------------------------------------------
+    def save(self) -> str:
+        """寫回個人詞表。回傳錯誤訊息，空字串代表成功。"""
+        own = []
+        for r in self.gl.rules:
+            c = str(r.get("correct", ""))
+            ws = [str(w) for w in r.get("wrong", []) if (str(w), c) not in self._base]
+            if ws:
+                rule = {"correct": c, "wrong": ws}
+                if r.get("lang"):
+                    rule["lang"] = r["lang"]
+                own.append(rule)
+        out = Glossary(rules=own, enabled=self.gl.enabled,
+                       disabled=[list(p) for p in self.gl.disabled])
+        try:
+            out.save(self.path)
+        except (OSError, ValueError) as e:     # ValueError：路徑含非法字元
+            return str(e)
+        return ""

@@ -12,7 +12,9 @@ from __future__ import annotations
 from typing import List
 
 from core.i18n import tr
-from PyQt5.QtCore import Qt
+import time
+
+from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtWidgets import (QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel,
                              QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
@@ -86,7 +88,7 @@ class TermRow(QFrame):
 
 
 class TermsDialog(QDialog):
-    def __init__(self, candidates: List[Candidate], parent=None):
+    def __init__(self, candidates: List[Candidate], parent=None, timeout_s: float = 0):
         super().__init__(parent)
         self.setWindowTitle(tr("確認專有名詞校正"))
         self.setMinimumSize(T.sp(720), T.sp(560))
@@ -101,6 +103,18 @@ class TermsDialog(QDialog):
         lay.addWidget(label(
             "勾選的項目會在本地取代，並寫回 config/glossary.json，"
             "下次遇到同樣的詞就不必再問 AI。未勾選的維持原文。", "Muted"))
+        # 逾時倒數（§10 第 6 項）。**倒數只是顯示，決定權在 worker**：
+        # 時間到時 worker 自己往下走並發 `terms_timed_out`，由 MainWindow
+        # 關掉這個對話框。兩邊各自計時的話，總有一邊會比另一邊早一點。
+        self.countdown = label("", "Muted")
+        self.countdown.setVisible(timeout_s > 0)
+        lay.addWidget(self.countdown)
+        self._deadline = time.monotonic() + timeout_s if timeout_s > 0 else None
+        if self._deadline is not None:
+            self._tick_timer = QTimer(self)
+            self._tick_timer.timeout.connect(self._tick)
+            self._tick_timer.start(1000)
+            self._tick()
         lay.addWidget(hline())
 
         area = QScrollArea()
@@ -138,6 +152,12 @@ class TermsDialog(QDialog):
         foot.addWidget(btn_skip)
         foot.addWidget(btn_ok)
         lay.addLayout(foot)
+
+    def _tick(self):
+        left = max(0, int(self._deadline - time.monotonic()))
+        self.countdown.setText(
+            tr("%d 分 %02d 秒內沒有回應會自動略過校正（原文不變、不寫入詞表），分析照常繼續。")
+            % (left // 60, left % 60))
 
     def _set_all(self, on: bool):
         for r in self.rows:

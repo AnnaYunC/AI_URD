@@ -1343,6 +1343,26 @@ CHECKS = [
     ("ui/tab_urd.py", "self.doc.remember(\"req:\" + r.id)", "清單上改優先級也記得 AI 版本"),
     ("ui/tab_intake.py", "link_button(\"Revert\")", "Intake 的還原改叫 Revert"),
     ("tools/uitest_editing.py", "def test_urd_revert", "有工具在守 URD 的 Revert"),
+    # --- 2026-10-19：§10 第 4–7 項 ---
+    ("ai/prompts/rules/p2_no_doc_reqs.md", "現況文件不能單獨生出一條需求", "P2 禁令片段"),
+    ("ai/prompts/p2_consolidate.md", "{doc_rule}", "P2 有禁令插槽"),
+    ("ai/engine.py", "doc_rule=self._p2_doc_rule()", "P2 送出時帶禁令"),
+    ("ai/engine.py", "def _warn_doc_only_reqs", "AI 沒遵守禁令時 log 得出來"),
+    ("tools/uitest_attachment.py", "def test_p2_doc_rule", "有工具在守 P2 禁令"),
+    ("ui/tab_urd.py", "if self.doc.is_document_only(req.evidence):\n            warn = Pill",
+     "需求清單也標「未經訪談確認」"),
+    ("core/settings.py", "\"terms_timeout_min\": 10", "確認關卡預設 10 分鐘逾時"),
+    ("ai/engine.py", "def _wait_terms", "確認關卡會逾時"),
+    ("ai/engine.py", "terms_timed_out = pyqtSignal()", "逾時通知 UI"),
+    ("ui/app.py", "def _on_terms_timed_out", "逾時時收掉對話框"),
+    ("ui/w_terms.py", "def _tick", "對話框顯示倒數"),
+    ("core/glossary.py", "class GlossaryEditor", "詞表管理的編輯模型"),
+    ("core/glossary.py", "def _drop_disabled", "共用詞表規則可在個人檔停用"),
+    ("ui/w_glossary.py", "class GlossaryDialog", "詞表管理對話框"),
+    ("ui/w_upload.py", "self.btn_glossary.clicked.connect(self._open_glossary)", "Upload 頁的詞表入口"),
+    ("tools/uitest_terms.py", "def test_timeout", "有工具在守逾時"),
+    ("tools/uitest_terms.py", "def test_editor", "有工具在守詞表管理"),
+    ("tools/testrun.py", "\"uitest_terms\"", "testrun 有跑 uitest_terms"),
 ]
 
 

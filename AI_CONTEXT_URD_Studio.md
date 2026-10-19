@@ -67,6 +67,33 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-19：§10 第 4–7 項（P2 禁令、清單標記、確認逾時、詞表管理）
+
+使用者選的四項，全部在開發機用 mock 驗過（含負向控制）。**P2 禁令 AI 有沒有遵守
+只能看公司的真實 response**，那一項是「已實作，未驗證」。
+
+| 項目 | 做了什麼 |
+|---|---|
+| **P2 不可只憑文件生需求**（§10 第 12 項） | `ai/prompts/rules/p2_no_doc_reqs.md` 經 `{doc_rule}` 注入 `p2_consolidate.md`，**點名哪幾份是現況文件**（`D1：sop.md`），AI 才知道哪個 `line_ref` 前綴算文件。只在「有逐字稿或追問表、而且有現況文件」時注入 —— 只有文件的降級模式套這條會一條需求都產不出來；標成「有人提出的需求」的文件也不套。P2 之後 `_warn_doc_only_reqs()` 數「只有文件佐證」的需求，有就 log warn 並點名（唯一能發現 AI 沒聽話的管道）。不刪：它們照樣掛「未經訪談確認」 |
+| **需求清單標「未經訪談確認」** | `RequirementTable._req_cell()` 摘要下面一列標記，跟「N 則補充」同列。不放 SOURCE 欄（104px 放不下會被裁）。列高本來就從 sizeHint 算 |
+| **確認關卡逾時**（§10 第 6 項） | `settings.terms_timeout_min` 預設 **10**（使用者定）。`engine._wait_terms()` 等到時間就**一個都不套用、不寫詞表**（使用者選 A：沒人確認的規則不可以改到逐字稿），log warn 列出跳過的詞，發 `terms_timed_out` 讓 `MainWindow` 收掉對話框。回傳的是當下快照 —— 對話框關掉時 finally 照樣會 `set_terms()`，那一發晚到的結果不能被讀進去。對話框顯示倒數，決定權在 worker（兩邊各自計時總有一邊早一點）|
+| **詞表管理**（§10 第 7 項） | Upload 頁「管理詞表」→ `ui/w_glossary.py`。改在記憶體裡（`core.glossary.GlossaryEditor`），按儲存才寫檔。**人手打的規則走跟 AI 提案同一套守門**（`_reject` ＋ 冪等性 ＋「正確詞是別組的錯詞」）。共用詞表是唯讀資源，刪掉＝個人檔的 `disabled` 清單，`Glossary.load()` 會濾掉（pipeline 與畫面同一個入口）；使用者之後在確認關卡又選了同一個詞，`learn()` 會把它從停用清單拿掉。個人檔只寫跟共用詞表不同的部分 |
+
+新的驗收工具 `tools/uitest_terms.py`（已進 `testrun.py`）。順帶發現：**範例逐字稿裡沒有
+mock 提的那兩個誤植**，所以既有的每一支 uitest 跑到 Terms 時守門都全部駁回、確認關卡
+從來沒出現過。`uitest_terms` 自己複製一份逐字稿把誤植放回去，並檢查「mock 真的提出了
+候選詞」，不然它也會什麼都沒測到。
+
+負向控制（monkeypatch，不落檔）：逾時也套用 → 叫兩條；不發逾時訊號 → 叫；
+`_drop_disabled` 變 no-op → 叫兩條；守門變永遠通過 → 叫五條；清單重建不延後 →
+`RuntimeError: wrapped C/C++ object of type WrongItem has been deleted`（鐵則 14）；
+MainWindow 不收對話框 → 叫；P2 降級模式也注入禁令／不 warn → 叫兩條；
+需求清單判定永遠 False → 叫。
+
+**守門的駁回理由是中文**（`core/glossary._reject` 的字串，跟 engine log 同一批），
+英文介面下詞表管理的錯誤訊息會是中文。要翻的話理由要改成 key ＋ `tr()`，
+否則 `i18n_scan` 掃不到。
+
 ### 2026-10-16：回饋代碼加回耗時（第六段）
 
 使用者要求。UAT 的總工時＝AI 跑的時間＋A13 人工校正，而 runs 資料夾在使用者的電腦上、
@@ -4020,7 +4047,7 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 | **執行紀錄保留上限** | `core/project.prune_runs()`，`settings.runs_keep` 預設 30（§0.1 2026-09-04） |
 | **匯出前複核守門** | `core/completeness.confirmation_needed_stats()`，只在「一項都還沒確認」時攔（§0.1 2026-09-04） |
 | **語言選單誠實化** | `core/i18n.available()` 只列真的有翻譯的語言，空骨架檔（0% 翻譯）不再誤導使用者（§0.1 2026-09-04） |
-| **需求卡片的未經訪談確認標記** | `RequirementDetailCard` 補上跟 `FieldCard` 一樣的 `is_document_only()` 判定（§0.1 2026-09-04）。**`RequirementTable` 清單視圖還沒補**，見 §10 |
+| **需求卡片的未經訪談確認標記** | `RequirementDetailCard` 補上跟 `FieldCard` 一樣的 `is_document_only()` 判定（§0.1 2026-09-04）。清單視圖（`RequirementTable`）2026-10-19 補上 |
 | **匯出的版面標籤在地化** | `export/labels.py`，標籤跟著 `Meta.output_lang`（不是 UI 語系）。2026-09-04 那句「版面標籤仍是繁中」的誠實聲明**已經拿掉** —— 它描述的是一個 bug，修好之後留著等於在說我們還沒修（2026-09-14）|
 | **公司驗收六項** | Unverified 標籤、匯出檔名易讀化（`readable_stem`）、需求跳轉捲動對齊、視窗尺寸不隨 UI 縮放變化、app 字型 `setFamilies()`、AI Analysis ⓘ 熱區放大（§0.1 2026-09-04）。Processing 頁順帶補了缺的捲動保護 |
  
@@ -4107,11 +4134,8 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
 
    **要寄給 JASM / ESMC 同仁填之前先讀第 2 項**：個資遮罩規則目前只認
    台灣格式，那是比翻譯優先的合規前置條件。
-6. **Terms 確認關卡的逾時保護**
-   worker 無限期阻塞等待使用者。離座太久會導致 SSO 過期。
-7. **詞表管理介面**
-   守門擋得掉子字串、否定詞、常用語，擋不掉「AI 猜錯專有名詞而使用者剛好也沒發現」。
-   目前只能手動編輯 JSON。
+6. ~~**Terms 確認關卡的逾時保護**~~ —— **2026-10-19 已做**（10 分鐘、逾時不套用，§0.1）。
+7. ~~**詞表管理介面**~~ —— **2026-10-19 已做**（Upload 頁「管理詞表」，§0.1）。
 8. **多語的剩餘部分**
    Mock 假資料與範例逐字稿仍是中文（英文版 `sample_transcript_en.txt` 已有）。
 9. **流程圖：subgraph 與泳道**
@@ -4132,7 +4156,10 @@ python tools/bundle.py unpack <file>   # 還原到 ./restored/
    - 一份**接近真實長度**的逐字稿。
    - 一次「從 Upload 一路跑到匯出」的實際使用紀錄：卡在哪裡、
      哪一步看不懂。從那份清單排下一輪，比繼續猜版面有價值得多。
-12. **`p2_consolidate.md` 補一條「不可只憑文件事實生需求」的禁令**
+12. ~~**`p2_consolidate.md` 補一條「不可只憑文件事實生需求」的禁令**~~ ——
+   **2026-10-19 已做**（`rules/p2_no_doc_reqs.md` ＋ `_warn_doc_only_reqs()`，§0.1）。
+   **已實作，未驗證**：AI 遵不遵守只能看公司的真實 response（log 出現
+   「AI 未遵守『現況文件不能單獨生出需求』」就是沒聽話）。以下是當初的評估：
    （2026-09-04 釐清「參考資料實際用在哪裡」時發現）P2 收斂需求時，
    `facts` 陣列裡逐字稿與參考文件的事實混在一起（靠 `evidence.source_id`
    分辨），提示詞只說「把零散事實收斂成需求」，**沒有講清楚不可以只憑

@@ -352,7 +352,18 @@ class UploadPage(QWidget):
         # 資料夾名稱獨立一行：估算那一行已經有四段資訊，再塞就沒有人會讀。
         self.folder_hint = label("", "Faint")
         self.folder_hint.setWordWrap(True)
-        bl.addWidget(self.folder_hint)
+        # 詞表唯一看得到的地方就是估算那一行的「詞表 N 詞」，管理入口跟著放在它
+        # 上面這一行。**不要跟估算放同一列**：估算是不換行的，英文版本來就只
+        # 剩幾 px 餘裕，多一顆按鈕就被擠到放不下（uitest_scale 量過）。
+        hint_row = QHBoxLayout()
+        hint_row.setSpacing(T.S3)
+        hint_row.addWidget(self.folder_hint, 1)
+        self.btn_glossary = QPushButton(tr("管理詞表"))
+        self.btn_glossary.setObjectName("Link")
+        self.btn_glossary.setToolTip(tr("查看、新增或移除專有名詞校正規則"))
+        self.btn_glossary.clicked.connect(self._open_glossary)
+        hint_row.addWidget(self.btn_glossary)
+        bl.addLayout(hint_row)
 
         foot = QHBoxLayout()
         foot.setSpacing(T.S3)
@@ -461,6 +472,12 @@ class UploadPage(QWidget):
                sum(e["calls"] for e in ests) + 1,
                sum(e["minutes_low"] for e in ests),
                sum(e["minutes_high"] for e in ests), n_terms))
+
+    def _open_glossary(self):
+        from .w_glossary import open_glossary
+        if open_glossary(self):
+            self._update_estimate()
+            self._refresh()
 
     def _rebuild_transcript_rows(self):
         while self.tr_box.count():

@@ -449,6 +449,22 @@ def test_requirement_doc_only_pill():
           "**負向控制**：混了訪談佐證就不該出現這個警示",
           "混進去代表已經有人講過，不是文件單方面記載")
 
+    # 需求清單也要看得到 —— 審 20 條需求的人是在清單上決定先看哪一條的。
+    from ui.tab_urd import RequirementTable
+    doc.requirements = [doc_only, from_interview]
+    tb = RequirementTable(doc)
+
+    def row_warn(r):
+        cell = tb.tb.cellWidget(r, 1)
+        return any(p.text() == "未經訪談確認" for p in cell.findChildren(Pill))
+
+    check(row_warn(0), "需求清單：只有文件佐證的那一列有「未經訪談確認」")
+    check(not row_warn(1), "**負向控制**：需求清單上有訪談佐證的那一列沒有")
+    cell0 = tb.tb.cellWidget(0, 1)
+    check(tb.tb.rowHeight(0) >= cell0.sizeHint().height(),
+          "多了標記列之後列高跟著長高，標記沒被裁掉",
+          "列高 %d < 內容 %d" % (tb.tb.rowHeight(0), cell0.sizeHint().height()))
+
     no_doc_card = RequirementDetailCard(doc_only)   # 不傳 doc（舊呼叫端/測試的情境）
     check(not any(isinstance(p, Pill) and p.text() == "未經訪談確認"
                  for p in no_doc_card.findChildren(Pill)),
@@ -553,6 +569,75 @@ def test_reference_kinds(tmp):
           "同一條規則的話，標示種類就只是裝飾")
 
 
+def test_p2_doc_rule(tmp):
+    """P2 收斂需求時：現況文件不能單獨生出一條需求（§10 第 12 項）。
+
+    P1 的 `_strip_doc_wants()` 擋得住文件產出痛點，但擋不住 P2 拿文件的
+    constraints／as_is_steps 收斂成一條需求。那一步本地無法事先擋，所以是
+    「提示詞禁令 ＋ 事後計數」。這裡驗三件事：
+
+    * 有訪談＋現況文件 -> 禁令進提示詞，而且點名是哪幾份文件。
+    * **只有文件 -> 不注入**。那是 §11.6 的降級模式，套這條會一條需求都
+      產不出來；那種情況靠「未經訪談確認」標示，不靠禁令。
+    * 文件標成「有人提出的需求」-> 不注入，那種文件本來就該生需求。
+    * AI 沒聽話時 log 得出來是哪幾條。
+    """
+    print("\n[P2：現況文件不能單獨生出需求]")
+    from PyQt5.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv[:1])   # noqa: F841
+    from ai import engine as E
+    from ai.provider import MockProvider
+    from core import attachment as A, transcript as tr
+    from core.schema import (Evidence, Meta, Requirement, Source, SRC_KIND_DOCUMENT,
+                             SRC_KIND_INTERVIEW, SRC_KIND_REQDOC, URDDocument)
+
+    md = os.path.join(tmp, "sop_p2.md")
+    with open(md, "w", encoding="utf-8") as f:
+        f.write(MD_DOC)
+    t = tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+
+    def worker(with_tx, kind=SRC_KIND_DOCUMENT):
+        a, _ = A.parse_file(md, "D1")
+        a.kind = kind
+        return E.PipelineWorker(Meta(title="X"), t if with_tx else None,
+                                MockProvider(delay=0), attachments=[a])
+
+    both = worker(True)._p2_doc_rule()
+    check("現況文件不能單獨生出一條需求" in both and "D1：sop_p2.md" in both,
+          "有訪談＋現況文件：禁令注入並點名文件",
+          "沒點名的話 AI 不知道哪個 line_ref 前綴算文件")
+    check("{doc_sources}" not in both, "禁令裡的文件清單有被填進去")
+    check(worker(False)._p2_doc_rule() == "",
+          "**只有文件：不注入禁令**",
+          "注入的話降級模式一條需求都產不出來")
+    check(worker(True, SRC_KIND_REQDOC)._p2_doc_rule() == "",
+          "文件標成「有人提出的需求」：不注入")
+    prompt = E.load_prompt("p2_consolidate", facts="[]", priority_labels="",
+                           doc_rule=both)
+    check("現況文件不能單獨生出一條需求" in prompt and "{doc_rule}" not in prompt,
+          "p2_consolidate 有 {doc_rule} 插槽而且被換掉")
+    plain = E.load_prompt("p2_consolidate", facts="[]", priority_labels="", doc_rule="")
+    check("{doc_rule}" not in plain, "沒有禁令時插槽換成空字串，不留字面變數")
+
+    w = worker(True)
+    logs = []
+    w.log.connect(lambda lvl, msg: logs.append((lvl, msg)))
+    doc = URDDocument.blank(Meta())
+    doc.sources = [Source(id="T1", kind=SRC_KIND_INTERVIEW, title="逐字稿"),
+                   Source(id="D1", kind=SRC_KIND_DOCUMENT, title="sop_p2.md")]
+    doc.requirements = [
+        Requirement(id="REQ-01", item="文件推出來的",
+                    evidence=[Evidence(source_id="D1", line_ref="D1-0001", quote="x")]),
+        Requirement(id="REQ-02", item="有人講過的",
+                    evidence=[Evidence(source_id="T1", line_ref="L0001", quote="y")]),
+    ]
+    n = w._warn_doc_only_reqs(doc)
+    warned = [m for lvl, m in logs if lvl == "warn" and "REQ-01" in m]
+    check(n == 1 and warned and "REQ-02" not in warned[0],
+          "AI 沒聽話時 log 一則 warn，只點名只有文件佐證的那一條",
+          "實際 n=%d、log=%r" % (n, logs))
+
+
 def main() -> int:
     tmp = tempfile.mkdtemp(prefix="urd_att_")
     try:
@@ -562,6 +647,7 @@ def main() -> int:
         test_downgrade()
         test_pipeline_and_export(tmp)
         test_reference_kinds(tmp)
+        test_p2_doc_rule(tmp)
         test_export_evidence()
         test_requirement_doc_only_pill()
     finally:

@@ -14,13 +14,15 @@ import json
 import os
 import traceback
 import threading
+import time
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
 from core import (aspect, completeness, evidence as evcheck, glossary as gloss,
-                  lang, priority, project as proj, schema, transcript as tr)
+                  lang, priority, project as proj, schema, settings,
+                  transcript as tr)
 # 這個模組的 `tr` 已經是 core.transcript，所以介面翻譯只能另外取名。
 # 只有**會出現在畫面上的**字串走它（步驟結語），log 與例外訊息不走 ——
 # 那些是寫給我們除錯看的，翻了反而對不上原始碼。
@@ -110,7 +112,7 @@ PROMPT_BUDGET = 18500
 # 請先解決「英文提示詞多吃 2,000 字元證據預算」這件事。
 
 
-def load_rule(name: str) -> str:
+def load_rule(name: str, **kw) -> str:
     """讀一段提示詞片段（`ai/prompts/rules/*.md`）。
 
     **為什麼是片段而不是第二份提示詞。** 「這份文件記載的是現況」與
@@ -120,13 +122,18 @@ def load_rule(name: str) -> str:
 
     片段放 `.md` 而不是寫進 Python：提示詞文字要能單獨改版、單獨 review，
     這是 §2 檔案地圖對 `ai/prompts/` 的一貫做法。
+
+    片段自己的 `{var}` 跟 `load_prompt` 一樣用 `str.replace` 注入（鐵則 4）。
     """
     path = os.path.join(PROMPT_DIR, "rules", name + ".md")
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return f.read().strip()
+            text = f.read().strip()
     except OSError:
         return ""
+    for k, v in kw.items():
+        text = text.replace("{%s}" % k, str(v))
+    return text
 
 
 def load_prompt(name: str, **kw) -> str:
@@ -514,6 +521,9 @@ class PipelineWorker(QObject):
     # 按步驟算的進度條會在 25% 卡住半場，那比沒有進度條更讓人焦慮。
     overall = pyqtSignal(int, int)
     terms_proposed = pyqtSignal(object)            # list[glossary.Candidate]，等待使用者確認
+    # 確認關卡等到逾時、worker 已經自己往下走了。UI 收到要把對話框關掉 ——
+    # 不關的話畫面上留著一個按什麼都沒有作用的對話框。
+    terms_timed_out = pyqtSignal()
     finished = pyqtSignal(object)                  # core.project.Project
     failed = pyqtSignal(str)
 
@@ -574,6 +584,12 @@ class PipelineWorker(QObject):
         self.glossary_base = proj.resource_path("config", "glossary.json")
         self._terms_event = threading.Event()
         self._terms_result: List[gloss.Candidate] = []
+        # 確認關卡最多等幾秒（0 = 不逾時）。UI 讀它來顯示倒數，所以在這裡
+        # 一次定案，不要讓兩邊各讀一次設定（中途改了設定兩邊就會對不上）。
+        try:
+            self.terms_timeout_s = max(0.0, float(settings.get("terms_timeout_min", 10))) * 60
+        except (TypeError, ValueError):
+            self.terms_timeout_s = 600.0
         # ACTIVITY 的每一行都要落盤（見 `_persist_log`）。run_dir 還沒建好
         # 之前先收在這裡，建好之後一起補寫。
         self._log_buffer: List[tuple] = []
@@ -884,6 +900,7 @@ class PipelineWorker(QObject):
             self.step_started.emit(ST_CONSOLIDATE, STEPS[ST_CONSOLIDATE][0])
             d = self._call(load_prompt("p2_consolidate", facts=facts_json,
                                           priority_labels=priority.scheme().prompt_hint(),
+                                          doc_rule=self._p2_doc_rule(),
                                           output_lang=self.output_lang.prompt_name), "p2_consolidate")
             reqs = (d or {}).get("requirements", []) if isinstance(d, dict) else []
             for r in reqs:
@@ -900,6 +917,7 @@ class PipelineWorker(QObject):
                 # 所以沒填 source 的需求會一路掛著綠標籤 —— 同一道守門要在
                 # 這裡再做一次，否則整份需求清單是這條規則的漏洞。
                 r.source = _demote_unbacked(r, r.id or "需求", self.log)
+            self._warn_doc_only_reqs(doc)
             self._counts["requirements"] = len(doc.requirements)
             self.counters.emit(dict(self._counts))
             self.step_finished.emit(ST_CONSOLIDATE, bool(doc.requirements),
@@ -1537,12 +1555,11 @@ class PipelineWorker(QObject):
             return len(base)
 
         self.log.emit("info", "AI 提出 %d 組校正建議，等待確認" % len(usable))
-        self._terms_event.clear()
-        self.terms_proposed.emit(usable)
-        while not self._terms_event.wait(0.2):        # 等使用者，期間仍可取消
-            self._check()
+        chosen = self._wait_terms(usable)
+        if chosen is None:
+            return len(base)
 
-        rules = gloss.to_rules(self._terms_result)
+        rules = gloss.to_rules(chosen)
         for r in rules:                      # 標上語言，避免中文規則污染英德逐字稿
             r["lang"] = self.transcript.language or lang.DEFAULT
         if not rules:
@@ -1566,6 +1583,76 @@ class PipelineWorker(QObject):
     # 就會在 P2 收斂成一條沒有人要求過的需求，而且掛著綠色的 Extracted 標籤，
     # 比留白有害得多。丟掉兩個 key 是純本地運算，沒有理由交給 AI 自律（鐵則 6）。
     DOC_FORBIDDEN = ("pain_points", "to_be_wants")
+
+    def _wait_terms(self, usable: List[gloss.Candidate]) -> Optional[List[gloss.Candidate]]:
+        """送出候選詞、等使用者確認。逾時回 ``None``（＝一個都不套用）。
+
+        **逾時不套用預設勾選的那些**（2026-10-19 使用者選 A）：AI 提的校正
+        在沒有人看過之前不可以改到逐字稿（鐵則 7 的精神），而確認過的詞
+        會永久寫進詞表 —— 逾時自動套用等於讓沒人看過的規則一路累積下去。
+
+        回傳的是**這一刻的快照**：逾時之後 UI 端關對話框時照樣會呼叫
+        `set_terms()`，那一發晚到的結果不可以再被讀進來。
+        """
+        self._terms_event.clear()
+        self.terms_proposed.emit(usable)
+        deadline = (time.monotonic() + self.terms_timeout_s
+                    if self.terms_timeout_s > 0 else None)
+        while not self._terms_event.wait(0.2):        # 等使用者，期間仍可取消
+            self._check()
+            if deadline is not None and time.monotonic() >= deadline:
+                break
+        if self._terms_event.is_set():                # 剛好在最後一刻按下去也算數
+            return list(self._terms_result)
+        self.terms_timed_out.emit()
+        self.log.emit("warn", "專有名詞確認等了 %d 分鐘沒有回應，已跳過校正、原文不變"
+                              "（未採用：%s）。逾時時間在 settings.json 的 terms_timeout_min"
+                      % (round(self.terms_timeout_s / 60),
+                         "、".join(c.correct for c in usable)))
+        return None
+
+    def _has_people(self) -> bool:
+        """這一次有沒有「人講的話」：逐字稿或回填的追問表。"""
+        return bool(self.transcripts or self.qa_docs)
+
+    def _current_state_docs(self) -> List[tr.TranscriptDoc]:
+        """記載現況的附件。使用者標成「有人提出的需求」的不算 —— 那種本來就該生需求。"""
+        return [a for a in self.attachments
+                if (a.kind or SRC_KIND_DOCUMENT) == SRC_KIND_DOCUMENT]
+
+    def _p2_doc_rule(self) -> str:
+        """P2 的「現況文件不能單獨生出需求」禁令（§10 第 12 項）。
+
+        **只在有人講話的時候注入。** 只有參考資料的執行（§11.6 的降級模式）
+        本來就沒有訪談佐證，套這條會一條需求都產不出來 —— 那種情況維持
+        原樣：照樣產出，全部標「未經訪談確認」，畫面明講這是草稿。
+
+        P1 的 `_strip_doc_wants()` 擋得住「文件產出痛點」，但擋不住 P2 拿
+        文件的 constraints／as_is_steps 收斂成一條需求；那一步本地無法事先
+        知道 AI 會不會這樣做，所以退而求其次：提示詞禁令 ＋
+        `_warn_doc_only_reqs()` 事後計數。
+        """
+        docs = self._current_state_docs()
+        if not docs or not self._has_people():
+            return ""
+        listing = "\n  ".join("- %s：%s" % (a.source_id, a.filename) for a in docs)
+        return load_rule("p2_no_doc_reqs", doc_sources=listing)
+
+    def _warn_doc_only_reqs(self, doc: URDDocument) -> int:
+        """P2 之後數「只有文件佐證」的需求。有訪談卻還有這種需求 = AI 沒遵守禁令。
+
+        不刪掉它們：它們照樣掛著「未經訪談確認」（`is_document_only()`），
+        使用者看得到、可以自己判斷。這裡只負責讓「模型開始不聽話」留下痕跡 ——
+        那是我們唯一會發現這件事的管道（同 `_strip_doc_wants`）。
+        """
+        if not self._has_people() or not self._current_state_docs():
+            return 0
+        bad = [r.id for r in doc.requirements if doc.is_document_only(r.evidence)]
+        if bad:
+            self.log.emit("warn", "有 %d 條需求只有參考文件佐證（%s），AI 未遵守"
+                                  "「現況文件不能單獨生出需求」，已標「未經訪談確認」"
+                          % (len(bad), "、".join(bad)))
+        return len(bad)
 
     def _strip_doc_wants(self, data: dict, title: str) -> dict:
         """把附件擷取結果裡的痛點與需求丟掉，並記錄 AI 有沒有違規。"""
