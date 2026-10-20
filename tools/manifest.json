@@ -71,7 +71,7 @@
   "requirements.txt": "93524ec123a9dd73",
   "tools/bundle.py": "c3542e74631b43ec",
   "tools/doc_probe.py": "6e6dfd5ae76ffe68",
-  "tools/font_check.py": "4a80be87ddcc03e1",
+  "tools/font_check.py": "ac0dfbdee2230f46",
   "tools/i18n_scan.py": "3f7db922cb1ed190",
   "tools/manifest.py": "27b52e784f5f6edb",
   "tools/report.py": "cc3efa731538ad1a",

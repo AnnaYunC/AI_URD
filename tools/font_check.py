@@ -14,6 +14,12 @@
     python tools/font_check.py
 
 整段輸出貼回來即可。不連 t-Genie、不開工具主畫面、不寫任何檔案。
+
+    python tools/font_check.py --samples
+
+另外在程式資料夾產生 `font_samples.png` 並打開它：同一段字、**用這台電腦的字型**，
+畫成工具現在的樣子與三種替代畫法，讓人直接挑。開發機畫不出公司那台的樣子 ——
+那台的 Noto Sans TC 是系統另外裝的，跟隨程式散佈的字型檔不是同一份（2026-10-20）。
 """
 import os
 import sys
@@ -32,6 +38,95 @@ CANDIDATES = ["Microsoft JhengHei", "Microsoft JhengHei UI", "PMingLiU", "MingLi
               "Microsoft YaHei", "SimSun", "DFKai-SB", "Noto Sans TC", "Segoe UI"]
 
 
+SAMPLE = "身為用人主管，我希望新人的系統帳號在報到前 3 個工作天就開通完成（SFSF / e-Learning）。"
+SAMPLE_TITLE = "REQ-03　新人報到前完成系統帳號開通"
+
+
+def _strip(cases):
+    """把幾種畫法畫成一張圖。cases: [(編號, 說明, 字型清單, 字型提示偏好或 None)]。"""
+    from PyQt5.QtWidgets import QFrame, QVBoxLayout, QWidget
+    w = QWidget()
+    w.setStyleSheet("QWidget { background:#F8F9FA; }")
+    lay = QVBoxLayout(w)
+    lay.setContentsMargins(16, 8, 16, 8)
+    lay.setSpacing(10)
+    for key, name, fams, hint in cases:
+        box = QFrame()
+        box.setObjectName("B")
+        box.setStyleSheet("QFrame#B { background:#FFFFFF; border:1px solid #E0E3E7; border-radius:8px; }"
+                          "QFrame#B QLabel { background: transparent; border: none; }")
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(16, 10, 16, 12)
+        bl.setSpacing(6)
+        h = QLabel("%s　%s" % (key, name))
+        hf = QFont("Microsoft JhengHei")
+        hf.setPixelSize(13)
+        hf.setBold(True)
+        h.setFont(hf)
+        h.setStyleSheet("color:#1A73E8;")
+        bl.addWidget(h)
+        for px, weight, text in ((14, QFont.Normal, SAMPLE), (16, QFont.Normal, SAMPLE),
+                                 (20, QFont.DemiBold, SAMPLE_TITLE)):
+            t = QLabel(text)
+            f = QFont()
+            f.setFamilies(fams)
+            f.setPixelSize(px)
+            f.setWeight(weight)
+            f.setStyleStrategy(QFont.PreferAntialias)
+            if hint is not None:
+                f.setHintingPreference(hint)
+            t.setFont(f)
+            t.setTextFormat(Qt.PlainText)
+            t.setStyleSheet("color:#1F2328;")
+            bl.addWidget(t)
+        lay.addWidget(box)
+    w.setFixedWidth(820)
+    w.setAttribute(Qt.WA_DontShowOnScreen, True)
+    w.adjustSize()
+    w.show()
+    for _ in range(5):
+        QApplication.processEvents()
+    return w.grab()
+
+
+def samples(T) -> int:
+    """產生 font_samples.png。FreeType 那一張要另開一個行程（畫字引擎是啟動時決定的）。"""
+    import subprocess
+    import tempfile
+    from PyQt5.QtCore import QUrl
+    from PyQt5.QtGui import QDesktopServices, QPainter, QPixmap
+    fams = list(T.FONT_UI_FAMILIES)
+    # 全域 QSS 的 `* { font-family; font-size }` 會蓋掉每個樣本自己的字型 —— 不清掉的話
+    # 五種畫法全部長得一樣（第一版就是這樣，14 與 16px 也一樣大）。
+    QApplication.instance().setStyleSheet("")
+    top = _strip([
+        ("1", "工具現在的樣子（Windows 舊式畫法 GDI）", fams, None),
+        ("2", "同一個字型，改用新式畫法（DirectWrite，Word／瀏覽器用的那種）", fams, QFont.PreferNoHinting),
+    ])
+    tmp = os.path.join(tempfile.gettempdir(), "urd_font_ft.png")
+    env = dict(os.environ, QT_QPA_PLATFORM="windows:fontengine=freetype")
+    subprocess.run([sys.executable, os.path.abspath(__file__), "--ft-strip", tmp], env=env, check=False)
+    ft = QPixmap(tmp) if os.path.isfile(tmp) else QPixmap()
+    bottom = _strip([("4", "改成微軟正黑體（舊式畫法 GDI）", ["Microsoft JhengHei"], None),
+                     ("5", "改成微軟正黑體，新式畫法（DirectWrite）", ["Microsoft JhengHei"],
+                      QFont.PreferNoHinting)])
+    parts = [p for p in (top, ft, bottom) if not p.isNull()]
+    out = QPixmap(max(p.width() for p in parts), sum(p.height() for p in parts))
+    out.setDevicePixelRatio(top.devicePixelRatio())
+    out.fill(Qt.white)
+    painter = QPainter(out)
+    y = 0
+    for p in parts:
+        painter.drawPixmap(0, y, p)
+        y += int(p.height() / max(p.devicePixelRatio(), 1))
+    painter.end()
+    path = os.path.join(ROOT, "font_samples.png")
+    out.save(path)
+    print("比較圖：%s" % path)
+    QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+    return 0
+
+
 def main() -> int:
     if hasattr(QApplication, "setHighDpiScaleFactorRoundingPolicy"):
         QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -45,6 +140,12 @@ def main() -> int:
     loaded = T.load_fonts()
     app.setFont(T.app_font())
     app.setStyleSheet(T.qss())
+
+    if "--ft-strip" in sys.argv:
+        app.setStyleSheet("")
+        _strip([("3", "同一個字型，FreeType 畫法（不看 Windows 設定）", list(T.FONT_UI_FAMILIES), None)]
+               ).save(sys.argv[sys.argv.index("--ft-strip") + 1])
+        return 0
 
     print(stamp())
     print("Qt %s　·　platform=%s　·　螢幕縮放 %.2f"
@@ -121,6 +222,9 @@ def main() -> int:
         print("      差異：%s" % "　".join("%s %d" % (k, d) for d, k in scores[:4]))
     print()
     print("結論：工具的中文是用「%s」畫的。" % verdicts[0])
+    if "--samples" in sys.argv:
+        print()
+        return samples(T)
     return 0
 
 
