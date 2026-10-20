@@ -100,9 +100,10 @@ class TermsDialog(QDialog):
         lay.setSpacing(T.S3)
 
         lay.addWidget(label(tr("AI 在逐字稿中找到疑似語音誤植的專有名詞"), "H3"))
-        lay.addWidget(label(
-            "勾選的項目會在本地取代，並寫回 config/glossary.json，"
-            "下次遇到同樣的詞就不必再問 AI。未勾選的維持原文。", "Muted"))
+        # 不寫檔案路徑：使用者要知道的是「會被記住」，不是存在哪個設定檔
+        # （舊版寫的 config/glossary.json 也早就不是實際位置了）。
+        lay.addWidget(label(tr("勾選的項目會在本地取代並記進詞表，下次遇到同樣的詞就不必再問 AI。"
+                               "未勾選的維持原文。"), "Muted"))
         # 逾時倒數（§10 第 6 項）。**倒數只是顯示，決定權在 worker**：
         # 時間到時 worker 自己往下走並發 `terms_timed_out`，由 MainWindow
         # 關掉這個對話框。兩邊各自計時的話，總有一邊會比另一邊早一點。
