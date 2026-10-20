@@ -67,6 +67,20 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-20（七）：字型檔改成選用，公司那台沒有它也能打包
+
+build `2026-10-20.7`。公司那台下載不到 `fonts/NotoSansTC-VF.ttf`，`build.bat` 因此擋下來：
+字型列在 `tools/manifest.json` 裡，缺檔就被 selfcheck 報成「沒貼到」（rc≠0）；就算過了，
+`.spec` 寫死 `("fonts", "fonts")`，PyInstaller 找不到來源也會失敗。
+
+* `tools/manifest.py` 的 `INCLUDE` 拿掉 `fonts/*`；selfcheck 拿掉 `fonts/OFL.txt` 的標記。
+* `URD_Studio.spec`：`fonts/NotoSansTC-VF.ttf` **有才收**，打包 log 印出收了沒有。
+* 執行期本來就不依賴它：介面是微軟正黑體（10/20 改回），`load_fonts()` 缺檔不拋錯，
+  PDF／HTML 的字型清單 Noto 後面接著微軟正黑體。
+* **已驗證**（開發機把 `fonts/` 移走）：selfcheck 981/981、介面解析成微軟正黑體、PDF 11 頁
+  中文正常。開發機系統另外裝了 Noto，所以 PDF 仍內嵌 Noto —— 「完全沒有 Noto 時退回
+  微軟正黑體」這條在這台量不到；公司那台系統也裝了 Noto，結果應與開發機相同。
+
 ### 2026-10-20（六）：需求清單 SOURCE 欄的 pill 被裁掉；啟動閃視窗
 
 build `2026-10-20.6`。使用者回報 100% 時「Extracted」右緣被吃掉、150% 只剩「Extracte」。

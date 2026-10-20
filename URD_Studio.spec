@@ -88,9 +88,16 @@ datas = [
     ("ai/prompts", "ai/prompts"),        # 提示詞模板，使用者可自行改版
     ("config", "config"),                # 預設的 t-Genie selector 與共用詞表
     ("samples", "samples"),              # 範例逐字稿，讓新使用者能先試跑
-    ("fonts", "fonts"),                  # 介面字型 Noto Sans TC（OFL，授權檔一起帶）
     ("tools/report.py", "tools"),        # --report 用 runpy 執行它，必須是實體檔案
 ]
+# Noto Sans TC（OFL，授權檔一起帶）：**有才收**。公司那台下載不到字型檔（2026-10-20），
+# 寫死的話 PyInstaller 找不到來源資料夾會直接失敗。沒收進去時介面照樣是微軟正黑體，
+# PDF／HTML 的字型清單 Noto 後面接著微軟正黑體。
+if os.path.isfile(os.path.join("fonts", "NotoSansTC-VF.ttf")):
+    datas.append(("fonts", "fonts"))
+    print("[URD Studio] 收進字型 fonts/NotoSansTC-VF.ttf")
+else:
+    print("[URD Studio] 沒有 fonts/NotoSansTC-VF.ttf：不收字型，匯出改用微軟正黑體")
 binaries = []
 hiddenimports = []
 

@@ -31,7 +31,10 @@ MANIFEST = "tools/manifest.json"
 INCLUDE = ("main.py", "requirements.txt", "URD_Studio.spec", "build.bat",
            "core/*.py", "ai/*.py", "ai/prompts/*", "ai/prompts/rules/*",
            "ui/*.py", "ui/widgets/*.py", "export/*.py", "tools/*.py",
-           "config/*.json", "config/i18n/*.json", "fonts/*")
+           "config/*.json", "config/i18n/*.json")
+# **`fonts/` 不列**（2026-10-20）：公司那台下載不到 Noto 字型檔，列進來的話 selfcheck
+# 永遠報「沒貼到」、build.bat 因此不准打包。字型是選用的 —— 介面用微軟正黑體，
+# 匯出的字型清單在 Noto 後面都接著微軟正黑體，缺檔時 `theme.load_fonts()` 不拋錯。
 # 程式自己會寫入的檔案（詞表會隨使用累積），跟 GitHub 版不同是正常的。
 EXCLUDE = ("config/glossary.json", MANIFEST)
 # 使用者可能在公司自己改過的設定：不同時照樣列出，但註明「是你改的就不用理」。
