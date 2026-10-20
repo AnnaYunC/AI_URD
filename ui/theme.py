@@ -754,6 +754,9 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateEdit, QSpinBox {
     selection-color: %(text)s;
 }
 QLineEdit:hover, QTextEdit:hover, QComboBox:hover, QDateEdit:hover { border-color: %(input_border_h)s; }
+/* 必填還沒填（Upload 頁）。排在 :focus 前面：游標進去打字時換回藍框，
+   紅框只負責「你漏了這一格」，不跟輸入中的狀態搶。 */
+QLineEdit[missing="true"] { border-color: %(red)s; }
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateEdit:focus {
     border: 2px solid %(primary)s; padding: 6px 9px;
 }

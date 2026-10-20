@@ -45,6 +45,11 @@ def label(text: str, kind: str = "Body", wrap: bool = False) -> QLabel:
     return lb
 
 
+def required_label(text: str) -> str:
+    """必填欄位的標籤：文字後面黏一個紅色星號（rich text，交給 `label()` 用）。"""
+    return '%s <span style="color:%s;">*</span>' % (html.escape(text), T.RED)
+
+
 def rich_body(text: str, *, size: int = 0, color: str = "") -> str:
     """把純文字包成**真的有行距**的 rich text HTML。
 

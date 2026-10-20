@@ -15,7 +15,7 @@ from core.glossary import Glossary
 from core.project import resource_path, user_config_dir
 from core.schema import Meta, SRC_KIND_DOCUMENT, SRC_KIND_REQDOC
 from . import theme as T
-from .widgets.common import InfoDot, card, hline, label, spacer, with_info
+from .widgets.common import InfoDot, card, hline, label, required_label, spacer, with_info
 
 ACCEPT = (".txt", ".vtt", ".docx", ".doc")
 
@@ -120,6 +120,8 @@ class UploadPage(QWidget):
         self.attachments: list = []
         self._lang_touched = False      # 使用者手動改過就不再自動覆蓋
         self._build()
+        # 一打開就要說得出還差什麼 —— 不然第一眼看到的是一顆灰掉、沒有任何解釋的按鈕。
+        self._refresh()
 
     # ------------------------------------------------------------------
     def _build(self):
@@ -173,7 +175,11 @@ class UploadPage(QWidget):
         self.in_name = QLineEdit()
         self.in_name.setPlaceholderText(tr("例如：陳彥廷"))
         self.in_name.textChanged.connect(self._refresh)
-        grid.addWidget(label("Requestor Name", "Label"), 0, 0)
+        # 必填標紅色星號。以前只有 Start Analysis 灰掉，使用者看不出是哪裡沒填
+        # （2026-10-20 回報）。星號是 rich text 的一部分，跟標籤黏在一起。
+        self.lb_name = label(required_label("Requestor Name"), "Label")
+        self.lb_name.setToolTip(tr("必填"))
+        grid.addWidget(self.lb_name, 0, 0)
         grid.addWidget(self.in_name, 1, 0)
 
         self.in_dept = QLineEdit()
@@ -364,6 +370,13 @@ class UploadPage(QWidget):
         self.btn_glossary.clicked.connect(self._open_glossary)
         hint_row.addWidget(self.btn_glossary)
         bl.addLayout(hint_row)
+
+        # 按鈕灰掉時說出還差什麼。**獨立一行、可換行**：估算那一行不換行，
+        # 英文版本來就只剩幾 px，塞進去會把按鈕擠出去（uitest_scale 量過）。
+        self.need_hint = label("", "Body", wrap=True)
+        self.need_hint.setStyleSheet("QLabel#Body { color:%s; font-size:%dpx; }" % (T.RED, T.FS_SM))
+        self.need_hint.setVisible(False)
+        bl.addWidget(self.need_hint)
 
         foot = QHBoxLayout()
         foot.setSpacing(T.S3)
@@ -740,9 +753,31 @@ class UploadPage(QWidget):
         self._update_estimate()
         self._refresh()
 
+    def missing_items(self) -> list:
+        """開始分析之前還缺什麼。按鈕的可按與否、提示文字、紅框都從這裡來。"""
+        out = []
+        if not self.in_name.text().strip():
+            out.append(tr("填寫 Requestor Name"))
+        if not (self.transcripts or self.qa_sheets or self.attachments):
+            out.append(tr("加入至少一份逐字稿、追問表或參考資料"))
+        return out
+
     def _refresh(self):
         has_input = bool(self.transcripts) or bool(self.qa_sheets) or bool(self.attachments)
-        self.btn_start.setEnabled(has_input and bool(self.in_name.text().strip()))
+        missing = self.missing_items()
+        self.btn_start.setEnabled(not missing)
+        need = tr("開始分析之前還需要：%s") % tr("、").join(missing) if missing else ""
+        self.need_hint.setText(need)
+        self.need_hint.setVisible(bool(missing))
+        # 灰掉的按鈕照樣顯示 tooltip，滑過去就知道為什麼按不下去。
+        self.btn_start.setToolTip(need)
+        # 名字的紅框只在「已經放了檔案、卻還沒填名字」時出現：
+        # 剛打開頁面就整片紅，看起來像是出錯了，而那時候使用者什麼都還沒做。
+        want_red = has_input and not self.in_name.text().strip()
+        if bool(self.in_name.property("missing")) != want_red:
+            self.in_name.setProperty("missing", want_red)
+            self.in_name.style().unpolish(self.in_name)
+            self.in_name.style().polish(self.in_name)
         if not self.transcripts and self.qa_sheets:
             # 只有追問表也跑得起來（第二輪常常就是這樣：不再開會，
             # 把問題 email 出去請對方書面回覆）。**這不是降級** ——

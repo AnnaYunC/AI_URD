@@ -554,5 +554,10 @@
   "詞表是空的。": "The glossary is empty.",
   "詞表無法寫入：%s": "Couldn't write the glossary: %s",
   "（其餘 %d 個已加入）": " (the other %d were added)",
-  "勾選的項目會在本地取代並記進詞表，下次遇到同樣的詞就不必再問 AI。未勾選的維持原文。": "Checked terms are replaced locally and saved to the glossary, so the same term won't need AI next time. Unchecked ones stay as written."
+  "勾選的項目會在本地取代並記進詞表，下次遇到同樣的詞就不必再問 AI。未勾選的維持原文。": "Checked terms are replaced locally and saved to the glossary, so the same term won't need AI next time. Unchecked ones stay as written.",
+  "必填": "Required",
+  "填寫 Requestor Name": "fill in Requestor Name",
+  "加入至少一份逐字稿、追問表或參考資料": "add at least one transcript, Q&A sheet or reference file",
+  "開始分析之前還需要：%s": "Before you can start: %s",
+  "、": "; "
 }

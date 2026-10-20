@@ -238,6 +238,13 @@ def audit_english_fits(app):
                     if (not txt or "\n" in txt or wd.wordWrap()
                             or not wd.isVisibleTo(root)):
                         continue
+                    if Qt.mightBeRichText(txt):
+                        # rich text 要量**畫出來的字**，不是 HTML 原始碼 —— 不換算的話
+                        # 必填星號那種 `<span style=…>` 會被當成 30 個字去量（2026-10-20）。
+                        from PyQt5.QtGui import QTextDocument
+                        doc = QTextDocument()
+                        doc.setHtml(txt)
+                        txt = doc.toPlainText()
                     need = QFontMetrics(wd.font()).horizontalAdvance(txt)
                     if need > wd.width() + 1:
                         bad.append("%s %dx%d %s：%r 需要 %d 只有 %d"

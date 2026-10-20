@@ -1369,6 +1369,13 @@ CHECKS = [
     ("main.py", "theme.font_smoothing_status()", "連線測試／診斷報告開頭印字型平滑"),
     ("tools/uitest_readability.py", "def audit_antialias", "有工具在守字型平滑"),
     ("tools/font_check.py", "像素比對", "字型診斷工具（公司那台的中文實際用哪個字型）"),
+    # --- 2026-10-20：Upload 頁說得出還差什麼 ---
+    ("ui/w_upload.py", "def missing_items", "Start Analysis 按不下去時列得出缺什麼"),
+    ("ui/w_upload.py", "self.need_hint", "按鈕旁的「還需要」提示"),
+    ("ui/widgets/common.py", "def required_label", "必填標籤的紅色星號"),
+    ("ui/theme.py", "QLineEdit[missing=\"true\"]", "漏填的輸入框畫紅框"),
+    ("tools/uitest_editing.py", "def test_upload_required", "有工具在守必填提示"),
+    ("tools/uitest_scale.py", "if Qt.mightBeRichText(txt):", "放不放得下量的是畫出來的字，不是 HTML"),
 ]
 
 

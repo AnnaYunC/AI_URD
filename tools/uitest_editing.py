@@ -1771,6 +1771,42 @@ def test_cancel_message_is_translatable(app):
     check("已取消" in en, "而且英文翻譯檔裡有這一條", str("已取消" in en))
 
 
+def test_upload_required(app):
+    """Upload 頁：Start Analysis 按不下去的時候，畫面要說得出還差什麼。
+
+    2026-10-20 使用者回報：按鈕灰掉但沒有任何解釋，猜不到是 Requestor Name 沒填。
+    負向控制：`_refresh()` 不更新 need_hint（或 missing_items 回空）時，這裡會叫。
+    """
+    print("\n[Upload 頁的必填提示]")
+    from ui.w_upload import UploadPage
+    page = UploadPage()
+    page.show()
+    app.processEvents()
+
+    check("*" in page.lb_name.text(), "Requestor Name 標了必填星號")
+    check(not page.btn_start.isEnabled(), "什麼都沒填時按不下去")
+    hint = page.need_hint.text()
+    check(not page.need_hint.isHidden() and "Requestor Name" in hint and "逐字稿" in hint,
+          "一打開就說得出兩件還差的事", repr(hint))
+    check(page.btn_start.toolTip() == hint, "灰掉的按鈕滑過去也看得到原因")
+    check(not page.in_name.property("missing"),
+          "什麼都還沒做時名字不畫紅框（一打開就整片紅會像是出錯）")
+
+    page._load_file(os.path.join(ROOT, "samples", "sample_transcript.txt"))
+    app.processEvents()
+    hint = page.need_hint.text()
+    check(not page.btn_start.isEnabled() and "Requestor Name" in hint and "逐字稿" not in hint,
+          "放了逐字稿、沒填名字：只剩名字一項", repr(hint))
+    check(bool(page.in_name.property("missing")), "這時候名字畫紅框")
+
+    page.in_name.setText("陳彥廷")
+    app.processEvents()
+    check(page.btn_start.isEnabled(), "都填好就按得下去")
+    check(page.need_hint.isHidden() and not page.btn_start.toolTip(), "提示與 tooltip 一起消失")
+    check(not page.in_name.property("missing"), "紅框也消失")
+    page.close()
+
+
 def test_filename(project):
     """檔名要讓人在檔案總管裡認得出來。"""
     print("\n[專案檔的檔名]")
@@ -2017,6 +2053,7 @@ def main() -> int:
     test_feedback_code(win, project, app)
     test_feedback_forms(win, app)
     test_filename(project)
+    test_upload_required(app)
     win.close()
 
     print()
