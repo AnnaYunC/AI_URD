@@ -1,6 +1,6 @@
 {
  "algo": 2,
- "build": "2026-10-20.7",
+ "build": "2026-10-20.8",
  "files": {
   "URD_Studio.spec": "05b96f04afd2bc9e",
   "ai/__init__.py": "e3b0c44298fc1c14",
@@ -25,7 +25,7 @@
   "ai/prompts/rules/wants_reqdoc.md": "773b6b6a9318e4a4",
   "ai/provider.py": "be6579e9ee31cfa7",
   "ai/tgenie.py": "4962060c5aae6cb4",
-  "build.bat": "f18580aefe6b4a14",
+  "build.bat": "3894385cbf394e71",
   "config/aspect_scheme.json": "f8460b39e649770c",
   "config/env_constraints.json": "bbe2b5cb12bf9fd5",
   "config/feedback_forms.json": "3056c54ba623c5cd",
@@ -57,7 +57,7 @@
   "core/solution.py": "6fd5ad849e413a72",
   "core/transcript.py": "aa043c25501a0449",
   "core/translate.py": "95ad28b806d7925e",
-  "core/version.py": "cb1efbfb899dfb53",
+  "core/version.py": "a78f3f70150c4fe0",
   "export/__init__.py": "e3b0c44298fc1c14",
   "export/docx_writer.py": "64648da19f63df11",
   "export/flow_image.py": "ce7e16a017177857",

@@ -41,6 +41,7 @@ if errorlevel 1 (
 REM 6. 附上給使用者的說明文件與捷徑
 copy /y "docs\URD_Studio_使用說明.docx" "dist\URD_Studio\" >nul 2>&1
 copy /y "docs\URD_Studio_使用說明.pptx" "dist\URD_Studio\" >nul 2>&1
+copy /y "docs\URD_Studio_產品介紹.pptx" "dist\URD_Studio\" >nul 2>&1
 
 > "dist\URD_Studio\連線測試.bat" echo @echo off
 >> "dist\URD_Studio\連線測試.bat" echo cd /d "%%~dp0"
