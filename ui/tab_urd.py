@@ -1039,10 +1039,16 @@ class RequirementTable(QFrame):
     COL_W = ((0, 86), (2, 126), (3, 150), (4, 104))
     # 視窗變窄時每一欄最少留多少。**ID 不在裡面 —— 它一格都不讓**，
     # `REQ-01` 被截成 `RE…` 就等於這份文件的識別碼不見了。
-    # 其餘三欄的下限是「內容還看得懂」的寬度：優先級要放得下下拉
+    # 其餘兩欄的下限是「內容還看得懂」的寬度：優先級要放得下下拉
     # （`PriorityEditor` 的最小寬 76 ＋ QSS 的左右各 12）、完成日要放得下
-    # 一個日期、來源要放得下 `Extracted` 的 pill。
-    COL_MIN = {2: 104, 3: 92, 4: 88}
+    # 一個日期（放不下的理由在 tooltip 裡）。
+    #
+    # **SOURCE 不在這裡，它的寬度是量出來的**（`_source_w()`，2026-10-20
+    # 使用者回報「Extracted 右邊被吃掉，150% 只剩 Extracte」）。舊版寫死
+    # 104／下限 88，而 pill 實際要 80 ＋ 儲存格 padding 24 ＝ 104 —— 再加上
+    # 外層容器多留的左右 8px，100% 就差 17px；150% 被壓到下限時差 40px。
+    # pill 是一個標籤不是一段文字，截掉一個字母就讀不出它是什麼，所以一格都不讓。
+    COL_MIN = {2: 104, 3: 80}
     # REQUIREMENT 欄的下限。2026-09-23 實測：它是唯一會縮的欄，於是視窗
     # 拉到 1200 時它只剩 **68px**（標題與摘要各剩兩三個字），再窄一點整張
     # 表就被裁掉右半邊 —— 而那才是使用者真正要讀的一欄。
@@ -1080,6 +1086,9 @@ class RequirementTable(QFrame):
             h.setSectionResizeMode(c, QHeaderView.Fixed)
         # 表格現在與其他章節同寬（不再全寬溢出），四個固定欄因此收窄 ——
         # 不收的話它們會吃掉 426px，需求描述欄只剩三百出頭。
+        # 三種來源標籤裡最寬的那一顆（英文常數，不跟介面語系走）。
+        # 縮放一變整個視窗會重建，所以在這裡量一次就夠。
+        self._src_pill_w = max(Pill.source(k).minimumWidth() for k in T.SOURCE_COLORS)
         for c, wpx in self.COL_W:
             self.tb.setColumnWidth(c, T.sp(wpx))
         self.tb.setFrameShape(QFrame.NoFrame)
@@ -1156,6 +1165,7 @@ class RequirementTable(QFrame):
         if avail <= 0:
             return
         full = {c: T.sp(w) for c, w in self.COL_W}
+        full[4] = max(full[4], self._source_w())
         want = sum(full.values()) + T.sp(self.REQ_MIN)
         widths = dict(full)
         if avail < want:
@@ -1285,12 +1295,24 @@ class RequirementTable(QFrame):
             l.addLayout(row)
         return w
 
+    def _source_w(self) -> int:
+        """SOURCE 欄要多寬：最寬的來源 pill ＋ 儲存格的 padding。
+
+        padding **量出來**，不寫死：全域 QSS 的 `QTableWidget::item` padding
+        會把 cell widget 縮掉左右各一段（與 `_row_height()` 量上下的差額同理），
+        QSS 一改寫死的數字就不同步。還沒排版時退回目前的 12 ＋ 12。"""
+        cw = self.tb.cellWidget(0, 4) if self.tb.rowCount() else None
+        pad = (self.tb.columnWidth(4) - cw.width()) if cw is not None and cw.width() > 0 else 24
+        return self._src_pill_w + max(0, pad)
+
     @staticmethod
     def _wrap(w: QWidget) -> QWidget:
         holder = QWidget(); holder.setStyleSheet(T.with_tip("background:transparent;"))
         w.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         l = QHBoxLayout(holder)
-        l.setContentsMargins(T.S2, 0, T.S2, 0)
+        # 左右不再留邊距：儲存格的 QSS padding 已經留了 12px，再加一層就是
+        # 重複留白 —— 而且正是它讓 pill 在 100% 就放不下（2026-10-20）。
+        l.setContentsMargins(0, 0, 0, 0)
         l.addWidget(w, 0, Qt.AlignVCenter)
         l.addStretch(1)
         return holder

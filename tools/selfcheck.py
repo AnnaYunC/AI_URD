@@ -580,6 +580,8 @@ CHECKS = [
     ("ui/tab_urd.py", "def paper_cap", "紙的寬度與文字的行寬上限分開"),
     ("ui/tab_urd.py", 'QWidget#Paper { background:%s', "閱讀欄是一張白紙"),
     ("ui/tab_urd.py", "COL_W = ((0, 86)", "需求清單與其他章節同寬，固定欄跟著收窄"),
+    ("ui/tab_urd.py", "full[4] = max(full[4], self._source_w())", "SOURCE 欄寬照來源 pill 實際寬度量，不寫死"),
+    ("tools/uitest_scale.py", "def audit_source_pills", "SOURCE 欄的來源 pill 不被裁掉（各縮放級距）"),
     ("ui/widgets/common.py", "class ClampedLabel", "限制行數的標籤"),
     ("ui/widgets/common.py", "def budget", "行高用 QLabel 自己當量尺"),
     ("ui/tab_urd.py", "TITLE_LINES", "需求清單只顯示標題一行 ＋ 摘要兩行"),

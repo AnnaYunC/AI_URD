@@ -479,6 +479,32 @@ def audit_narrow_window(app) -> bool:
     return True
 
 
+PILL_BAD = []
+
+
+def audit_source_pills(win) -> list:
+    """需求清單 SOURCE 欄的 pill 放不放得下（2026-10-20 使用者回報）。
+
+    100% 時「Extracted」右緣被吃掉、150% 只剩「Extracte」。上面的 `audit()`
+    量的是**高度**（放不放得下一行字），寬度被儲存格裁掉它看不到 —— pill
+    自己拿到了它要的寬度，是外面那一層容器比它窄。所以直接比容器的實際寬度
+    與它需要的寬度（`minimumSizeHint`）。"""
+    from ui.tab_urd import RequirementTable
+    rq = win.tab_urd.findChild(RequirementTable)
+    if rq is None:
+        return ["找不到需求清單"]
+    out = []
+    for r in range(rq.tb.rowCount()):
+        cw = rq.tb.cellWidget(r, 4)
+        if cw is None:
+            continue
+        got, need = cw.width(), cw.minimumSizeHint().width()
+        if got < need:
+            pill = cw.layout().itemAt(0).widget()
+            out.append("「%s」寬 %d < 需要 %d" % (pill.text(), got, need))
+    return sorted(set(out))
+
+
 def sweep(app, scale: float, width: int, height: int):
     T.apply_scale(scale)
     f = QFont("Microsoft JhengHei")
@@ -518,6 +544,8 @@ def sweep(app, scale: float, width: int, height: int):
         win.tab_urd.outline.select(key)
         QApplication.processEvents()
         bad += audit(win, "URD/" + key)
+        if key == "req_list":
+            PILL_BAD.extend("縮放 %.2f：%s" % (scale, m) for m in audit_source_pills(win))
     for tab, name in ((win.tab_analysis, "Analysis"),
                       (win.tab_transcript, "Transcript"),
                       (win.tab_export, "Export")):
@@ -576,6 +604,14 @@ def main() -> int:
             seen.add(key)
             print("  %-16s %-10s #%-12s %-22s 高 %d < 一行 %d"
                   % (where, cls, name, txt[:22], got, need))
+
+    if PILL_BAD:
+        extra_ok = False
+        print("\n[NG] 需求清單 SOURCE 欄的來源標籤被裁掉：")
+        for line in PILL_BAD:
+            print("   ", line)
+    else:
+        print("\n[OK] 需求清單 SOURCE 欄：四個縮放級距的來源標籤都放得下")
 
     if total:
         print("\n共 %d 處。Qt 在空間不足時會把 widget 壓到 minimum 以下而不報錯，"

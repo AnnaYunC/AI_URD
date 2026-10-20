@@ -67,6 +67,27 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-20（六）：需求清單 SOURCE 欄的 pill 被裁掉；啟動閃視窗
+
+build `2026-10-20.6`。使用者回報 100% 時「Extracted」右緣被吃掉、150% 只剩「Extracte」。
+真實平台量到：100% 欄寬 104、pill 容器 79、需要 96；150% 欄被壓到下限 133、容器 108、需要 148。
+兩層原因：`_wrap()` 在儲存格 QSS padding（左右 12）之外**又**留了左右 S2 的邊距；
+SOURCE 欄寬是寫死的 104／下限 88，從來沒有拿 pill 的實際寬度比過。
+
+* `RequirementTable._source_w()`：最寬的來源 pill（`minimumWidth`）＋ 量出來的
+  儲存格 padding。SOURCE 欄**不再收縮**（移出 `COL_MIN`）—— 標籤截掉一個字母就讀不出來。
+* `_wrap()` 拿掉左右邊距。
+* 150% 時多要的寬度從 EXPECTED 挪（下限 92 → 80；日期仍放得下，全文在 tooltip）。
+  **沒有加寬整頁**：七節同寬是 §6.5b 定案的，為一欄改整頁的紙寬不划算。
+* `uitest_scale.audit_source_pills()`：四個縮放級距比容器實際寬度與 `minimumSizeHint`。
+  上面的 `audit()` 只量高度，這種「pill 自己拿到寬度、外層容器比它窄」的裁切它看不到。
+  負向控制（欄寬改回寫死）會叫。
+
+**啟動時閃約 7 個小視窗**（公司那台，`python main.py`）：開發機用 Win32 `EnumWindows`
+每 2ms 掃一次本行程的可見視窗，啟動期間**只出現主視窗一個**；程式碼裡啟動路徑沒有
+子行程、也沒有先 show 的頂層 widget。判定為環境因素（防毒／DLP 掛鉤、遠端桌面），
+不改程式。若之後要追：在公司那台用同樣的方法量，看閃的是不是本行程的視窗。
+
 ### 2026-10-20（五）：全部 ⓘ 說明重寫成「直接、精簡、精準」
 
 build `2026-10-20.5`。使用者逐則檢視了全部 ⓘ（例：Requirement List 的
