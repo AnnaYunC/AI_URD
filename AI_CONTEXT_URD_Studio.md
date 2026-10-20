@@ -79,7 +79,7 @@ python main.py --provider tgenie --selftest
 （GDI 改用 ANTIALIASED_QUALITY），`QFont()` 與 QSS 都會繼承它。
 `uitest_readability.audit_antialias()` 守著（負向控制叫四處）。
 
-**已實作，未驗證**：開發機的平滑是開著的，畫面看不出差別；公司那台要看了才算數。
+**後續（同一天）：平滑不是原因。** 公司那台 ClearType 開著、不是遠端桌面。`tools/font_check.py`（像素比對）量出工具的中文其實是 **Noto Sans TC** —— 那台系統另外裝了一份，Qt 5 的 GDI 把它畫得筆畫細、像細明體，Word／瀏覽器（DirectWrite）畫同一份卻很好。使用者看過 `font_check.py --samples` 的五種畫法後選定：**介面改回微軟正黑體第一順位，匯出維持 Noto**。PreferAntialias 留著（無害，遠端桌面上仍有用）。
 `--selftest`／`--report` 開頭多印一行「字型平滑：… · 遠端桌面：…」，用來對照。
 
 順帶量到：Qt 5 的字型清單只取**第一個裝了的**字型，缺字時走 Windows 的後備字型，

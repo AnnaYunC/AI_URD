@@ -725,7 +725,7 @@ CHECKS = [
     ("ui/w_export.py", "只算這", "「只算這 N 項」寫在看得到的文字裡"),
     ("ui/app.py", "build %s", "版本戳記在視窗標題上看得到（開舊檔那條路徑也看得到）"),
 
-    ("ui/theme.py", "\"Noto Sans TC\", \"Microsoft JhengHei\"", "介面以 Noto Sans TC 為第一順位（隨程式散佈），正黑體接手"),
+    ("ui/theme.py", "FONT_UI = '\"Microsoft JhengHei\", \"Noto Sans TC\"", "介面以微軟正黑體為第一順位（2026-10-20；Noto 在 GDI 上像細明體）"),
     ("export/render.py", "\"Noto Sans TC\",\"Microsoft JhengHei\"", "HTML 匯出同一套順序"),
     ("export/pdf_writer.py", "Microsoft JhengHei", "PDF 同一套順序"),
 

@@ -273,7 +273,13 @@ def apply_scale(factor: float) -> float:
 # 載入 —— 公司電腦多半沒裝 Noto，靠系統的話介面會在不同電腦上長得不一樣。
 # 實測（2026-10-15）：從檔案載入的可變字型在 Qt 5.15 有 Regular 與 Bold 兩個樣式，
 # 400／600／700 都畫得正確（拿改名的副本測，排除系統已安裝的干擾）。
-FONT_UI = '"Noto Sans TC", "Microsoft JhengHei", "PingFang TC", sans-serif'
+# 2026-10-20 介面改回**微軟正黑體第一**（匯出不動，仍是 Noto）。公司那台系統另外裝了
+# 一份 Noto Sans TC，Qt 5 用 GDI 畫它，筆畫細、看起來像新細明體；同一台機器上 Word
+# 與瀏覽器（DirectWrite）畫 Noto 卻很好 —— 使用者回報「匯出的字很好，工具的字像細明體」。
+# 使用者在自己那台看過 `tools/font_check.py --samples` 的五種畫法後選了正黑體 GDI：
+# 它是 Windows 內建、為螢幕 hinting 過的字型，每台公司電腦畫出來都一樣。
+# Noto 字型檔照樣載入（`load_fonts()`），因為 PDF 匯出走 QTextDocument，需要它。
+FONT_UI = '"Microsoft JhengHei", "Noto Sans TC", "PingFang TC", sans-serif'
 FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
 # **給 HTML 的 `style="…"` 屬性用的版本。** 上面那個字串裡有雙引號，
 # 塞進雙引號界定的 HTML 屬性會把屬性提早結束掉，Qt 於是把整條宣告丟掉 ——
@@ -283,7 +289,7 @@ FONT_MONO = '"Cascadia Mono", "Consolas", "Noto Sans Mono", monospace'
 # 單引號在雙引號屬性裡是合法的，QSS 也照樣吃。
 FONT_MONO_HTML = "'Cascadia Mono', 'Consolas', 'Noto Sans Mono', monospace"
 # 跟 FONT_UI 同一份候選清單，給 QFont.setFamilies() 用（見 app_font()）。
-FONT_UI_FAMILIES = ["Noto Sans TC", "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC"]
+FONT_UI_FAMILIES = ["Microsoft JhengHei", "Noto Sans TC", "PingFang TC", "Noto Sans CJK TC"]
 
 FONT_FILES = ("NotoSansTC-VF.ttf",)
 _FONTS_LOADED = []

@@ -359,8 +359,10 @@ def audit_app_font_families():
     # 2026-10-15：第一順位改回 Noto Sans TC，因為字型檔現在隨程式散佈
     # （`theme.load_fonts()`），每台電腦都有 —— 那次的病因是「有裝的機器用 Noto、
     # 沒裝的用正黑體」，不是 Noto 本身。也驗它真的載入了。
-    ok = (len(families) >= 2 and families[0] == "Noto Sans TC"
-          and "Microsoft JhengHei" in families and "Noto Sans TC" in T.load_fonts())
+    # 2026-10-20：介面第一順位改回微軟正黑體（公司那台系統裝的 Noto 被 GDI 畫得像細明體）。
+    # Noto 字型檔仍要載入成功 —— PDF 匯出（QTextDocument）用的是它。
+    ok = (len(families) >= 2 and families[0] == "Microsoft JhengHei"
+          and "Noto Sans TC" in families and "Noto Sans TC" in T.load_fonts())
     if ok:
         print("[OK] app_font() 帶完整候選字型清單：%s" % families)
     else:
