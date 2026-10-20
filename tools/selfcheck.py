@@ -1368,6 +1368,7 @@ CHECKS = [
     ("ui/theme.py", "def font_smoothing_status", "診斷輸出印得出字型平滑狀態"),
     ("main.py", "theme.font_smoothing_status()", "連線測試／診斷報告開頭印字型平滑"),
     ("tools/uitest_readability.py", "def audit_antialias", "有工具在守字型平滑"),
+    ("tools/font_check.py", "像素比對", "字型診斷工具（公司那台的中文實際用哪個字型）"),
 ]
 
 
