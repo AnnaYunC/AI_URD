@@ -54,7 +54,11 @@ def _diagnostic(args) -> int:
         path = ""
 
     from core.version import stamp
-    text = "%s\n\n%s" % (stamp(), text)
+    head = stamp()
+    smooth = theme.font_smoothing_status()
+    if smooth:
+        head += "\n" + smooth
+    text = "%s\n\n%s" % (head, text)
     print(text)
     w_diagnostic.show(title, subtitle, text, path)
     return 0

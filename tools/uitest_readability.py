@@ -755,6 +755,40 @@ def audit_palette():
     return out
 
 
+def audit_antialias():
+    """第 8 條：字一定有平滑，不管 Windows 的「字型平滑」有沒有開。
+
+    遠端桌面／VDI 常把系統的字型平滑關掉，Qt 預設跟著系統走，正黑體就畫成
+    鋸齒邊、看起來像新細明體（2026-10-20 公司實測）。開發機有開 ClearType，
+    畫面一切正常 —— 所以這一條驗的是「要求有沒有送出去」，不是像素。
+    負向控制：`app_font()` 拿掉 `setStyleStrategy`，這一項會叫三處。
+    """
+    from PyQt5.QtGui import QFont
+    from PyQt5.QtWidgets import QLabel as _QL, QPushButton as _QB
+    app = QApplication.instance()
+    app.setFont(T.app_font())
+    app.setStyleSheet(T.qss())
+    out = []
+
+    def smooth(f) -> bool:
+        s = int(f.styleStrategy())
+        return bool(s & int(QFont.PreferAntialias)) and not s & int(QFont.NoAntialias)
+
+    if not smooth(T.app_font()):
+        out.append("app_font() 沒有要求平滑（PreferAntialias）")
+    # 吃全域 QSS、又自己帶 font-size 樣式的元件，是最常見的寫法
+    lab = _QL("中文")
+    lab.setStyleSheet("QLabel { font-size:%dpx; font-weight:600; }" % T.FS_READ)
+    btn = _QB("按鈕")
+    for w, name in ((lab, "QLabel（自帶 font-size）"), (btn, "QPushButton")):
+        w.ensurePolished()
+        if not smooth(w.font()):
+            out.append("%s 的字型沒有要求平滑" % name)
+    if not smooth(QFont()):
+        out.append("不帶參數的 QFont()（畫布、ScoreRing 用的）沒有要求平滑")
+    return out
+
+
 def audit_popup():
     """下拉清單真的畫成淺色。
 
@@ -825,8 +859,15 @@ def main() -> int:
             print("  %s" % x)
     else:
         print("\n[OK] 調色盤是明確的淺色，下拉清單畫得出來")
+    aa_bad = audit_antialias()
+    if aa_bad:
+        print("\n[NG] 字型平滑：%d 處" % len(aa_bad))
+        for x in aa_bad:
+            print("  %s" % x)
+    else:
+        print("\n[OK] 字型一律要求平滑（不跟著系統的字型平滑設定）")
 
-    total = len(pal_bad)
+    total = len(pal_bad) + len(aa_bad)
     for scale in T.SCALE_STEPS:
         bad = sweep(app, scale, width, height)
         name = T.SCALE_LABELS.get(scale, str(scale))

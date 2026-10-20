@@ -1363,6 +1363,11 @@ CHECKS = [
     ("tools/uitest_terms.py", "def test_timeout", "有工具在守逾時"),
     ("tools/uitest_terms.py", "def test_editor", "有工具在守詞表管理"),
     ("tools/testrun.py", "\"uitest_terms\"", "testrun 有跑 uitest_terms"),
+    # --- 2026-10-20：字型平滑（遠端桌面上正黑體畫成像細明體） ---
+    ("ui/theme.py", "f.setStyleStrategy(QFont.PreferAntialias)", "字型強制平滑，不跟系統設定走"),
+    ("ui/theme.py", "def font_smoothing_status", "診斷輸出印得出字型平滑狀態"),
+    ("main.py", "theme.font_smoothing_status()", "連線測試／診斷報告開頭印字型平滑"),
+    ("tools/uitest_readability.py", "def audit_antialias", "有工具在守字型平滑"),
 ]
 
 

@@ -337,7 +337,38 @@ def app_font(size: int = 0):
     f = QFont()
     f.setFamilies(FONT_UI_FAMILIES)
     f.setPixelSize(size or FS_MD)
+    # **強制邊緣平滑，不跟著 Windows 的設定走**（2026-10-20 公司實測）。
+    # Qt 5 在 Windows 上用 GDI 畫字，品質預設是 DEFAULT_QUALITY —— 意思是
+    # 「照系統的『字型平滑』設定」。遠端桌面／VDI 常把它關掉，於是微軟正黑體
+    # 畫成沒有平滑的鋸齒邊，看起來像新細明體，而 Word 與瀏覽器（DirectWrite，
+    # 自己決定要不要平滑）同一台機器上卻是正常的 —— 使用者回報「匯出的字很好，
+    # 工具的字像細明體」就是這個。PreferAntialias 讓 Qt 改用
+    # ANTIALIASED_QUALITY（不管系統設定都做灰階平滑）。系統有開 ClearType 時
+    # Qt 照樣用 ClearType，所以開發機上看不出差別。
+    # 不帶字型的 `QFont()` 與 `QFont(widget.font())` 都從這裡繼承，QSS 的
+    # font-family / font-size 也不會把它蓋掉（`uitest_readability` 第 8 項守著）。
+    f.setStyleStrategy(QFont.PreferAntialias)
     return f
+
+
+def font_smoothing_status() -> str:
+    """一行字：這台 Windows 的字型平滑有沒有開、是不是遠端桌面。
+
+    印在 `--selftest` / `--report` 的開頭。字看起來像細明體的時候，
+    這一行就能分辨是「系統關掉了平滑」還是「字型根本沒對到」（2026-10-20）。
+    讀不到（非 Windows、API 失敗）回空字串，不拋錯 —— 這是診斷輸出。"""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        on = ctypes.c_int(0)
+        u.SystemParametersInfoW(0x004A, 0, ctypes.byref(on), 0)        # SPI_GETFONTSMOOTHING
+        kind = ctypes.c_uint(0)
+        u.SystemParametersInfoW(0x200A, 0, ctypes.byref(kind), 0)      # SPI_GETFONTSMOOTHINGTYPE
+        remote = bool(u.GetSystemMetrics(0x1000))                      # SM_REMOTESESSION
+    except Exception:                                                  # noqa: BLE001
+        return ""
+    smooth = ("ClearType" if kind.value == 2 else "標準") if on.value else "關閉（程式會自己做平滑）"
+    return "字型平滑：%s　·　遠端桌面：%s" % (smooth, "是" if remote else "否")
 
 
 def palette():
