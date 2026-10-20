@@ -125,17 +125,16 @@ def _subscore_name(key: str, both: bool = True) -> str:
 # 具體說法。「誰算的」不寫在這裡 —— 分數底下那一行已經講了（本地計算／AI 評估）。
 SUBSCORE_HELP = {
     "coverage":
-        "必填欄位中，有訪談佐證的比例（各章節等權平均）。\n"
-        "只有參考文件佐證的欄位不算。",
+        "有訪談佐證的欄位比例；只有文件佐證的不算",
     "specificity":
-        "回答是否具體到可以據以設計。\n"
-        "扣分：沒講清楚哪一步、誰做、何時；或內容是 AI 推導的。",
+        "內容是否具體到可以設計\n"
+        "扣分：沒講清楚誰做、哪一步、何時",
     "quantification":
-        "是否問到頻率、人數、工時、金額等可驗證的數字。\n"
-        "扣分：只說「很花時間」「常出錯」，沒有數字。",
+        "是否有頻率、人數、工時、金額等數字\n"
+        "扣分：只有「很花時間」這類描述",
     "to_be_clarity":
-        "改善後的結果是否明確到可以驗收。\n"
-        "扣分：只說「希望系統化」「操作順暢」這類無法驗收的話。",
+        "改善後的結果能否驗收\n"
+        "扣分：只有「希望系統化」這類說法",
 }
 
 # 低於這個分數就該有一則建議解釋它。與 ai/engine.py 的 SCORE_GOOD 同一個值：
@@ -539,9 +538,8 @@ class AnalysisTab(QWidget):
         btn.clicked.connect(self.export_strategy.emit)
         _w, slc, self.lb_check_sub = self._section(
             lay, "checklist", titles["checklist"], tr(
-                "讀完評分之後要做的事，每一件只列一次。\n"
-                "修正 URD：素材裡已經有答案，自己改；那一欄改過就會自動勾起來。\n"
-                "問 Stakeholders：要回頭問人，會進匯出的追問表（Q-ID 相同）。"),
+                "修正 URD：素材已有答案，直接改\n"
+                "問 Stakeholders：要問人，會進追問表"),
             right=btn, narrow=True)
         prog = QHBoxLayout(); prog.setSpacing(T.S3)
         self.lb_progress = label("", "Muted")
@@ -748,10 +746,8 @@ class AnalysisTab(QWidget):
         self.score_card.setVisible(has_iv)
         self.no_iv.setVisible(not has_iv)
         self.lb_intro.setText(tr(
-            "AI 已根據逐字稿與目前 URD 草稿檢查完整度、明確性、KPI 量化程度與 To-Be 流程清楚度。"
-            "要做的事都在補齊清單，從 High 開始。") if has_iv else tr(
-            "這次沒有訪談逐字稿，沒有訪談品質可評。請直接看補齊清單裡要問的項目，"
-            "帶去訪談之後再回來重跑。"))
+            "AI 對這份 URD 的評分；要補的事見補齊清單") if has_iv else tr(
+            "本次沒有訪談，無法評分；帶補齊清單去訪談後重跑"))
 
         self.ring.set_value(a.total)
         from .widgets.common import rich_body

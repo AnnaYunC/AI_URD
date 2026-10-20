@@ -373,45 +373,46 @@ class SectionSpec:
 SECTIONS: List[SectionSpec] = [
     SectionSpec(
         key="background", title="Background & Objective",
-        subtitle="專案背景、目的與可衡量的商業目標",
+        subtitle="為什麼做、要達成什麼",
         fields=[
             FieldSpec("background", "Background", "text", rows=6,
-                      hint="為什麼會有這個需求？現在的處境是什麼？"),
+                      hint="為什麼需要這個專案、現在遇到什麼問題"),
             FieldSpec("purpose_objective", "Purpose / Business Objective", "text", rows=5,
-                      hint="這個專案要達成什麼商業目標"),
+                      hint="要達成的商業目標"),
             FieldSpec("business_kpi", "Business KPI", "table", optional=True,
                       columns=["Metric", "Baseline", "Target"],
-                      hint="可量化的成功指標；逐字稿沒提到就留空"),
+                      hint="可量化的成功指標"),
         ],
     ),
     SectionSpec(
         key="overview", title="Overview",
-        subtitle="在進入細節之前，先描述現況與期望的業務流程",
+        subtitle="現況流程與期望流程",
         fields=[
             FieldSpec("as_is_narrative", "As-Is — Current Flow", "text", rows=7,
-                      hint="目前實際怎麼做，包含繞道與人工作業"),
+                      hint="現在實際怎麼做，含人工作業"),
             FieldSpec("as_is_flow", "As-Is Flow Diagram", "mermaid", optional=True,
-                      hint="按「編輯」可以用拖拉的方式調整流程圖"),
+                      hint="按「編輯」可調整流程圖"),
             FieldSpec("to_be_narrative", "To-Be — Desired Flow", "text", rows=7,
-                      hint="導入後期望的流程樣貌"),
-            FieldSpec("to_be_flow", "To-Be Flow Diagram", "mermaid", optional=True),
+                      hint="導入後期望的流程"),
+            FieldSpec("to_be_flow", "To-Be Flow Diagram", "mermaid", optional=True,
+                      hint="按「編輯」可調整流程圖"),
             FieldSpec("gap_summary", "Gap Summary", "text", rows=4,
-                      hint="As-Is 與 To-Be 之間的關鍵落差"),
+                      hint="現況與期望之間的主要落差"),
         ],
     ),
     SectionSpec(
         key="req_list", title="Requirement List",
-        subtitle="雙擊一列看細節；完成日可在表內直接填",
+        subtitle="所有需求與優先級；雙擊看細節",
         kind="requirement_list",
     ),
     SectionSpec(
         key="req_detail", title="Requirement Detail",
-        subtitle="每條需求的完整情境描述、流程與驗收標準",
+        subtitle="每條需求的情境、流程與驗收標準",
         kind="requirement_detail",
     ),
     SectionSpec(
         key="roles_scope", title="User Roles & Scope",
-        subtitle="使用者族群、角色與權限層級，以及本次範圍界線",
+        subtitle="誰會用、有什麼權限、範圍到哪裡",
         fields=[
             # 欄位對齊公司官方 template（見 docs/公司URD_Template.md）。
             # 2026-09-17 之前是 `Role / User Group / Headcount / Sites /
@@ -423,20 +424,25 @@ SECTIONS: List[SectionSpec] = [
             # **Group 一格可以放多個群組**（一種角色可以隸屬多個 group），
             # 多值的分隔符跟著文件語言，見 `_punct()`。
             FieldSpec("roles", "User Roles", "table",
-                      columns=["User Role", "Group", "Permission Levels", "Notes"]),
-            FieldSpec("in_scope", "In Scope", "list"),
+                      columns=["User Role", "Group", "Permission Levels", "Notes"],
+                      hint="會使用系統的角色與權限"),
+            FieldSpec("in_scope", "In Scope", "list", hint="本次要做的範圍"),
             FieldSpec("out_of_scope", "Out of Scope", "list",
-                      hint="明確寫出不做什麼，可避免下游 PRD 擴張"),
+                      hint="明確不做的項目"),
         ],
     ),
     SectionSpec(
         key="nfr", title="Non-Functional Requirements",
-        subtitle="效能、可用性、權限、資安等要求",
+        subtitle="效能、可用性、資安等系統要求",
         fields=[
-            FieldSpec("nfr_access", "Access", "text", rows=4),
-            FieldSpec("nfr_security", "Security / Compliance", "text", rows=4),
-            FieldSpec("nfr_performance", "Performance", "text", rows=4),
-            FieldSpec("nfr_availability", "Availability", "text", rows=4),
+            FieldSpec("nfr_access", "Access", "text", rows=4,
+                      hint="誰可以看、誰可以改"),
+            FieldSpec("nfr_security", "Security / Compliance", "text", rows=4,
+                      hint="資安與法規要求"),
+            FieldSpec("nfr_performance", "Performance", "text", rows=4,
+                      hint="回應速度與處理量"),
+            FieldSpec("nfr_availability", "Availability", "text", rows=4,
+                      hint="可用時段與可接受的停機時間"),
         ],
     ),
 ]

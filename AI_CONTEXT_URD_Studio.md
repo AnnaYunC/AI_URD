@@ -67,6 +67,28 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-10-20（五）：全部 ⓘ 說明重寫成「直接、精簡、精準」
+
+build `2026-10-20.5`。使用者逐則檢視了全部 ⓘ（例：Requirement List 的
+「完成日可在表內直接填」不是重點），要求重寫。**ⓘ 的寫法規則**（之後新增的 ⓘ 照這個寫）：
+
+1. **說它是什麼，不說怎麼用。** AI 的行為規則（「逐字稿沒提到就留空」）、次要的
+   操作提示（「完成日可在表內直接填」）、內部概念（「各章節等權平均」「Q-ID 相同」）一律拿掉。
+   唯一保留的操作提示是**不講就發現不了**的：Requirement List 的「雙擊看細節」、
+   兩張流程圖的「按『編輯』可調整流程圖」。
+2. **一句話。** 只有評分四子項保留第二行「扣分：…」—— 使用者要知道分數為什麼低。
+3. **不重複標題已經寫的字。**
+4. **不加句號**（以前 URD 沒有、Intake／AI Analysis 有，兩套標點）。
+
+同時**補上七個原本沒有 ⓘ 的欄位**：To-Be Flow Diagram、User Roles、In Scope，
+以及 NFR 的 Access／Security / Compliance／Performance／Availability ——
+標題是英文，HR 同仁未必一看就懂。Upload「同時產出 Intake Form」勾選框自己的
+hover 說明改成跟 ⓘ 同一句（以前同一列有兩種說法）。
+
+改動位置：`core/schema.py`（章節 `subtitle`、欄位 `hint`）、`ui/w_upload.py`、
+`ui/tab_urd.py`（佐證空狀態）、`ui/tab_analysis.py`（`SUBSCORE_HELP`、審查總覽兩種、
+補齊清單）、`ui/tab_intake.py`、`ui/w_export.py`，`config/i18n/en.json` 同步換 key。
+
 ### 2026-10-20：工具的字像新細明體，匯出的字卻很好
 
 公司回報：拿不到 Noto 字型檔，工具畫面「看起來像新細明體」，但 Export 的 Word／HTML

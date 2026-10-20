@@ -1787,7 +1787,7 @@ class EvidencePanel(QWidget):
         # 一行灰字讀起來像「還在載入」；空狀態講清楚這裡為什麼是空的、要做
         # 什麼它才會有東西。選了欄位之後就再也不需要它，`show_evidence()` 收起。
         self.empty = EmptyState(tr("點一個欄位看佐證"), info=tr(
-            "這裡會列出它對應的逐字稿原文，點引文可以跳到 Transcript。"))
+            "列出該欄位的逐字稿原文，點引文可跳到原文"))
         lay.addWidget(self.empty)
         self.hint = label("", "Faint")
         self.hint.setWordWrap(True)

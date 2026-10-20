@@ -580,7 +580,7 @@ class ExportPage(QWidget):
         al.addWidget(spacer(T.S1))
         # 翻譯範圍收成「語言」旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
         lang_row = with_info(self._row_label(tr("語言")),
-                             tr("翻譯 URD 內容與版面標籤；逐字稿與佐證引文保留原文。"))
+                             tr("翻譯 URD 內容；引文保留原文"))
         self.lb_scope = lang_row.info
         al.addLayout(lang_row)
         self.lang_combo = QComboBox()

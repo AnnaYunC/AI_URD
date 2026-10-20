@@ -163,8 +163,7 @@ class IntakeTab(QWidget):
 
         # 導讀收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
         head_row = with_info(label(tr("送 IT 的初步需求單"), "H2"), tr(
-            "由同一份逐字稿整理。每一欄旁邊標著出處：Extracted 是受訪者講過的、"
-            "Inferred 是 AI 整理的，請過目。送出前補上「需要你填」的兩欄。"))
+            "由逐字稿整理；送出前補上「需要你填」的兩欄"))
         self.lb_intro = head_row.info
         cl.addLayout(head_row)
 
@@ -324,7 +323,7 @@ class IntakeTab(QWidget):
 
     def _section_background(self, cl):
         self._head(cl, _title(tr("背景"), "Background"),
-                   tr("為什麼需要做這件事，1–3 點業務脈絡。"), key="background")
+                   tr("為什麼要做，1–3 點"), key="background")
         # 1–3 點、每點一行，三行剛好；URD 欄位那條「至少 5 行」是給長段落的。
         self.box_background = edit_box("", rows=3, min_rows=3)
         self.box_background.textChanged.connect(self._on_edit)
@@ -335,7 +334,7 @@ class IntakeTab(QWidget):
         self.lb_bg_empty = self._empty_note()
         cl.addWidget(self.lb_bg_empty)
 
-        self._head(cl, _title(tr("需求"), "Request"), tr("希望 IT 協助做什麼，每行一點。"),
+        self._head(cl, _title(tr("需求"), "Request"), tr("希望 IT 做什麼，每行一點"),
                    gap=T.S3, key="request")
         self.box_request = edit_box("", rows=3, min_rows=3)
         self.box_request.textChanged.connect(self._on_edit)
@@ -346,7 +345,7 @@ class IntakeTab(QWidget):
 
     def _section_scope(self, cl):
         self._head(cl, _title(tr("範圍"), "Scope"),
-                   tr("影響到哪些人、哪些地區（組織範圍，不是 URD 的功能範圍）。"), key="scope")
+                   tr("影響的部門與地區"), key="scope")
         # 跟 System wish date 同寬（三分之一），一欄排下來才不會把英文切掉。
         self._scope_checks = self._checks(cl, scope_options(), cols=1)
         self.lb_scope_empty = self._empty_note()
@@ -357,7 +356,7 @@ class IntakeTab(QWidget):
         cl.addWidget(self.in_scope_other)
 
     def _section_pain(self, cl):
-        self._head(cl, _title(tr("痛點"), "Pain-point"), tr("現在的問題出在哪裡。"),
+        self._head(cl, _title(tr("痛點"), "Pain-point"), tr("目前的問題在哪裡"),
                    key="pain_points")
         self._pain_checks = self._checks(cl, pain_point_options(), cols=1)
         self.lb_pain_empty = self._empty_note()
@@ -390,7 +389,7 @@ class IntakeTab(QWidget):
 
     def _section_kpi(self, cl):
         self._head(cl, _title(tr("效益指標"), "Benefit (KPI)"),
-                   tr("量化指標：指標＋現況基準＋目標，最多三點。"), key="benefit_kpi")
+                   tr("指標、現況、目標，最多三點"), key="benefit_kpi")
         self._kpi_boxes = []
         for i in range(KPI_POINT_COUNT):
             box = QLineEdit()
@@ -404,7 +403,7 @@ class IntakeTab(QWidget):
 
     def _section_wish(self, cl):
         self._head(cl, _title(tr("期望上線時間"), "System wish date"),
-                   tr("照受訪者的說法記錄，例：Q4 2026、法規上路前。"))
+                   tr("依受訪者說法，例：Q4 2026"))
         # placeholder **不要重複上面的 label** —— 那是視覺噪音，而且浪費掉
         # 唯一能告訴使用者「這一格該寫成什麼樣子」的位置。
         self.in_hris = QLineEdit()

@@ -140,7 +140,7 @@ class UploadPage(QWidget):
         title_row = QHBoxLayout(); title_row.setSpacing(T.S2)
         title_row.addWidget(label("URD Studio", "H1"))
         # 一句話介紹收成標題旁的 ⓘ（2026-10-14 使用者：說明文字太多）。
-        title_row.addWidget(InfoDot(tr("上傳需求訪談逐字稿，由 AI 產出可審核、可追溯的 URD 草稿")),
+        title_row.addWidget(InfoDot(tr("上傳訪談逐字稿，AI 產出可追溯的 URD 草稿")),
                             0, Qt.AlignVCenter)
         title_row.addStretch(1)
         if SHOW_INTAKE_ENTRY:
@@ -212,7 +212,7 @@ class UploadPage(QWidget):
         self.in_lang.activated.connect(
             lambda _i: setattr(self, "_lang_touched", True))
         grid.addLayout(with_info(label("Output Language", "Label"),
-                                 tr("URD 內文的語言；逐字稿的引文一律保留原文")), 4, 0)
+                                 tr("URD 內文的語言；引文保留原文")), 4, 0)
         grid.addWidget(self.in_lang, 5, 0)
 
         bl.addLayout(grid)
@@ -228,12 +228,11 @@ class UploadPage(QWidget):
         self.chk_intake = QCheckBox(tr("同時產出 Intake Form"))
         self.chk_intake.setChecked(bool(settings.get("want_intake", False)))
         self.chk_intake.setToolTip(
-            tr("送 IT 之前的初步需求單：背景、範圍、痛點、效益 KPI。\n"
-               "從同一份逐字稿整理，不會另外再問一次。"))
+            tr("另外產出送 IT 的初步需求單，約多 1 分鐘"))
         self.chk_intake.stateChanged.connect(
             lambda s: settings.set_value("want_intake", bool(s)))
         bl.addLayout(with_info(self.chk_intake, tr(
-            "需要提單給 IT 再勾，多跑約 1 分鐘。")))
+            "另外產出送 IT 的初步需求單，約多 1 分鐘")))
 
         bl.addWidget(spacer(T.S1))
         bl.addWidget(hline())
@@ -323,7 +322,7 @@ class UploadPage(QWidget):
                                  "Overline"))
         # 「參考資料只當佐證」收成 ⓘ（2026-10-14 使用者：說明文字太多）。以前刻意
         # 留在畫面上，是因為 hover 才看得到等於沒有；`InfoDot` 點一下也會出現。
-        self.ref_hint = InfoDot(tr("只有參考資料也會產出 URD 草稿；標成「現況記載」的內容要訪談後才算數。"))
+        self.ref_hint = InfoDot(tr("文件只當佐證，經訪談確認才算數"))
         ref_head.addWidget(self.ref_hint, 0, Qt.AlignVCenter)
         ref_head.addStretch(1)
         self.btn_add_ref = QPushButton(tr("加入參考資料"))
