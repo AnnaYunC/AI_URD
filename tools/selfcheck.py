@@ -673,7 +673,6 @@ CHECKS = [
     # --- 交接文件的單一權威來源 ---
     ("CLAUDE.md", "可用性 > UI/UX > 功能完整性", "repo 內的代理入口"),
     ("CLAUDE.md", "已實作，未驗證", "驗收用語紀律"),
-    ("tools/sync_context.py", "LOCAL-ONLY", "文件同步工具"),
     ("AI_CONTEXT_URD_Studio.md", "進公司環境的第一次執行順序", "首次執行順序已記錄"),
     ("AI_CONTEXT_URD_Studio.md", "未遮罩的個資就已經送出去了", "PII 寫成合規曝險而非缺功能"),
 
@@ -1514,8 +1513,8 @@ def _contract_schema_smoke():
 # 留這段墓碑是因為**永遠紅的檢查比沒有檢查更危險**：建立角色 A／角色 B
 # 的測試迴路時，第一件事就是讓「紅」重新代表「有事發生」。一個每次都
 # 失敗、而且大家都知道可以忽略的項目，會把整份報告的可信度一起拉低。
-# `tools/sync_context.py` 還在，要單向同步時仍然可以手動跑，
-# 但它不再是驗收路徑的一部分。
+# `tools/sync_context.py` 也已於 2026-10-28 刪除（外層檔案一併收掉）：
+# 它是整份覆寫，照舊文件跑一次就會把 AI_CONTEXT 蓋回 9/2 的版本。
 
 
 def _contract_no_markdown_in_ui():

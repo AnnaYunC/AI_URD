@@ -204,7 +204,7 @@ ai/       AIProvider 抽象、pipeline engine（八步）、七份提示詞模�
 ui/       Upload / Processing / Workbench 三個主畫面、四個分頁、design tokens
 export/   Markdown / HTML / Qt 預覽 / DOCX / PDF 五種渲染
 tools/    selfcheck / shoot / uitest_notes / report / bundle / i18n_scan /
-          doc_probe / sync_context
+          doc_probe
 config/   t-Genie selector、優先級詞彙表、專有名詞表、語系檔
 samples/  範例逐字稿（中英各一）
 ```

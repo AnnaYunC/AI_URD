@@ -42,3 +42,6 @@ URD_Studio_bundle.md
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 開發機專屬的代理指示（Claude Code 自動載入）
+CLAUDE.local.md
