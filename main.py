@@ -27,6 +27,7 @@ def _diagnostic(args) -> int:
     """--report / --selftest 的共用出口。結果同時寫檔、印到 stdout、顯示視窗。"""
     from ui import w_diagnostic
 
+    ok = False
     if args.report:
         try:
             # 用 importlib 動態載入：tools/ 不是套件，靜態分析器解析不到 `import report`，
@@ -47,11 +48,13 @@ def _diagnostic(args) -> int:
             text, path = traceback.format_exc(), ""
             title, subtitle = "執行診斷報告", "產生報告時發生錯誤。"
     else:
-        from ai.provider import build as build_provider
-        ok, text = build_provider(args.provider).self_test()
-        title = "連線自我檢測"
-        subtitle = "全部 OK 才代表可以正式使用。" if ok else "有 NG 項目，請見下方訊息。"
-        path = ""
+        # 這裡也要接住：打包後沒有主控台，拋出去等於視窗什麼都沒出現就結束。
+        try:
+            from ai.provider import build as build_provider
+            ok, text = build_provider(args.provider).self_test()
+        except Exception:                            # noqa: BLE001
+            import traceback
+            ok, text = False, traceback.format_exc()
 
     from core.version import stamp
     head = stamp()
@@ -60,7 +63,12 @@ def _diagnostic(args) -> int:
         head += "\n" + smooth
     text = "%s\n\n%s" % (head, text)
     print(text)
-    w_diagnostic.show(title, subtitle, text, path)
+    if args.report:
+        w_diagnostic.show(title, subtitle, text, path)
+    else:
+        # 使用者只看成功或失敗（2026-11-04 回報：逐行的 [OK] 太難懂）。
+        # 完整內容留在「查看詳細內容」與上面的 stdout，回報問題與驗收都還拿得到。
+        w_diagnostic.show_result(ok, text)
     return 0
 
 

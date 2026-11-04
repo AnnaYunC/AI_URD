@@ -55,7 +55,7 @@ python tools/testrun.py -k flow    # 只跑名字含 flow 的
 ```
 
 它照「便宜到昂貴」的順序跑 compileall → selfcheck → i18n_scan → import 冒煙
-→ 16 支 uitest，失敗的細節直接印在摘要下面。**不要改用 pytest**：這套測試的價值在
+→ 17 支 uitest，失敗的細節直接印在摘要下面。**不要改用 pytest**：這套測試的價值在
 每一支工具的 docstring 所記的「它守哪一類不拋錯的失敗」，換 runner 不會多
 一條防護，卻會踩到兩件事 —— `uitest_scale` / `uitest_readability` /
 `uitest_priority` 必須走真實 Qt 平台（offscreen 沒有字型，量到的每個數字都
@@ -88,6 +88,7 @@ QT_QPA_PLATFORM=offscreen python tools/uitest_terms.py   # 動到專有名詞確
 QT_QPA_PLATFORM=offscreen python tools/uitest_intake.py  # 動到 Intake Form（P6／分頁／匯出）
 QT_QPA_PLATFORM=offscreen python tools/uitest_solution.py # 動到 Solution Preview（P7／落地路徑）
 python tools/uitest_cleanup.py                           # 動到對話清理的落點計算
+python tools/uitest_selftest.py                          # 動到連線測試的判定或結果畫面（走真實平台）
 QT_QPA_PLATFORM=offscreen python tools/uitest_shapes.py  # 動到表格欄位／AI 輸出形狀收斂
 ```
 

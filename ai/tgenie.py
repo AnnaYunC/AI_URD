@@ -334,6 +334,8 @@ class TGenieProvider(AIProvider):
         self._page = None
         # 這則對話還沒送過東西 —— 決定要不要在提示詞前面加上標記行
         self._fresh = True
+        # 最近一次 probe_input() 的結論：提示詞寫不寫得進輸入框。self_test 用它下判定
+        self._input_ok = False
 
     # ------------------------------------------------------------------
     def _log(self, level: str, msg: str):
@@ -1184,7 +1186,15 @@ class TGenieProvider(AIProvider):
         一個 `[`。那一趟因此白跑，而且看不出原因 —— 畫面、log、runs/ 全都
         正常，只有模型回「你的訊息好像是空的」。這一段把「輸入框到底是什麼
         東西、哪一種寫法寫得進去」直接印出來，下一次進公司就不必再猜。
+
+        結論放在 ``self._input_ok``：至少一種寫法可用，而且長度階梯沒有斷點。
+        階梯只用 fill 量，所以「fill 不行但 insert_text 可以」會偏保守地判失敗 ——
+        這裡寧可多叫一次，也不要讓使用者看到「測試成功」再白跑二十分鐘。
+        「開頭沒有 `[`」那一行是對照組，不計入結論。
         """
+        self._input_ok = False
+        writer_ok = False
+        ladder_ok = True
         out = ["--- 輸入框體質 ---"]
         try:
             box = self._page.locator(self.cfg.input_box).first
@@ -1214,6 +1224,7 @@ class TGenieProvider(AIProvider):
                 self._page.wait_for_timeout(150)
                 got = self._read_input(box)
                 mark = "OK" if input_matches(sample, got) else "NG"
+                writer_ok = writer_ok or mark == "OK"
                 out.append("[%s] %-11s 寫進 %d / %d 字　開頭：%r"
                            % (mark, name, len(got), len(sample), got[:40]))
             except Exception as e:                            # noqa: BLE001
@@ -1240,12 +1251,14 @@ class TGenieProvider(AIProvider):
                 out.append("[%s] %6d 字　實際寫進 %d 字" %
                            ("OK" if okk else "NG", len(long_text), len(got)))
                 if not okk:
+                    ladder_ok = False
                     out.append("  ↑ **斷點在這裡。** 上一行的長度是可用的上限；"
                                "把 config/tgenie_profile.json 的 max_prompt_chars "
                                "調到那個值以下，pipeline 就會自動切更小的 chunk。")
                     break
             except Exception as e:                            # noqa: BLE001
                 out.append("[NG] %6d 字　拋出 %s" % (size, e))
+                ladder_ok = False
                 break
 
         # **A/B：第一個字元是不是 `[` 有差嗎？** 2026-09-23 送進去的正好只有
@@ -1266,6 +1279,7 @@ class TGenieProvider(AIProvider):
             self._write_fill(box, "")
         except Exception:                                     # noqa: BLE001
             pass
+        self._input_ok = writer_ok and ladder_ok
         return "\n".join(out)
 
     # -- 自我檢測 --------------------------------------------------------
@@ -1278,12 +1292,19 @@ class TGenieProvider(AIProvider):
 
         清理與 DOM 探測必須在這個函式裡做完，不能等 main.py 呼叫：
         finally 會先把瀏覽器關掉，那時候任何 locator 都查不到東西。
+
+        **回傳的 ok 就是使用者看到的「測試成功／失敗」**（ui/w_diagnostic）。
+        只算會讓分析跑不動的項目：登入、停止鈕、提示詞寫不寫得進去、往返、
+        三個 selector。對話清理與 DOM 探測是給開發者看的，壞了不影響分析，不計入。
+        2026-11-04 以前這個值永遠是 False（初值 False，往返那行又要求 `ok is not
+        False`），一直沒人發現，因為大家都在看每一行的 [OK]。
         """
         report: List[str] = []
         ok = False
         try:
             self.start()
             report.append("[OK] 開啟瀏覽器與登入")
+            ok = True
             report.append("[--] 模型：由 t-Genie 網頁決定，本程式不去動它")
             # 設定的來源要印出來。個人覆寫檔在第一次執行時就被種下，
             # 之後改隨程式散佈的預設完全沒有效果 —— 而那是靜默的。
@@ -1317,6 +1338,8 @@ class TGenieProvider(AIProvider):
 
             # --- 輸入框體質。送出之前先確認寫得進去（2026-09-23）---
             report.append(self.probe_input())
+            if not self._input_ok:
+                ok = False
 
             # --- 有界的往返測試 ---
             # ping 只是一句「回覆 OK」，正常幾秒內就結束。用完整的
@@ -1326,7 +1349,7 @@ class TGenieProvider(AIProvider):
             self.cfg.response_timeout_sec = min(full_timeout, self.cfg.ping_timeout_sec)
             try:
                 reply = self.send("請只回覆 OK 兩個字，不要任何其他內容。", tag="ping")
-                ok = "OK" in reply.upper() and ok is not False
+                ok = "OK" in reply.upper() and ok
                 report.append("[%s] 往返測試，回覆：%s"
                               % ("OK" if "OK" in reply.upper() else "NG", reply[:80]))
             except Exception as e:                            # noqa: BLE001

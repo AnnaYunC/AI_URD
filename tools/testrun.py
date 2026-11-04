@@ -40,7 +40,7 @@ except Exception:                                          # noqa: BLE001
 # **這幾支絕對不能設 QT_QPA_PLATFORM=offscreen。**
 # 它們量的是字型度量（放不放得下、一行幾個字、下拉的箭頭有沒有被裁），
 # 而 offscreen 沒有字型，量到的每一個數字都是假的。
-REAL_PLATFORM = {"uitest_scale", "uitest_readability", "uitest_priority"}
+REAL_PLATFORM = {"uitest_scale", "uitest_readability", "uitest_priority", "uitest_selftest"}
 
 # 順序刻意由便宜到昂貴：語法 -> 落檔 -> 載入 -> 行為。
 # 前三項任何一項紅了，後面的失敗都只是它的回聲，沒有獨立的資訊量。
@@ -59,7 +59,7 @@ STEPS = [
 
 UITESTS = ["uitest_paths", "uitest_sources", "uitest_translate", "uitest_attachment", "uitest_analysis",
            "uitest_flow", "uitest_shapes", "uitest_notes", "uitest_editing", "uitest_terms",
-           "uitest_intake", "uitest_solution", "uitest_cleanup", "uitest_scale",
+           "uitest_intake", "uitest_solution", "uitest_cleanup", "uitest_selftest", "uitest_scale",
            "uitest_readability", "uitest_priority"]
 
 

@@ -71,6 +71,33 @@ python main.py --provider tgenie --selftest
 部分。它在 AI Analysis 分頁的最後一節、標著「AI 推測」，**不進 URD、不進匯出的
 文件本體**（它沒有任何佐證），只進 Markdown 的 PRD 交接註記。
 
+### 2026-11-04：連線測試只顯示「測試成功／測試失敗」
+
+build `2026-11-04.1`。使用者回報：照說明文件第一步跑連線測試，逐行的 `[OK]` 太難懂。
+
+* `ui/w_diagnostic.SelfTestResultDialog`：只有圖示、結論、一句下一步。逐行內容收在
+  「查看詳細內容」，失敗時多一顆「複製結果」。`main.py` 的 stdout 照印全文，驗收不受影響。
+  `--report` 與 `--cleanup` 給的是要貼走的資料，維持原本的視窗。
+* **順手修到的真 bug：`TGenieProvider.self_test()` 的 ok 永遠是 False**（初值 False，往返
+  那行又要求 `ok is not False`）。以前畫面副標永遠寫「有 NG 項目」，大家都在讀逐行所以
+  沒人發現；改成只顯示結論的話，每個人都會看到「測試失敗」。
+* **判定的範圍**：登入、停止鈕、至少一種寫法可用且長度階梯沒有斷點、往返、三個 selector。
+  對話清理與 DOM 探測、「開頭沒有 `[`」對照組壞了**不算失敗**，它們不影響分析。
+  階梯只用 fill 量，所以「fill 不行、insert_text 可以」會偏保守地判失敗（§5 的三種寫法）。
+* `w_diagnostic._ensure_app()`：臨時 QApplication 補上語言、字型、高 DPI，跟 `main.py` 一致。
+  `show()` 共用它，`--report`／`--cleanup` 的視窗因此也換成正確字型與語言。
+* `main._diagnostic` 接住建立供應者時的例外：打包後沒有主控台，拋出去等於什麼都沒出現。
+* 說明文件全部同步：`docs/使用說明.md`、`URD_Studio_使用說明.docx`、`.pptx` 第 9 頁
+  （圖換成兩個結果畫面）、`URD_Studio_產品介紹.pptx` 第 11 頁、驗收清單 §1。
+* `tools/uitest_selftest.py`（走真實平台）：用假頁面走真的 `self_test()` 與 `probe_input()`；
+  另開行程走 `main()`。**後者不能省**：`_ensure_app()` 第一版沒有留 QApplication 的參照，
+  雙擊之後行程無聲結束（rc=3221226505），而同一行程裡的測試因為 app 已經存在，全綠。
+
+**已驗證**（開發機）：判定邏輯（假頁面）、兩種畫面的中英文與縮放版面、`--provider tgenie`
+在沒有 playwright 時走到失敗畫面。**已實作，未驗證**：真實 t-Genie 上的判定結果
+（2026-09-23 的輸出照新判定應該是成功，但沒有實際跑過）、系統剪貼簿真的貼得上
+（開發機的 Qt 剪貼簿讀回來是空的，舊的「複製全部」同一行程式）。
+
 ### 2026-10-20（七）：字型檔改成選用，公司那台沒有它也能打包
 
 build `2026-10-20.7`。公司那台下載不到 `fonts/NotoSansTC-VF.ttf`，`build.bat` 因此擋下來：
