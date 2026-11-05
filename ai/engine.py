@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from PyQt5.QtCore import QObject, pyqtSignal
 
-from core import (aspect, completeness, evidence as evcheck, glossary as gloss,
+from core import (aspect, mermaid, completeness, evidence as evcheck, glossary as gloss,
                   lang, priority, project as proj, schema, settings,
                   transcript as tr)
 # 這個模組的 `tr` 已經是 core.transcript，所以介面翻譯只能另外取名。
@@ -174,6 +174,59 @@ def _clip(text: str, limit: int):
     return text[:limit] + _CLIP_MARK, True
 
 
+# 內容被縮短時接在後面的標記。**提示詞有對應的規則**（`p4_review.md`）：
+# 不講的話 AI 看到半句話，會把「後面沒送進來」當成「訪談沒問到」。
+_MORE_MARK = "…（未完）"
+_MIN_ITEM_CAP = 20
+
+
+def _cap_text(text: str, cap: Optional[int]) -> str:
+    text = " ".join(str(text or "").split())
+    if cap is None or len(text) <= cap:
+        return text
+    return text[:cap] + _MORE_MARK
+
+
+def _fit_digest(build, limit: int):
+    """摘要放得下就送全文；放不下就**平均縮短每一項**。回傳 ``(text, shortened)``。
+
+    2026-11-05 使用者確認要修：舊版每一項寫死字數（需求描述 120、情境 160、
+    欄位 220、清單只取前 4 項、事實 400），短的文件也照切，而且沒有任何標記。
+    AI 看到半句話，就會把後面其實有寫的內容判成缺口 —— 而缺口分析是這個工具的
+    核心價值（§11.1），畫面上卻完全看不出來。
+
+    放不下時也不從尾端砍：那樣排在後面的章節會整段消失，AI 同樣會以為沒寫。
+    用二分搜尋找出「每一項都留多長」剛好放得下，至少每一項的開頭都看得到。
+    """
+    text = build(None)
+    if len(text) <= limit:
+        return text, False
+    lo, hi = _MIN_ITEM_CAP, max(_MIN_ITEM_CAP, len(text))
+    if len(build(lo)) > limit:
+        # 項目多到連每項留開頭都放不下，只能從尾端切（`_clip` 會留痕跡）。
+        return _clip(build(lo), limit)[0], True
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(build(mid)) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return build(lo), True
+
+
+def _share_budget(avail: int, urd_len: int, facts_len: int):
+    """把提示詞剩下的字數分給 URD 與原始事實。一邊用不完的留給另一邊。"""
+    avail = max(2000, int(avail))
+    half = avail // 2
+    if urd_len + facts_len <= avail:
+        return urd_len, facts_len
+    if urd_len <= half:
+        return urd_len, avail - urd_len
+    if facts_len <= half:
+        return avail - facts_len, facts_len
+    return half, avail - half
+
+
 def _gap_digest(gaps: List[dict], limit: int = 40) -> str:
     """把本地算出來的缺口列成清單給 P4 看。
 
@@ -216,29 +269,36 @@ def _urd_digest(doc: URDDocument, limit: int = 5000):
     def mark(items) -> str:
         return " [doc-only]" if doc.is_document_only(items) else ""
 
-    L: List[str] = ["## Requirement List"]
-    for r in doc.requirements:
-        L.append("- %s %s [%s/%s]%s 完成日:%s ｜ %s"
-                 % (r.id, r.item, r.priority, r.source, mark(r.evidence),
-                    r.expected_completion_date or "(空)", r.description[:120]))
-        L.append("    scenario: %s" % (r.scenario_description[:160] or "(未取得)"))
-        L.append("    AC: %d 條，evidence: %d 則"
-                 % (len(r.acceptance_criteria), len(r.evidence)))
-    for spec in schema.SECTIONS:
-        if spec.kind in ("requirement_list", "requirement_detail"):
-            continue
-        L.append("## %s" % spec.title)
-        for fs in spec.fields:
-            f = doc.field(fs.key)
-            val = f.value
-            if isinstance(val, list):
-                brief = "；".join(str(x) for x in val[:4])
-            else:
-                brief = str(val or "")
-            L.append("- %s [%s/%s]%s %s"
-                     % (fs.label, f.source, f.confidence, mark(f.evidence),
-                        brief[:220]))
-    return _clip("\n".join(L), limit)
+    def flat(fs, val) -> str:
+        if fs.kind == "mermaid":
+            # 座標對評分沒有意義，只會吃掉預算。
+            return mermaid.strip_layout(str(val or ""))
+        if isinstance(val, list):
+            return "；".join(" / ".join(str(c) for c in x) if isinstance(x, list) else str(x)
+                            for x in val)
+        return str(val or "")
+
+    def build(cap: Optional[int]) -> str:
+        L: List[str] = ["## Requirement List"]
+        for r in doc.requirements:
+            L.append("- %s %s [%s/%s]%s 完成日:%s ｜ %s"
+                     % (r.id, r.item, r.priority, r.source, mark(r.evidence),
+                        r.expected_completion_date or "(空)", _cap_text(r.description, cap)))
+            L.append("    scenario: %s" % (_cap_text(r.scenario_description, cap) or "(未取得)"))
+            L.append("    AC: %d 條，evidence: %d 則"
+                     % (len(r.acceptance_criteria), len(r.evidence)))
+        for spec in schema.SECTIONS:
+            if spec.kind in ("requirement_list", "requirement_detail"):
+                continue
+            L.append("## %s" % spec.title)
+            for fs in spec.fields:
+                f = doc.field(fs.key)
+                L.append("- %s [%s/%s]%s %s"
+                         % (fs.label, f.source, f.confidence, mark(f.evidence),
+                            _cap_text(flat(fs, f.value), cap)))
+        return "\n".join(L)
+
+    return _fit_digest(build, limit)
 
 
 def _quote_digest(doc: URDDocument, limit: int = 4000) -> str:
@@ -277,19 +337,23 @@ def _facts_digest(facts: List[dict], iv_chunks: Optional[int] = None,
     哪一則是人講的、哪一則是 SOP 寫的**。評「訪談品質」時把文件內容也算進去，
     等於一份沒有訪談的執行也能拿到高分。
     """
-    L: List[str] = []
-    for i, chunk in enumerate(facts):
-        if not isinstance(chunk, dict):
-            continue
-        tag = "訪談" if (iv_chunks is None or i < iv_chunks) else "文件"
-        for key, items in chunk.items():
-            if not isinstance(items, list) or not items:
+    def build(cap: Optional[int]) -> str:
+        L: List[str] = []
+        for i, chunk in enumerate(facts):
+            if not isinstance(chunk, dict):
                 continue
-            texts = [_text_of(it) for it in items]
-            texts = [t for t in texts if t]
-            if texts:
-                L.append("[%s %d] %s: %s" % (tag, i + 1, key, "；".join(texts)[:400]))
-    return _clip("\n".join(L), limit)
+            tag = "訪談" if (iv_chunks is None or i < iv_chunks) else "文件"
+            for key, items in chunk.items():
+                if not isinstance(items, list) or not items:
+                    continue
+                texts = [_text_of(it) for it in items]
+                texts = [t for t in texts if t]
+                if texts:
+                    L.append("[%s %d] %s: %s" % (tag, i + 1, key,
+                                                 _cap_text("；".join(texts), cap)))
+        return "\n".join(L)
+
+    return _fit_digest(build, limit)
 
 
 # 本地計算的子項 → 計算函式。key 必須是 schema.LOCAL_SUBSCORES 的成員。
@@ -987,21 +1051,30 @@ class PipelineWorker(QObject):
             from export.render import outline_gaps
             gaps = outline_gaps(doc)
             gap_count = len(gaps)
-            urd_txt, urd_cut = _urd_digest(doc)
-            facts_txt, facts_cut = _facts_digest(facts, iv_facts)
+            review_kw = dict(coverage=completeness.local_coverage(doc),
+                             gap_count=gap_count,
+                             gap_list=_gap_digest(gaps),
+                             aspects=aspect.scheme().prompt_list(),
+                             question_quota=max(3, min(12, gap_count)),
+                             output_lang=self.output_lang.prompt_name)
+            # 模板佔掉多少由實際長度決定，剩下的全部給資料。不留這一步的話，
+            # 超過預算時 `_fit()` 會從提示詞尾端砍 —— 而尾端正好是這兩段資料。
+            full_urd, _c1 = _urd_digest(doc, limit=10 ** 9)
+            full_facts, _c2 = _facts_digest(facts, iv_facts, limit=10 ** 9)
+            urd_limit, facts_limit = _share_budget(
+                PROMPT_BUDGET - 120 - len(load_prompt("p4_review", urd="", facts="", **review_kw)),
+                len(full_urd), len(full_facts))
+            review_urd, urd_cut = _urd_digest(doc, limit=urd_limit)
+            review_facts, facts_cut = _facts_digest(facts, iv_facts, limit=facts_limit)
             if urd_cut or facts_cut:
-                self.log.emit("warn", "Review 的輸入過長已截斷（%s），評分只看得到前半段"
+                self.log.emit("warn", "Review 的輸入過長（%s），較長的內容只送了前段，已標「未完」"
                               % "、".join([n for n, c in (("URD", urd_cut),
                                                           ("原始事實", facts_cut)) if c]))
-            d = self._call(load_prompt("p4_review",
-                                       urd=urd_txt,
-                                       facts=facts_txt,
-                                       coverage=completeness.local_coverage(doc),
-                                       gap_count=gap_count,
-                                       gap_list=_gap_digest(gaps),
-                                       aspects=aspect.scheme().prompt_list(),
-                                       question_quota=max(3, min(12, gap_count)),
-                                       output_lang=self.output_lang.prompt_name), "p4_review")
+            d = self._call(load_prompt("p4_review", urd=review_urd, facts=review_facts,
+                                       **review_kw), "p4_review")
+            # Intake 與 Solution 的模板不一樣，維持各自原本的摘要長度。
+            urd_txt = _urd_digest(doc)[0]
+            facts_txt = _facts_digest(facts, iv_facts)[0]
             self._apply_review(doc, d)
             self.counters.emit(dict(self._counts))
             self.step_finished.emit(ST_REVIEW, bool(d), "Score %d" % doc.analysis.total)

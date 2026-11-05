@@ -463,6 +463,66 @@ def test_digest():
           "不標的話 AI 會把 SOP 讀來的內容算成訪談成果")
     check(urd.index("## Requirement List") == 0,
           "Requirement List 排在最前面（截斷時最後才被切）")
+    check("urd-layout" not in urd, "流程圖的座標不進摘要（只會吃掉預算）")
+
+    # 放得下就送全文：寫死字數的話，AI 會把後面其實有寫的內容判成缺口
+    from core.schema import Field, Requirement, SECTIONS, URDDocument
+    long_doc = URDDocument()
+    long_doc.requirements = [Requirement(id="REQ-01", item="需求",
+                                         description="描" * 300 + "描述尾端",
+                                         scenario_description="情" * 300 + "情境尾端")]
+    long_doc.fields["background"] = Field(value="背" * 400 + "背景尾端", source="extracted")
+    long_doc.fields["in_scope"] = Field(value=["項目%d" % i for i in range(1, 9)], source="extracted")
+    long_doc.fields["roles"] = Field(value=[["角色尾端", "G", "P", "N"]], source="extracted")
+    text, cut = engine._urd_digest(long_doc, limit=10000)
+    check(not cut and all(k in text for k in ("描述尾端", "情境尾端", "背景尾端", "項目8", "角色尾端")),
+          "**放得下時每一項都是全文**（包含清單第 5 項以後）")
+    check("['" not in text, "表格不是 Python 的 list 寫法", text[:80])
+    facts = [{"pain_points": [{"text": "痛" * 600 + "事實尾端"}]}]
+    ftext, fcut = engine._facts_digest(facts, 1, limit=10000)
+    check(not fcut and "事實尾端" in ftext, "**原始事實放得下時也是全文**")
+
+    # 放不下：平均縮短，每一項都留開頭，而且標得出來
+    long_doc.fields["nfr_availability"] = Field(value="最後一欄的開頭" + "可" * 900, source="extracted")
+    short, scut = engine._urd_digest(long_doc, limit=1200)
+    check(scut and len(short) <= 1200, "放不下時控制在預算內", "%d" % len(short))
+    check("最後一欄的開頭" in short and "描描" in short and "項目1" in short,
+          "**排在最後的欄位也看得到開頭**（不是從尾端整段砍掉）")
+    check("…（未完）" in short, "被縮短的內容標「未完」，AI 才不會當成沒寫")
+    check(all(s.key for s in SECTIONS) and "Non-Functional" in short, "每一節的標題都還在")
+    tiny, tcut = engine._urd_digest(long_doc, limit=200)
+    check(tcut and engine._CLIP_MARK in tiny, "連開頭都放不下時才從尾端切，而且留痕跡")
+
+    # 分配：一邊用不完的留給另一邊
+    check(engine._share_budget(10000, 2000, 3000) == (2000, 3000), "都放得下就照實際長度")
+    check(engine._share_budget(10000, 2000, 30000) == (2000, 8000), "URD 用不完的給原始事實")
+    check(engine._share_budget(10000, 30000, 2000) == (8000, 2000), "原始事實用不完的給 URD")
+    check(engine._share_budget(10000, 30000, 30000) == (5000, 5000), "都放不下就對半分")
+
+    # 提示詞要教 AI 怎麼讀「未完」
+    from ai.engine import load_prompt
+    check("…（未完）" in load_prompt("p4_review"), "評分提示詞有說明「未完」的意思")
+
+    # 實走一次：長內容進得了真正送出去的提示詞，而且沒有被 _fit 從尾端砍掉
+    class Spy(MockProvider):
+        got = {}
+
+        def send(self, prompt, tag="", new_conversation=True):
+            if tag.startswith("p4_review"):
+                Spy.got["p"] = prompt
+            return super().send(prompt, tag, new_conversation)
+
+    w2 = PipelineWorker(Meta(title="X"), tr.parse_file(os.path.join(ROOT, "samples", "sample_transcript.txt")),
+                        Spy(delay=0))
+    logs2 = []
+    w2.log.connect(lambda lv, m: logs2.append(m))
+    w2.terms_proposed.connect(w2.set_terms)
+    w2.run()
+    sent = Spy.got.get("p", "")
+    check(sent and len(sent) <= engine.PROMPT_BUDGET, "送出的提示詞在預算內", "%d" % len(sent))
+    check("內容過長，已截斷" not in sent, "**資料沒有被 `_fit` 從尾端砍掉**")
+    check(sent.split("【原始事實】")[-1].strip() != "", "提示詞有帶到原始事實")
+    check(not [m for m in logs2 if "Review 的輸入過長" in m], "一般長度的文件不會觸發縮短")
 
 
 def test_appendix_removed():

@@ -1395,6 +1395,10 @@ class RequirementTable(QFrame):
             total += h
         if self.tb.height() != total:
             self.tb.setFixedHeight(total)
+            # 高度一改就讓卡片同步。交給 Qt 排程的話要等到下一次版面更新，
+            # 第一次進這一節時，卡片比表格矮的那段時間最後一列會被切掉。
+            self.layout().activate()
+            self.updateGeometry()
 
     def _cell_font(self, px: int, bold: bool = False) -> QFont:
         f = QFont(self.font())

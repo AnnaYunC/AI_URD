@@ -343,6 +343,10 @@ def test_expected_cell(app):
         bottom = table[0].mapToGlobal(table[0].rect().bottomLeft()).y()
         check(hint[0].mapToGlobal(hint[0].rect().topLeft()).y() >= bottom,
               "提示在表格下面，沒有壓到最後一列")
+        from PyQt5.QtTest import QTest
+        QTest.qWait(300)
+        check(table[0].height() >= table[0].tb.height(), "卡片包得住整張表，最後一列沒有被切掉",
+              "%d < %d" % (table[0].height(), table[0].tb.height()))
     tab.close()
 
 
