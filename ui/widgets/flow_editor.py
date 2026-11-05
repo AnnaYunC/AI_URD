@@ -255,24 +255,25 @@ class FlowEditorDialog(QDialog):
         n = self.flow.node(nid)
         if n is None:
             return
-        text, ok = QInputDialog.getText(self, tr("節點文字"), tr("這個步驟做什麼？"),
-                                        text=n.text)
+        # 多行框：長文字一次看得完。Mermaid 一個節點只能有一行，存回去時換行變空白。
+        text, ok = QInputDialog.getMultiLineText(self, tr("節點文字"), tr("這個步驟做什麼？"),
+                                                 n.text)
         if not ok:
             return
         self._snapshot()
-        n.text = text.strip() or n.id
+        n.text = " ".join(text.split()) or n.id
         self._reload_scene()
 
     def _relabel_edge(self, src: str, dst: str):
         edge = next((e for e in self.flow.edges if e.src == src and e.dst == dst), None)
         if edge is None:
             return
-        text, ok = QInputDialog.getText(self, tr("連線標籤"),
-                                        tr("這條路徑的條件（可留空）"), text=edge.label)
+        text, ok = QInputDialog.getMultiLineText(self, tr("連線標籤"),
+                                                 tr("這條路徑的條件（可留空）"), edge.label)
         if not ok:
             return
         self._snapshot()
-        edge.label = text.strip()
+        edge.label = " ".join(text.split())
         self._reload_scene()
 
     # -- 原始碼 ---------------------------------------------------------
@@ -321,6 +322,59 @@ class FlowEditorDialog(QDialog):
 
     def result_text(self) -> str:
         return getattr(self, "_result", self._original)
+
+
+class FlowViewerDialog(QDialog):
+    """唯讀的大視窗。只想看清楚的人不必進編輯器，也就不必擔心改壞。"""
+
+    def __init__(self, flow: MM.Flow, title: str = "", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title or tr("流程圖"))
+        self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.resize(T.sp(1100), T.sp(720))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(T.S4, T.S4, T.S4, T.S4)
+        lay.setSpacing(T.S3)
+
+        # 複製一份：這裡只看不改，不能動到卡片手上那一份。
+        copy = MM.parse(MM.dumps(flow)) or flow
+        self.view = FlowView(copy, interactive=False)
+        self.view.setInteractive(False)
+        self.view.setDragMode(FlowView.ScrollHandDrag)
+        self.view._zoomable = True
+        self.view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        lay.addWidget(self.view, 1)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(T.S2)
+        foot.addWidget(label(tr("Ctrl＋滾輪可以縮放，按住拖曳可以移動"), "Faint"), 1)
+        for text, slot in ((tr("縮小"), self._zoom_out), (tr("放大"), self._zoom_in),
+                           (tr("符合視窗"), self.view.fit)):
+            b = QPushButton(text)
+            b.setObjectName("Secondary")
+            b.clicked.connect(slot)
+            foot.addWidget(b)
+        close = QPushButton(tr("關閉"))
+        close.setObjectName("Primary")
+        close.clicked.connect(self.accept)
+        foot.addWidget(close)
+        lay.addLayout(foot)
+
+    def _zoom_in(self):
+        self.view.zoom_by(1.25)
+
+    def _zoom_out(self):
+        self.view.zoom_by(0.8)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.view.fit()
+
+
+def view_flow(flow: MM.Flow, title: str = "", parent=None) -> None:
+    FlowViewerDialog(flow, title=title, parent=parent).exec_()
 
 
 def edit_flow(text: str, title: str = "", parent=None) -> Optional[str]:

@@ -23,11 +23,12 @@ from __future__ import annotations
 from typing import List, Optional
 
 from core.i18n import tr
-from PyQt5.QtCore import QPoint, QTimer, QSize, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QKeySequence
+from PyQt5.QtCore import QEvent, QPoint, QRect, QTimer, QSize, Qt, pyqtSignal
+from PyQt5.QtGui import (QColor, QFont, QFontMetrics, QKeySequence, QTextCursor,
+                         QTextLayout, QTextOption)
 from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                             QPushButton, QScrollArea, QShortcut, QSizePolicy,
+                             QPlainTextEdit, QPushButton, QScrollArea, QShortcut, QSizePolicy,
                              QStyledItemDelegate, QTableWidget,
                              QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
@@ -320,8 +321,7 @@ def flow_preview(text: str):
         return None
     MM.auto_layout(flow)
     view = FlowView(flow, interactive=False)
-    view.setMinimumHeight(T.sp(200))
-    view.setMaximumHeight(T.sp(430))
+    view.enable_enlarge(T.sp(200), T.sp(430))
     return view
 
 
@@ -342,10 +342,52 @@ class CellEditDelegate(QStyledItemDelegate):
     不必去猜「哪一格正在編輯」也不必改全域 QSS —— 改 QSS 會動到所有表格
     的間距，那是比這個 bug 更大的風險。順帶還讓編輯器多拿到 padding 那
     18px，可打字的範圍變大。
+
+    **編輯器是多行的**（2026-11-05 使用者回報：點編輯還是看不到全文）。
+    單行的 QLineEdit 放長文字只能左右捲。Enter 完成、Shift＋Enter 換行，
+    跟 Excel 與 Teams 的習慣一致。格子比 `min_w`×`min_h` 小時（需求清單的
+    EXPECTED 欄）編輯器會蓋過去，打字的時候才看得到全部內容。
     """
 
+    def __init__(self, parent=None, min_w: int = 0, min_h: int = 0):
+        super().__init__(parent)
+        self.min_w, self.min_h = min_w, min_h
+
+    def createEditor(self, parent, option, index):             # noqa: N802
+        ed = QPlainTextEdit(parent)
+        ed.setFrameShape(QFrame.NoFrame)
+        ed.setTabChangesFocus(True)
+        # **一定要不透明。** 底下那一格 Qt 照樣會畫，透明的話舊字跟正在打的字疊在
+        # 一起（2026-09-04 回報過的「浮字」，換成多行編輯器時又踩到一次）。
+        ed.setStyleSheet("QPlainTextEdit { background:%s; color:%s; padding:%dpx %dpx; }"
+                         % (T.SURFACE, T.TEXT, T.sp(5), T.sp(8)))
+        return ed
+
+    def setEditorData(self, editor, index):                    # noqa: N802
+        editor.setPlainText(str(index.data(Qt.EditRole) or ""))
+        editor.moveCursor(QTextCursor.End)
+
+    def setModelData(self, editor, model, index):              # noqa: N802
+        model.setData(index, editor.toPlainText().strip(), Qt.EditRole)
+
+    def eventFilter(self, editor, e):                          # noqa: N802
+        if (e.type() == QEvent.KeyPress and e.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and not e.modifiers() & Qt.ShiftModifier):
+            self.commitData.emit(editor)
+            self.closeEditor.emit(editor, QStyledItemDelegate.NoHint)
+            return True
+        return super().eventFilter(editor, e)
+
     def updateEditorGeometry(self, editor, option, index):     # noqa: N802
-        editor.setGeometry(option.rect)
+        r = QRect(option.rect)
+        r.setWidth(max(r.width(), self.min_w))
+        r.setHeight(max(r.height(), self.min_h))
+        vp = editor.parentWidget().rect() if editor.parentWidget() else r
+        if r.right() > vp.right():
+            r.moveRight(vp.right())
+        if r.bottom() > vp.bottom():
+            r.moveBottom(vp.bottom())
+        editor.setGeometry(r.intersected(vp) if vp.isValid() else r)
 
 
 def _revert_button(slot) -> QPushButton:
@@ -503,7 +545,7 @@ class FieldCard(QFrame):
             return view
         # 解析不了就照原文顯示 —— 使用者至少看得到內容，而不是一片空白。
         lb = QLabel(str(self.fld.value or ""))
-        lb.setWordWrap(False)
+        lb.setWordWrap(True)
         lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
         lb.setStyleSheet(
             T.with_tip("background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
@@ -543,6 +585,8 @@ class FieldCard(QFrame):
         tb = FitTable(len(rows), len(cols))
         tb.setHorizontalHeaderLabels([c.upper() for c in cols])
         tb.verticalHeader().setVisible(False)
+        # 編輯時每一格整段顯示；閱讀時預設精簡，點一下展開。
+        tb.set_clamp(0 if self.editing else FitTable.READ_LINES)
         tb.setEditTriggers(QAbstractItemView.AllEditTriggers if self.editing
                            else QAbstractItemView.NoEditTriggers)
         tb.setSelectionMode(QAbstractItemView.NoSelection if not self.editing
@@ -560,8 +604,9 @@ class FieldCard(QFrame):
             for c in range(len(cols)):
                 val = str(row[c]) if c < len(row) else ""
                 it = QTableWidgetItem(val)
-                # 欄位窄、內容長時 Qt 會**靜默**把字截成「招募專員（含 HQ 與…」，
-                # 滑鼠移上去至少看得到全文（2026-09-04 回報「看不到完整文字」）。
+                # 列高不一樣時靠上對齊，一列才讀得齊。
+                it.setTextAlignment(int(Qt.AlignLeft | Qt.AlignTop))
+                # 超過顯示行數時全文也在 tooltip（2026-09-04 回報「看不到完整文字」）。
                 if val:
                     it.setToolTip(val)
                 tb.setItem(r, c, it)
@@ -581,10 +626,24 @@ class FieldCard(QFrame):
             tb.setRowHeight(r, rh)
         self._fit_table_height(tb, rh)
         if not self.editing:
-            return tb
+            return self._table_reader(tb)
 
         tb.itemChanged.connect(lambda *_: self._sync_table(tb))
         return self._table_editor(tb, rh)
+
+    def _table_reader(self, tb: "FitTable") -> QWidget:
+        """閱讀模式的表格 ＋「全部展開」。只有真的有字沒顯示完才出現。"""
+        wrap = QWidget(); wrap.setStyleSheet(T.with_tip("background:transparent;"))
+        wl = QVBoxLayout(wrap)
+        wl.setContentsMargins(0, 0, 0, 0)
+        wl.setSpacing(T.S1)
+        wl.addWidget(tb)
+        btn = _ExpandAllButton()
+        btn.clicked.connect(tb.toggle_all)
+        tb.state_changed.connect(btn.on_state)
+        tb.refresh_state()
+        wl.addWidget(btn, 0, Qt.AlignLeft)
+        return wrap
 
     @staticmethod
     def _size_columns(tb: QTableWidget, cols: list):
@@ -626,6 +685,8 @@ class FieldCard(QFrame):
         新那一列會直接被切在可視範圍外 —— 看起來就像「按了沒反應」。"""
         if isinstance(tb, FitTable):
             tb.set_row_height(rh)          # resize 時才重算得出來
+            tb.relayout()
+            return
         fit_table_height(tb, rh)
 
     def _sync_table(self, tb: QTableWidget):
@@ -643,6 +704,8 @@ class FieldCard(QFrame):
                 row.append(txt)
             out.append(row)
         self._set_value(out)
+        if isinstance(tb, FitTable):
+            tb.relayout()                  # 打了比較長的字，列要跟著長高
 
     def _table_editor(self, tb: QTableWidget, rh: int) -> QWidget:
         """表格 ＋ 底下的「新增列 / 刪除選取列」。
@@ -964,8 +1027,27 @@ class FieldCard(QFrame):
 # ==========================================================================
 # Requirement list / detail
 # ==========================================================================
+class _ExpandAllButton(QPushButton):
+    """表格底下的「全部展開／全部收合」。只有真的有字沒顯示完才出現。"""
+
+    def __init__(self, parent=None):
+        super().__init__(tr("全部展開"), parent)
+        self.setObjectName("Link")
+        self.setToolTip(tr("也可以點一下任一列，只展開那一列"))
+        self.setVisible(False)
+
+    def on_state(self, hidden: bool, all_open: bool):
+        self.setVisible(hidden or all_open)
+        self.setText(tr("全部收合") if all_open else tr("全部展開"))
+
+
 class FitTable(QTableWidget):
     """欄寬依內容給，但**視窗變窄時要跟著收**，收到下限才讓它自己捲。
+
+    **文字一律換行，不再被單行列高截成「…」**（2026-11-05 使用者回報）。
+    閱讀時每格最多 `READ_LINES` 行，比較長的點一下該列就整列展開（也有
+    「全部展開」），表格掃得完又看得到全文，跟 Notion／Airtable 同一個做法。
+    編輯時一律整段顯示（`set_clamp(0)`）。
 
     2026-09-23 拖拉視窗時實測：欄寬是建構當下依內容算的，之後完全不管
     容器變多寬 —— 1100px 的視窗下 User Roles 的 PERMISSION LEVELS 那一欄
@@ -973,10 +1055,119 @@ class FitTable(QTableWidget):
     捲軸被切在高度外面：欄位看不到，也捲不過去。
     """
 
+    READ_LINES = 4
+    state_changed = pyqtSignal(bool, bool)      # 有沒有字沒顯示完、是不是全部展開中
+
     def __init__(self, rows: int, cols: int, parent=None):
         super().__init__(rows, cols, parent)
         self._base_w: List[int] = []
         self._row_h = 0
+        self._clamp = 0
+        self._open_rows = set()
+        self._all_open = False
+        self._relaying = False
+        self.setWordWrap(True)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.cellClicked.connect(self._on_cell_clicked)
+        self.horizontalHeader().sectionResized.connect(self._on_section_resized)
+
+    def set_clamp(self, lines: int):
+        self._clamp = int(lines)
+
+    def _cell_lines(self, text: str, width: int) -> int:
+        """這段字在這個欄寬要幾行。跟 Qt 畫儲存格一樣的換行規則（QTextLayout）。"""
+        if not text:
+            return 1
+        opt = QTextOption()
+        opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        total = 0
+        for para in text.split("\n"):
+            layout = QTextLayout(para, self.font())
+            layout.setTextOption(opt)
+            layout.beginLayout()
+            n = 0
+            while True:
+                line = layout.createLine()
+                if not line.isValid():
+                    break
+                line.setLineWidth(max(1, width))
+                n += 1
+            layout.endLayout()
+            total += max(1, n)
+        return total
+
+    def _row_lines(self, r: int) -> int:
+        most = 1
+        for c in range(self.columnCount()):
+            it = self.item(r, c)
+            if it is not None:
+                # 28：QSS 的左右 padding 24 ＋ Qt 畫文字時自己留的邊距。
+                # 寧可多算一行，也不要少算一行讓最後一行被截掉。
+                most = max(most, self._cell_lines(it.text(),
+                                                  self.columnWidth(c) - T.sp(24) - 8))
+        return most
+
+    def relayout(self):
+        """依目前欄寬重算每一列的高度與整張表的高度。"""
+        if self._relaying or not self._row_h:
+            return
+        self._relaying = True
+        try:
+            self.ensurePolished()
+            fm = QFontMetrics(self.font())
+            # 第一行就是原本的單行列高，所以短內容的列高完全不變。
+            for r in range(self.rowCount()):
+                lines = self._row_lines(r)
+                if self._clamp and not self._is_open(r):
+                    lines = min(lines, self._clamp)
+                h = self._row_h + (lines - 1) * fm.lineSpacing()
+                if self.rowHeight(r) != h:
+                    self.setRowHeight(r, h)
+            fit_table_height(self, self._row_h)
+        finally:
+            self._relaying = False
+        self.refresh_state()
+
+    def _is_open(self, r: int) -> bool:
+        return self._all_open or r in self._open_rows
+
+    def _clipped_rows(self) -> list:
+        if not self._clamp:
+            return []
+        return [r for r in range(self.rowCount()) if self._row_lines(r) > self._clamp]
+
+    def refresh_state(self):
+        clipped = self._clipped_rows()
+        hidden = any(not self._is_open(r) for r in clipped)
+        self.viewport().setCursor(Qt.PointingHandCursor if clipped else Qt.ArrowCursor)
+        self.state_changed.emit(hidden, bool(clipped) and not hidden)
+
+    def _on_cell_clicked(self, row: int, _col: int):
+        if row not in self._clipped_rows():
+            return
+        if self._is_open(row):
+            self._open_rows.discard(row)
+            if self._all_open:
+                self._all_open = False
+                self._open_rows = set(self._clipped_rows()) - {row}
+        else:
+            self._open_rows.add(row)
+        self.relayout()
+
+    def toggle_all(self):
+        clipped = self._clipped_rows()
+        opening = any(not self._is_open(r) for r in clipped)
+        self._all_open = opening
+        self._open_rows = set()
+        self.relayout()
+
+    def _on_section_resized(self, *_a):
+        self.relayout()
+
+    def showEvent(self, e):
+        # 建構當下還沒 polish，字型量到的跟實際畫的不一樣（§8）。
+        super().showEvent(e)
+        self.relayout()
 
     def set_base_widths(self, widths):
         """依內容算出來的理想寬度。放得下就照用，放不下才按比例收。"""
@@ -1007,7 +1198,7 @@ class FitTable(QTableWidget):
                 if self.columnWidth(c) != w:
                     self.setColumnWidth(c, w)
         if self._row_h:
-            fit_table_height(self, self._row_h)
+            self.relayout()
 
 
 def fit_table_height(tb: QTableWidget, rh: int):
@@ -1017,7 +1208,9 @@ def fit_table_height(tb: QTableWidget, rh: int):
     任何辦法捲過去看（2026-09-23 實測，需求清單與 User Roles 都中）。
     """
     head_h = tb.horizontalHeader().sizeHint().height() + 2
-    h = min(T.sp(420), head_h + rh * max(1, tb.rowCount()))
+    # 列高不再一樣，要加實際值。也不再設上限：表格裡面再捲一層，
+    # 使用者在同一頁要處理兩種捲動，最後一列也很容易被看漏。
+    h = head_h + (sum(tb.rowHeight(r) for r in range(tb.rowCount())) or rh)
     if sum(tb.columnWidth(c) for c in range(tb.columnCount()))             > tb.viewport().width():
         h += tb.horizontalScrollBar().sizeHint().height()
     if tb.height() != h:
@@ -1093,12 +1286,17 @@ class RequirementTable(QFrame):
             self.tb.setColumnWidth(c, T.sp(wpx))
         self.tb.setFrameShape(QFrame.NoFrame)
         self.tb.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # EXPECTED 那一格很窄，但內容可能是「日期＋一句理由」：
+        # 編輯器蓋過格子，打字的時候才看得到全部。
+        self.tb.setItemDelegateForColumn(3, CellEditDelegate(
+            self.tb, min_w=T.sp(280), min_h=T.sp(120)))
         self._fill()
         self._fit_columns()
         self._apply_row_heights()
         self.tb.itemSelectionChanged.connect(self._on_sel)
         self.tb.itemChanged.connect(self._on_item_changed)
         self.tb.cellDoubleClicked.connect(self._on_double_click)
+        self.tb.viewport().setCursor(Qt.PointingHandCursor)
         lay.addWidget(self.tb)
 
     def _fill(self):
@@ -1575,6 +1773,7 @@ class RequirementDetailCard(QFrame):
                 lay.addWidget(view)
             else:
                 mm = QLabel(req.flow_mermaid)
+                mm.setWordWrap(True)
                 mm.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 mm.setStyleSheet(
                     T.with_tip("background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;"
@@ -2325,6 +2524,9 @@ class URDTab(QWidget):
             # 雙擊 REQ-15 卻要自己往下捲過 14 張卡片才找得到它。
             t.row_activated.connect(self._goto_requirement)
             narrow.addWidget(t)
+            # 清單是摘要，全文在需求細節。**這條路要看得到**，藏在 ⓘ 裡等於沒有。
+            # 放在卡片外面：卡片的高度由表格自己算，塞進去會壓到最後一列。
+            narrow.addWidget(label(tr("雙擊任一列看完整內容"), "Faint"))
         elif spec.kind == "requirement_detail":
             if not self.doc.requirements:
                 narrow.addWidget(label(tr("尚未產生任何需求。"), "Faint"))

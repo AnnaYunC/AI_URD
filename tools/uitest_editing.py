@@ -522,11 +522,11 @@ def test_table_geometry(app):
     # 文字疊在一起（2026-09-04 使用者回報「浮字跟底下的字打架」）。
     # 根因是 QSS 的 `QTableWidget::item { padding }`：有 ::item 規則時
     # Qt 照樣會畫那一格，而編輯器預設只拿到扣掉 padding 的矩形。
-    from PyQt5.QtWidgets import QLineEdit
+    from PyQt5.QtWidgets import QPlainTextEdit
     cell = tb2.visualItemRect(tb2.item(0, 0))
     tb2.editItem(tb2.item(0, 0))
     app.processEvents()
-    ed = tb2.findChild(QLineEdit)
+    ed = tb2.findChild(QPlainTextEdit)
     check(ed is not None, "點下去真的開得出編輯器")
     if ed is not None:
         check(ed.geometry().contains(cell),

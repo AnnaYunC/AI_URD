@@ -680,7 +680,8 @@ def _cell(text: str) -> str:
 
 
 def _one_line(value) -> str:
-    """把欄位值壓成一行。大綱是拿去問人的，不需要完整內文。"""
+    """把欄位值壓成一行。**只壓換行，不截字數**：追問表是拿去問人的，
+    「已知內容」少了後半段，對方會以為這份文件只知道這麼多。"""
     if isinstance(value, list):
         flat = []
         for v in value:
@@ -688,8 +689,7 @@ def _one_line(value) -> str:
         text = "；".join(flat)
     else:
         text = str(value or "")
-    text = " ".join(text.split())
-    return text if len(text) <= 90 else text[:88] + "…"
+    return " ".join(text.split())
 
 
 # ==========================================================================
