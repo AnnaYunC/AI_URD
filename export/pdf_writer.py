@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import os
+
 from core.schema import URDDocument
 from . import render
 
@@ -28,6 +30,93 @@ def _page_html(doc: URDDocument, body: str) -> str:
         'color:#1F2328;">%s'
         '<p style="margin-top:24px; font-size:8pt; color:#6E7378;">%s</p>'
         '</body></html>' % (body, render.footer_text(doc)))
+
+
+def _anchor_positions(td) -> dict:
+    """{錨點: (第幾頁, 離該頁內容頂端多遠)}。問 Qt 的版面，不要自己估。"""
+    page_h = td.pageSize().height()
+    layout = td.documentLayout()
+    out = {}
+    block = td.begin()
+    while block.isValid():
+        it = block.begin()
+        while not it.atEnd():
+            fmt = it.fragment().charFormat()
+            for name in fmt.anchorNames():
+                if name not in out:
+                    top = layout.blockBoundingRect(block).top()
+                    page = int(top // page_h)
+                    out[name] = (page, top - page * page_h)
+            it += 1
+        block = block.next()
+    return out
+
+
+def _add_navigation(doc: URDDocument, path: str, positions: dict,
+                    page_top: float) -> None:
+    """補上側邊欄的書籤，並把目錄的連結改成文件內跳轉。
+
+    Qt 印 PDF 時會保留 `href="#x"`，但寫成「開啟網址 #x」，點了沒有作用。
+    位置它已經算好了，所以只要把動作換掉。書籤 Qt 完全不做，由 pypdf 補
+    （專案本來就帶著它，讀 PDF 附件用的）。
+
+    ``page_top`` 是內容頂端的 PDF 座標（PDF 的 y 軸由下往上）。
+    """
+    from pypdf import PdfWriter
+    from pypdf.generic import (ArrayObject, DictionaryObject, FloatObject, NameObject,
+                               NullObject)
+    from pypdf.generic import Fit
+
+    w = PdfWriter(clone_from=path)
+    last = len(w.pages) - 1
+
+    def where(name):
+        page, y = positions[name]
+        return min(page, last), max(0.0, page_top - y)
+
+    parent = None
+    for level, anchor, text in render.toc_entries(doc):
+        if anchor not in positions:
+            continue
+        page, top = where(anchor)
+        item = w.add_outline_item(text, page, parent=parent if level == 2 else None,
+                                  fit=Fit.xyz(top=top))
+        if level == 1:
+            parent = item
+
+    for pg in w.pages:
+        refs = pg.get("/Annots")
+        if not refs:
+            continue
+        keep = ArrayObject()
+        for ref in refs:
+            annot = ref.get_object()
+            action = annot.get("/A")
+            action = action.get_object() if action is not None else None
+            uri = str(action.get("/URI", "")) if action is not None else None
+            # Qt 也把 `<a name>` 寫成一個網址是空字串的連結，蓋在標題的第一個字上。
+            # 點到不會去任何地方，有些閱讀器還會跳提示，所以拿掉。
+            if uri == "" and action.get("/S") == "/URI":
+                continue
+            if uri and uri.startswith("#") and uri[1:] in positions:
+                page, top = where(uri[1:])
+                annot[NameObject("/A")] = DictionaryObject({
+                    NameObject("/S"): NameObject("/GoTo"),
+                    NameObject("/D"): ArrayObject([w.pages[page].indirect_reference,
+                                                   NameObject("/XYZ"), NullObject(),
+                                                   FloatObject(top), NullObject()])})
+            keep.append(ref)
+        pg[NameObject("/Annots")] = keep
+    # 打開檔案就看到書籤列，不然很多人不知道有這個東西。
+    w.page_mode = "/UseOutlines"
+    tmp = path + ".nav.tmp"
+    try:
+        with open(tmp, "wb") as f:
+            w.write(f)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def write(doc: URDDocument, path: str, *, with_evidence: bool = True) -> str:
@@ -58,7 +147,15 @@ def write(doc: URDDocument, path: str, *, with_evidence: bool = True) -> str:
     td.setHtml(_page_html(doc, body))
     # 版面寬度要跟著紙張走，否則表格會被裁掉
     td.setPageSize(QSizeF(printer.pageRect(QPrinter.Point).size()))
+    positions = _anchor_positions(td)
     td.print_(printer)
+    # 導覽是加分項，文件本身才是重點：沒有 pypdf 或處理失敗，都要交得出 PDF。
+    try:
+        pr = printer.pageRect(QPrinter.Point)
+        paper = printer.paperRect(QPrinter.Point)
+        _add_navigation(doc, path, positions, paper.height() - pr.top())
+    except Exception:                                       # noqa: BLE001
+        pass
     return path
 
 

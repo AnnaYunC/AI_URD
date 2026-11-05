@@ -287,6 +287,49 @@ def _handoff_block(doc: URDDocument, ds, solution=None) -> str:
 # ==========================================================================
 # HTML（自包含單檔）
 # ==========================================================================
+# 內容少於這個份量就不放目錄：兩三頁的文件翻一下就到了，目錄只是佔版面。
+# 導覽本身（Word 的標題、PDF 的書籤、HTML 的錨點）不受影響，一律都有。
+# 用內容份量判斷，不用頁數：HTML 沒有頁，同一份文件各格式才會有一樣的結果。
+TOC_MIN_SIZE = 3500
+# 一張流程圖大約佔掉的份量（文字換算），圖不算字但很佔頁面。
+TOC_FLOW_SIZE = 600
+
+
+def toc_entries(doc: URDDocument) -> List[tuple]:
+    """目錄項目 ``(層級, 錨點, 文字)``。**三種格式共用這一份，不要各自組。**
+
+    只有兩層：六個章節，加上 Requirement Detail 底下每一條需求。
+    欄位不列，否則目錄會比內容還長。錨點用流水號不用需求編號：編號可能被改，
+    而錨點只能有固定幾種字元（Word 的書籤尤其嚴格）。
+    """
+    out = []
+    for spec in SECTIONS:
+        out.append((1, "sec-%s" % spec.key, spec.title))
+        if spec.kind == "requirement_detail":
+            for i, r in enumerate(doc.requirements):
+                out.append((2, "req-%d" % i, ("%s  %s" % (r.id, r.item)).strip()))
+    return out
+
+
+def wants_toc(doc: URDDocument) -> bool:
+    """這份文件值不值得放目錄。"""
+    size = 0
+    for spec in SECTIONS:
+        for fs in spec.fields:
+            f = doc.field(fs.key)
+            if fs.kind == "mermaid":
+                size += TOC_FLOW_SIZE if f.value else 0
+            else:
+                size += len(str(f.value or ""))
+    for r in doc.requirements:
+        size += len(r.item or "") + len(r.description or "") + len(r.scenario_description or "")
+        for items in (r.roles, r.preconditions, r.main_flow, r.exception_flow,
+                      r.acceptance_criteria, r.data_fields, r.dependencies):
+            size += sum(len(str(x)) for x in (items or []))
+        size += TOC_FLOW_SIZE if r.flow_mermaid else 0
+    return size >= TOC_MIN_SIZE
+
+
 _CSS = """
 :root{--bg:#F8F9FA;--sf:#FFF;--bd:#E0E3E7;--dv:#EEF0F2;--tx:#1F2328;--t2:#5F6368;
 --t3:#6E7378;--pr:#1967D2;--gn:#137333;--am:#A85A00;--gy:#646A6F;}
@@ -340,6 +383,13 @@ li{margin:3px 0}
 .miss{color:var(--t3);font-style:italic}
 .foot{margin-top:56px;padding-top:16px;border-top:1px solid var(--bd);
 color:var(--t3);font-size:12px}
+.toc{background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:14px 20px;margin:8px 0}
+.toc b{display:block;font-size:13px;margin-bottom:6px}
+.toc a{display:block;color:var(--pr);text-decoration:none;font-size:13px;padding:2px 0}
+.toc a:hover{text-decoration:underline}
+.toc a.l2{padding-left:18px;font-size:12px}
+html{scroll-behavior:smooth}
+h2[id],.req[id]{scroll-margin-top:12px}
 """
 
 
@@ -383,9 +433,13 @@ def to_html(doc: URDDocument, *, with_evidence: bool = True) -> str:
         P.append("<div><span>%s</span>%s</div>" % (_h(k), _h(v or "—")))
     P.append("</div>")
     P.append('<div class="summary">%s</div>' % _h(completeness.summary_line(ds, doc)))
+    if wants_toc(doc):
+        P.append('<nav class="toc"><b>%s</b>%s</nav>' % (LBL(doc, "toc"), "".join(
+            '<a class="l%d" href="#%s">%s</a>' % (lv, a, _h(t))
+            for lv, a, t in toc_entries(doc))))
 
     for spec in SECTIONS:
-        P.append("<h2>%s</h2>" % _h(spec.title))
+        P.append('<h2 id="sec-%s">%s</h2>' % (spec.key, _h(spec.title)))
         if spec.kind == "requirement_list":
             P.append(_html_req_list(doc))
         elif spec.kind == "requirement_detail":
@@ -523,8 +577,8 @@ def _html_req_list(doc: URDDocument) -> str:
 
 def _html_req_detail(doc: URDDocument, with_evidence: bool) -> str:
     out = []
-    for r in doc.requirements:
-        b = ["<div class='req'>",
+    for i, r in enumerate(doc.requirements):
+        b = ["<div class='req' id='req-%d'>" % i,
              "<h3><span class='rid'>%s</span>　%s　%s　%s</h3>"
              % (_h(r.id), _h(r.item), _prio_pill(_prio(doc, r)), _pill(r.source))]
         b.append("<p>%s</p>" % (_h(r.scenario_description) or
@@ -708,13 +762,25 @@ def _qpill(text: str, key: str = "") -> str:
             '&nbsp;%s&nbsp;</span>' % (bg, fg, _h(BADGE.get(text, text))))
 
 
-def _qh(level: int, text: str, extra: str = "") -> str:
+def _qh(level: int, text: str, extra: str = "", anchor: str = "") -> str:
     size = {1: 22, 2: 17, 3: 13}[level]
     color = "#1F2328"
     top = {1: 0, 2: 22, 3: 14}[level]
+    label = ('<a name="%s">%s</a>' % (anchor, _h(text))) if anchor else _h(text)
     return ('<p style="margin-top:%dpx; margin-bottom:4px; font-size:%dpx; '
             'font-weight:600; color:%s;">%s%s</p>'
-            % (top, size, color, _h(text), (" " + extra) if extra else ""))
+            % (top, size, color, label, (" " + extra) if extra else ""))
+
+
+def _qt_toc(doc: URDDocument) -> str:
+    """QTextDocument 版的目錄。PDF 的連結由 `pdf_writer` 轉成文件內跳轉。"""
+    rows = ['<p style="margin-top:12px; margin-bottom:4px; font-size:13px; font-weight:600;">%s</p>'
+            % LBL(doc, "toc")]
+    for level, anchor, text in toc_entries(doc):
+        rows.append('<p style="margin-top:1px; margin-bottom:1px; margin-left:%dpx; font-size:%dpx;">'
+                    '<a href="#%s" style="color:#1967D2; text-decoration:none;">%s</a></p>'
+                    % (0 if level == 1 else 16, 12 if level == 1 else 11, anchor, _h(text)))
+    return "".join(rows)
 
 
 def _qtable(cols, rows) -> str:
@@ -812,10 +878,12 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
     P.append(_qtable(["Field", "Value"], meta_rows))
     P.append('<p style="font-size:12px; color:#5F6368;">%s</p>'
              % _h(completeness.summary_line(ds, doc)))
+    if wants_toc(doc):
+        P.append(_qt_toc(doc))
 
     for spec in SECTIONS:
         P.append('<hr>')
-        P.append(_qh(2, spec.title))
+        P.append(_qh(2, spec.title, anchor="sec-%s" % spec.key))
         if spec.kind == "requirement_list":
             if not doc.requirements:
                 P.append('<p style="color:#6E7378;"><i>%s</i></p>' % LBL(doc, "no_requirements"))
@@ -825,9 +893,10 @@ def to_qt_preview(doc: URDDocument, *, with_evidence: bool = True,
                                  [[r.id, r.item, r.description, _prio(doc, r),
                                    r.expected_completion_date or "—"] for r in doc.requirements]))
         elif spec.kind == "requirement_detail":
-            for r in doc.requirements:
+            for i, r in enumerate(doc.requirements):
                 P.append(_qh(3, "%s — %s" % (r.id, r.item),
-                             _qpill(_prio(doc, r)) + " " + _qpill(r.source)))
+                             _qpill(_prio(doc, r)) + " " + _qpill(r.source),
+                             anchor="req-%d" % i))
                 P.append('<p style="font-size:13px;">%s</p>'
                          % (_h(r.scenario_description) or "<i>%s</i>" % LBL(doc, "not_obtained")))
                 # 需求層級的流程圖。Markdown / HTML / DOCX 一直都有，

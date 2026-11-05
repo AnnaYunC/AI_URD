@@ -131,6 +131,73 @@ def _styles(doc, lang_code: str = "zh-TW"):
     # 東亞字型依語言選：日文用微軟正黑體會缺字，德英文則根本用不到這個設定。
     east_asia = {"ja": "Yu Gothic", "zh-TW": "微軟正黑體"}.get(lang_code, "微軟正黑體")
     rfonts.set(qn("w:eastAsia"), east_asia)
+    # 標題樣式預設走佈景主題字型：不改的話中文會掉到別的字型，顏色也是藍的。
+    # 字級與粗細由各段自己的文字決定，這裡只讓它跟內文同一套字。
+    from docx.shared import RGBColor
+    for name in ("Heading 1", "Heading 2"):
+        hs = doc.styles[name]
+        hs.font.name = "Calibri"
+        hs.font.color.rgb = RGBColor.from_string(C_TEXT)
+        hf = hs.element.get_or_add_rPr().get_or_add_rFonts()
+        for attr in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+            hf.attrib.pop(qn("w:%s" % attr), None)
+        hf.set(qn("w:eastAsia"), east_asia)
+
+
+_bookmark_seq = {"n": 0}
+
+
+def _bookmark_name(anchor: str) -> str:
+    """Word 的書籤名稱只能有英數與底線，開頭不能是數字。"""
+    return anchor.replace("-", "_")
+
+
+def _mark_heading(doc, p, level: int, anchor: str):
+    """真正的標題＋書籤。
+
+    以前標題只是粗體大字，Word 的「導覽窗格」一項都列不出來（2026-11-06）。
+    **只有章節與需求是標題，欄位不是**：欄位也算進來，導覽窗格會長到找不到東西。
+    """
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    p.style = doc.styles["Heading %d" % level]
+    _bookmark_seq["n"] += 1
+    start = OxmlElement("w:bookmarkStart")
+    start.set(qn("w:id"), str(_bookmark_seq["n"]))
+    start.set(qn("w:name"), _bookmark_name(anchor))
+    end = OxmlElement("w:bookmarkEnd")
+    end.set(qn("w:id"), str(_bookmark_seq["n"]))
+    pPr = p._p.pPr
+    if pPr is not None:
+        pPr.addnext(start)
+    else:
+        p._p.insert(0, start)
+    p._p.append(end)
+
+
+def _toc(doc, doc_model):
+    """目錄：一行一個連結。**刻意不用 Word 的目錄功能、不放頁碼。**
+
+    Word 的目錄是欄位，頁碼要開檔時更新：不更新就是空的或舊的數字，要更新
+    就會跳「這份文件包含可能參照其他檔案的欄位」的提示。這份文件會寄給主管，
+    那個提示與錯的頁碼都不該出現。連結直接點就到，左邊還有導覽窗格。
+    """
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    _para(doc, LBL(doc_model, "toc"), size=11, bold=True, space_before=8, space_after=3)
+    for level, anchor, text in _render.toc_entries(doc_model):
+        p = doc.add_paragraph()
+        pf = p.paragraph_format
+        pf.space_after = Pt(1)
+        pf.left_indent = Pt(0 if level == 1 else 14)
+        link = OxmlElement("w:hyperlink")
+        link.set(qn("w:anchor"), _bookmark_name(anchor))
+        link.set(qn("w:history"), "1")
+        run = _run(p, text, size=10 if level == 1 else 9, color="1967D2")
+        link.append(run._r)
+        p._p.append(link)
 
 
 def _h1(doc, text: str):
@@ -284,9 +351,11 @@ def write(doc_model: URDDocument, path: str, *, with_evidence: bool = True) -> s
     if getattr(m, "source_lang", ""):
         meta_rows.append(["Transcript Language", _lang.label_of(m.source_lang)])
     _table(d, ["Field", "Value"], meta_rows, widths=[1.8, 4.6])
+    if _render.wants_toc(doc_model):
+        _toc(d, doc_model)
 
     for spec in SECTIONS:
-        _h2(d, spec.title)
+        _mark_heading(d, _h2(d, spec.title), 1, "sec-%s" % spec.key)
         if spec.kind == "requirement_list":
             _req_list(d, doc_model)
         elif spec.kind == "requirement_detail":
@@ -372,15 +441,18 @@ def _req_list(d, doc_model: URDDocument):
 
 
 def _req_detail(d, doc_model: URDDocument, with_evidence: bool):
-    for r in doc_model.requirements:
-        p = _para(d, "", space_before=12, space_after=2)
+    for i, r in enumerate(doc_model.requirements):
+        p = _para(d, "", space_before=12, space_after=1)
         _run(p, r.id, size=9, bold=True, color="1967D2", mono=True)
         _run(p, "　%s" % r.item, size=12, bold=True)
-        _run(p, "　%s" % _prio(doc_model, r), size=8, bold=True,
-             color=_prio_color(r))
-        _run(p, "　%s" % BADGE.get(r.source, ""), size=8, bold=True,
+        _mark_heading(d, p, 2, "req-%d" % i)
+        # 優先級與來源另起一行：放在標題裡的話，導覽窗格每一條都會多掛這兩個字。
+        tags = _para(d, "", space_after=2)
+        tags.paragraph_format.keep_with_next = True
+        _run(tags, _prio(doc_model, r), size=8, bold=True, color=_prio_color(r))
+        _run(tags, "　%s" % BADGE.get(r.source, ""), size=8, bold=True,
              color=SRC_COLOR.get(r.source, C_GREY))
-        _bottom_border(p)
+        _bottom_border(tags)
 
         _overline(d, "Scenario Description")
         _para(d, r.scenario_description or LBL(doc_model, "not_obtained"),

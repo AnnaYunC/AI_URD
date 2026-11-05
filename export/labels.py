@@ -38,6 +38,7 @@ EN = "en"
 # 那些是給我們看的，不是給讀者看的。
 LABELS: Dict[str, Dict[str, str]] = {
     "not_obtained":      {ZH: "未取得", EN: "Not obtained"},
+    "toc":               {ZH: "目錄", EN: "Contents"},
     "no_requirements":   {ZH: "尚未產生需求", EN: "No requirements generated"},
     "none":              {ZH: "無", EN: "None"},
     "note_human":        {ZH: "補充說明（人工）", EN: "Note (added by a person)"},
