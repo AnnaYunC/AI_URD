@@ -75,6 +75,11 @@ class QASheet:
     def answered(self) -> List[QAItem]:
         return [i for i in self.items if i.answer.strip()]
 
+    @property
+    def unnumbered(self) -> List[QAItem]:
+        """填表的人自己在表格裡加的列（沒有 Q-ID）。見 `parse_file`。"""
+        return [i for i in self.items if not i.qid]
+
     def summary(self) -> str:
         n = len(self.answered)
         return "%d 題中有 %d 題填了答案" % (len(self.items), n)
@@ -104,6 +109,7 @@ def _read_rows(path: str) -> List[str]:
         d = docx.Document(path)
         rows = [p.text for p in d.paragraphs]
         for tbl in d.tables:
+            rows.append("")                 # 表格之間的分界（`parse_file` 靠它判斷在哪一張表裡）
             for row in tbl.rows:
                 cells = [" ".join((c.text or "").split()).replace("|", "\\|")
                          for c in row.cells]
@@ -144,6 +150,18 @@ def _is_separator(cells: List[str]) -> bool:
     return bool(cells) and all(re.fullmatch(r":?-{2,}:?", c or "") for c in cells)
 
 
+def _extra_row(cells: List[str]) -> Optional[QAItem]:
+    """追問表那張表格裡、沒有 Q-ID 的一列：有問題也有答案才收（見 `parse_file`）。"""
+    if len(cells) < 3:
+        return None
+    question = cells[1]
+    answer = cells[3] if len(cells) >= 4 else cells[2]
+    respondent = cells[4] if len(cells) >= 5 else ""
+    if not (question.strip() and answer.strip()):
+        return None
+    return QAItem(qid="", question=question, answer=answer, respondent=respondent)
+
+
 def parse_file(path: str, source_id: str = "Q1", mask_pii: bool = True,
                field_map: Optional[Dict[str, str]] = None) -> QASheet:
     """讀一份填好的追問表。
@@ -155,12 +173,28 @@ def parse_file(path: str, source_id: str = "Q1", mask_pii: bool = True,
     """
     rows = _read_rows(path)
     items: List[QAItem] = []
+    in_qa = False                          # 目前是不是在追問表的那張表格裡
     for raw in rows:
+        line = raw.strip()
+        if not line or not (line.startswith("|") or "," in line):
+            in_qa = False                  # 空行或一般段落：表格結束了
+            continue
         cells = _split_row(raw)
         if _is_separator(cells):
             continue
-        m = _QID_RE.search(cells[0] if cells else "")
+        first = (cells[0] if cells else "").strip()
+        if first.lower().replace(" ", "") in ("q-id", "qid"):
+            in_qa = True                   # 追問表的表頭
+            continue
+        m = _QID_RE.search(first)
         if not m:
+            # **填表的人自己在表格裡加的列**（2026-11-06）。最自然的做法就是在
+            # Word 表格裡多插一列、Q-ID 那一格空著或隨便寫 —— 以前這一列整個
+            # 被略過，答案就不見了，而且不拋錯。只收「追問表那張表格裡、有問題
+            # 也有答案」的列：其他表格（本次使用的來源）與說明文字一律不收。
+            extra = _extra_row(cells) if in_qa else None
+            if extra is not None:
+                items.append(extra)
             continue                       # 標題、說明、空行一律略過
         qid = "Q-%02d" % int(m.group(1))
         # 匯出的欄序是 Q-ID / 問題 / 會補進 / 答案 / 回答人。
@@ -197,7 +231,9 @@ def _to_doc(sheet: QASheet, source_id: str, mask_pii: bool = True) -> Transcript
         n = len(doc.lines) + 1
         it.line_ref = "%s-%04d" % (source_id, n)
         speaker = (it.respondent or "").strip()
-        text = "%s %s → %s" % (it.qid, it.question.strip(), it.answer.strip())
+        # 沒有 Q-ID 的列（填表的人自己加的）就只寫問題與答案。
+        text = ("%s %s → %s" % (it.qid, it.question.strip(), it.answer.strip()) if it.qid
+                else "%s → %s" % (it.question.strip(), it.answer.strip()))
         doc.lines.append(Line(ref=it.line_ref, speaker=speaker,
                               text=" ".join(text.split())))
     doc.speakers = []
@@ -229,5 +265,8 @@ def closure(sheet: QASheet, doc) -> Tuple[int, int]:
     「上一輪問了幾題、這一輪回了幾題」是純計數，一旦交給 AI 就會飄，
     而一個會自己變來變去的進度數字沒有人會信。
     """
-    total = len(field_map_of(doc)) if doc is not None else len(sheet.items)
-    return len(sheet.answered), max(total, len(sheet.items))
+    # 只數有 Q-ID 的：填表的人自己加的列不是「上一輪問的題目」，算進來的話
+    # 會出現「12 題回了 14 題」。它們的答案照樣進正典文字，只是不算 closure。
+    numbered = [i for i in sheet.items if i.qid]
+    total = len(field_map_of(doc)) if doc is not None else len(numbered)
+    return sum(1 for i in sheet.answered if i.qid), max(total, len(numbered))

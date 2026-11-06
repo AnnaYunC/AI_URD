@@ -616,6 +616,10 @@ class UploadPage(QWidget):
             col.addWidget(label("%s　追問表　%s"
                                 % (sheet.source_id, sheet.filename), "Body"))
             bits = [sheet.summary()]
+            n_extra = sum(1 for i in sheet.unnumbered if i.answer.strip())
+            if n_extra:
+                # 填表的人自己在表格裡加的列：講出來，使用者才知道它們沒被丟掉。
+                bits.append(tr("其中 %d 題是填表的人自己加的，答案一樣會讀進來") % n_extra)
             if sheet.doc is not None and sheet.doc.mask_table:
                 bits.append(tr("已遮罩個資 %d 處") % len(sheet.doc.mask_table))
             m = label("　·　".join(bits), "Faint")

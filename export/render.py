@@ -652,7 +652,8 @@ def outline_questions(doc: URDDocument) -> List[dict]:
     """追問表的**每一題**，依面向排好並掛上穩定編號 `Q-01`、`Q-02`…
 
     回傳 [{qid, aspect, kind, question, ask, why, section, field_key}]，
-    kind ∈ gap（本地算出的必問）| ai（AI 判斷要問人的項目）| user（舊版的補問）。
+    kind ∈ gap（本地算出的必問）| ai（AI 判斷要問人的項目）| user（人自己加的題目）。
+    `custom` 為真的是使用者在補齊清單裡新增的題目，Q-ID 一律排在最後。
 
     **2026-10-15 起題目來自補齊清單**（`core.checklist`）裡類型是「問
     Stakeholders」的那一半。畫面上的 checklist 與這裡同一份資料、同一套
@@ -676,7 +677,11 @@ def outline_questions(doc: URDDocument) -> List[dict]:
         out.append({
             "qid": it.qid, "aspect": it.aspect,
             "aspect_label": sc.label(it.aspect, doc.meta.output_lang),
-            "kind": "gap" if gap else ("user" if it.origin == cl.ORIGIN_USER else "ai"),
+            # 「user」= 人自己加的題目（舊版的補問與現在的自訂題目都是）——
+            # 算進「AI 建議」就是把人的判斷說成 AI 的。
+            "kind": "gap" if gap else ("user" if it.origin in (cl.ORIGIN_USER,
+                                                                cl.ORIGIN_CUSTOM) else "ai"),
+            "custom": it.origin == cl.ORIGIN_CUSTOM,
             # gap 的 question 是欄位名（追問表「會補進」那一欄要用）；
             # 真正要問的那一句在 ask。
             "question": it.field_label if gap else it.question,
@@ -708,8 +713,12 @@ def qa_sheet_groups(doc: URDDocument) -> List[tuple]:
                   else "%s（%s）" % (q["question"], q["section"]))
         text = (q["question"] if q["kind"] != "gap"
                 else q.get("ask") or LBL(doc, "ask_about") % (q["question"], q["why"]))
-        if not groups or groups[-1][0] != q["aspect_label"]:
-            groups.append((q["aspect_label"], []))
+        # 自己加的題目自成一組、放在最後（題號本來就排在最後）。放回面向分組
+        # 的話，同一個面向的標題會在表格裡出現兩次，而且讀的人分不出哪幾題
+        # 是 AI 建議的。
+        head = LBL(doc, "qa_group_custom") if q.get("custom") else q["aspect_label"]
+        if not groups or groups[-1][0] != head:
+            groups.append((head, []))
         groups[-1][1].append([q["qid"], " ".join(str(text).split()),
                               " ".join(str(target).split()), "", ""])
     return groups

@@ -1184,6 +1184,16 @@ CHECKS = [
     ("core/solution.py", "def ai_item", "導入 AI 可能性的形狀收斂（舊字串相容）"),
     ("ai/prompts/p7_solution.md", "\"level\": \"high|medium|low\"", "提示詞要求高中低"),
     ("tools/uitest_analysis.py", "def test_checklist", "有工具在守第二階段"),
+    # --- 2026-11-06：補齊清單可以自己加題目；回填時填表的人自己加的列不再被丟掉 ---
+    ("core/schema.py", "class CustomQuestion", "自己加的題目有自己的資料結構"),
+    ("core/schema.py", "custom_questions: List[CustomQuestion]", "自己加的題目存在 URD 文件上、不在 analysis 裡（重跑分析不會清掉）"),
+    ("core/checklist.py", "it.origin == ORIGIN_CUSTOM]", "自己加的題目 Q-ID 排在最後，不推動 AI 題目的題號"),
+    ("export/labels.py", "\"qa_group_custom\"", "追問表把自己加的題目分成一組"),
+    ("ui/tab_analysis.py", "def _save_question", "補齊清單有新增／編輯題目的輸入區"),
+    ("ui/tab_analysis.py", "def _delete_question", "自己加的題目可以刪除"),
+    ("core/qa.py", "def _extra_row", "回填時讀得到填表的人自己加的列（沒有 Q-ID）"),
+    ("tools/uitest_analysis.py", "def test_custom_questions", "有工具在守自己加題目"),
+    ("tools/uitest_sources.py", "def test_qa_custom_and_unnumbered", "有工具在守題號不錯位與自己加的列"),
     # --- 2026-10-14：視覺語言（冷調、霧面層、主色微漸層、圓角）---
     ("ui/theme.py", "CHROME = \"#FAFBFD\"", "霧面層色票"),
     ("ui/theme.py", "PRIMARY_TOP = \"#2672DC\"", "主色漸層的亮端（白字仍 ≥ 4.5:1）"),

@@ -15,7 +15,7 @@ import copy
 import json
 import uuid
 from dataclasses import dataclass, field, asdict, fields as dataclass_fields
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 SCHEMA_VERSION = 1
@@ -688,6 +688,35 @@ class StrategyItem:
 
 
 @dataclass
+class CustomQuestion:
+    """使用者在補齊清單裡**自己加的**追問題目（2026-11-06）。
+
+    HR 知道很多 AI 不知道的事（上次會議沒講完的點、主管在意的事），這些題目
+    要能跟 AI 的題目一起帶進會議、一起回填。三條規則：
+
+    * **不放進 `Analysis`**：重跑 AI 分析會整個換掉 `doc.analysis`
+      （`ai/engine.py`），放在那裡的話使用者寫的題目會不聲不響地消失。
+    * **不是 URD 內容、不進提示詞**：它只會出現在補齊清單與匯出的追問表上。
+      答案回填之後跟其他答案一樣走 P1 擷取與本地引文驗證 —— 題目是誰寫的
+      不影響答案的追溯。
+    * **Q-ID 一律排在 AI 題目後面**（`checklist._assign_qids`），依加入的
+      順序。插在中間的話，已經匯出的追問表題號會整串錯位，回填時答案就
+      對到別的欄位，而那不會拋錯。
+    """
+    id: str = ""                 # 穩定的鍵（勾選狀態靠它），不是 Q-ID
+    question: str = ""
+    aspect: str = ""             # core.aspect 的 key，空的當「其他」
+    severity: str = "medium"
+    section: str = ""            # SectionSpec.key，選填（「前往」與追問表的「會補進」）
+    created_at: str = ""
+
+    @staticmethod
+    def from_dict(d: dict) -> "CustomQuestion":
+        keys = {f for f in CustomQuestion.__dataclass_fields__}
+        return CustomQuestion(**{k: str(v or "") for k, v in (d or {}).items() if k in keys})
+
+
+@dataclass
 class Analysis:
     subscores: Dict[str, int] = field(default_factory=dict)   # 0-100
     summary: str = ""
@@ -793,6 +822,9 @@ class URDDocument:
     # 還是 AI 的）。存進 .urdproj，但**不進 JSON 匯出**（`to_json()`）—— 收到
     # 文件的人不需要、也不該看到 AI 被改掉之前寫了什麼。
     originals: Dict[str, dict] = field(default_factory=dict)
+    # 使用者自己加的追問題目（見 `CustomQuestion`）。跟 `analysis` 平行、不在它
+    # 裡面，重跑分析才不會被清掉。不進 JSON 匯出（`to_json()`）—— 那是 URD。
+    custom_questions: List[CustomQuestion] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
 
     # -- 建構 ------------------------------------------------------------
@@ -901,7 +933,29 @@ class URDDocument:
             "sources": [asdict(sc) for sc in self.sources],
             "translations": {k: asdict(t) for k, t in self.translations.items()},
             **({"originals": copy.deepcopy(self.originals)} if self.originals else {}),
+            **({"custom_questions": [asdict(q) for q in self.custom_questions]}
+               if self.custom_questions else {}),
         }
+
+    # -- 自訂追問題目 ------------------------------------------------------
+    def add_custom_question(self, question: str, aspect: str = "",
+                            severity: str = "medium", section: str = "") -> CustomQuestion:
+        """加一題。`id` 用流水號：刪掉的號碼不回收，勾選狀態才不會被新題目繼承。"""
+        used = {q.id for q in self.custom_questions}
+        n = len(self.custom_questions) + 1
+        while "u%d" % n in used:
+            n += 1
+        q = CustomQuestion(id="u%d" % n, question=" ".join(str(question).split()),
+                           aspect=aspect or "", severity=severity or "medium",
+                           section=section or "",
+                           created_at=datetime.now().isoformat(timespec="seconds"))
+        self.custom_questions.append(q)
+        return q
+
+    def remove_custom_question(self, qid: str) -> bool:
+        before = len(self.custom_questions)
+        self.custom_questions = [q for q in self.custom_questions if q.id != qid]
+        return len(self.custom_questions) != before
 
     # -- Revert：退回 AI 的版本 ---------------------------------------------
     # 需求可以被改的屬性（清單上的日期／優先級，加上細節卡片的全部）。
@@ -1012,6 +1066,10 @@ class URDDocument:
         ).migrate()
         doc.originals = {str(k): dict(v) for k, v in (d.get("originals") or {}).items()
                          if isinstance(v, dict)}
+        doc.custom_questions = [q for q in (CustomQuestion.from_dict(x)
+                                            for x in (d.get("custom_questions") or [])
+                                            if isinstance(x, dict))
+                                if q.question.strip()]
         doc.schema_version = d.get("schema_version", SCHEMA_VERSION)
         return doc
 
@@ -1019,4 +1077,5 @@ class URDDocument:
         """JSON **匯出**。不帶 Revert 快照（見 `originals` 的說明）。"""
         d = self.to_dict()
         d.pop("originals", None)
+        d.pop("custom_questions", None)
         return json.dumps(d, ensure_ascii=False, indent=indent)

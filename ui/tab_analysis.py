@@ -50,9 +50,9 @@ from core import i18n
 from core.i18n import tr
 from PyQt5.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter
-from PyQt5.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QGridLayout,
-                             QHBoxLayout, QLabel, QPushButton, QScrollArea,
-                             QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame,
+                             QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+                             QScrollArea, QVBoxLayout, QWidget)
 
 from core.schema import (FIELD_SPEC_BY_KEY, LOCAL_SUBSCORES, QUALITY_SUBSCORES,
                          SECTION_BY_KEY, SECTIONS, ST_CONFIRMED, ST_EDITED,
@@ -62,7 +62,7 @@ from . import theme as T
 from .widgets.common import (Glyph, IconPill, InlineInfo, NavRail, RailRow, glyph_icon,
                              ClampedLabel, EmptyState, Expandable, MiniBar,
                              NumberBadge, Pill, ScoreRing, StatusIcon, card, hline, body_text,
-                             label, link_button, reading_column, spacer, toast)
+                             edit_box, label, link_button, reading_column, spacer, toast)
 
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
 
@@ -320,7 +320,7 @@ class _CheckRow(QFrame):
 
     def __init__(self, it, texts: dict, done: bool, auto: bool, show_sub: bool,
                  show_aspect: bool, aspect_label: str, on_toggle, on_jump, on_copy,
-                 on_swap, show_sev: bool = True):
+                 on_swap, show_sev: bool = True, on_edit=None, on_delete=None):
         super().__init__()
         self.item = it
         self.key = it.key
@@ -388,17 +388,27 @@ class _CheckRow(QFrame):
         if show_sev:
             chips.addWidget(Pill.severity(it.severity))
         chips.addWidget(_type_pill(it.action))
+        if it.origin in (cl.ORIGIN_USER, cl.ORIGIN_CUSTOM):
+            # 人寫的題目不能被看成 AI 建議（匯出的追問表也另外分一組）。
+            mine = Pill(tr("自行新增"), T.TEXT_2, T.GREY_SOFT, bold=False)
+            mine.setToolTip(tr("你自己加的題目，不是 AI 建議"))
+            chips.addWidget(mine)
         if show_sub:
             chips.addWidget(_sub_pill(it.subscore))
         chips.addStretch(1)
         col.addLayout(chips)
+        # 右邊的動作比左邊的文字高時（自己加的題目有四個動作），多出來的高度
+        # 放在最下面 —— 不然會被標題吃掉，標題浮在 Q-ID 下面一大段。
+        col.addStretch(1)
         l.addLayout(col, 1)
 
         acts = QVBoxLayout(); acts.setSpacing(0)
         acts.setAlignment(Qt.AlignTop | Qt.AlignRight)
         self.btn_jump = None
         if texts.get("where"):
-            self.btn_jump = link_button(tr("前往 %s") % texts["where"])
+            # `&` 在按鈕文字裡是快捷鍵記號，「Background & Objective」會畫成
+            # 「Background  Objective」—— 要寫成 `&&`。
+            self.btn_jump = link_button(tr("前往 %s") % texts["where"].replace("&", "&&"))
             self.btn_jump.clicked.connect(lambda _c=False: on_jump(it))
             acts.addWidget(self.btn_jump, 0, Qt.AlignRight)
         if it.action == ACTION_ASK:
@@ -406,7 +416,20 @@ class _CheckRow(QFrame):
             cp.clicked.connect(lambda _c=False: on_copy(texts.get("copy") or texts["action"], cp))
             acts.addWidget(cp, 0, Qt.AlignRight)
         self.btn_swap = None
-        if it.origin != cl.ORIGIN_GAP:
+        self.btn_edit = self.btn_del = None
+        if it.origin == cl.ORIGIN_CUSTOM:
+            # 自己加的題目：可以改、可以刪；沒有「改成修正 URD」（它本來就是要問人的）。
+            if on_edit is not None:
+                self.btn_edit = link_button(tr("編輯"), tr("修改這一題的問句、面向或重要性"))
+                self.btn_edit.clicked.connect(lambda _c=False: on_edit(it))
+                acts.addWidget(self.btn_edit, 0, Qt.AlignRight)
+            if on_delete is not None:
+                self.btn_del = QPushButton(tr("刪除"))
+                self.btn_del.setObjectName("Danger")
+                self.btn_del.setCursor(Qt.PointingHandCursor)
+                self.btn_del.clicked.connect(lambda _c=False: on_delete(it))
+                acts.addWidget(self.btn_del, 0, Qt.AlignRight)
+        elif it.origin != cl.ORIGIN_GAP:
             self.btn_swap = link_button(
                 tr("改成修正 URD") if it.action == ACTION_ASK else tr("改成問 Stakeholders"),
                 tr("AI 判斷錯了就改；改成「問 Stakeholders」會進追問表"))
@@ -546,8 +569,18 @@ class AnalysisTab(QWidget):
         prog.addWidget(self.lb_progress, 0)
         self.prog_bar = _Bar()
         prog.addWidget(self.prog_bar, 1)
+        # 自己加題目（2026-11-06）：HR 知道很多 AI 不知道的事，那些題目要能跟
+        # AI 的題目一起進追問表。
+        self.btn_add_q = QPushButton(tr("新增題目"))
+        self.btn_add_q.setObjectName("Secondary")
+        self.btn_add_q.setToolTip(tr("自己加一題要問 Stakeholders 的問題，會一起進追問表"))
+        self.btn_add_q.clicked.connect(self._open_add_question)
+        prog.addWidget(self.btn_add_q, 0)
         slc.addLayout(prog)
         slc.addWidget(self._build_filters())
+        self.q_form = self._build_question_form()
+        self.q_form.setVisible(False)
+        slc.addWidget(self.q_form)
         self.check_holder = QVBoxLayout()
         self.check_holder.setSpacing(0)
         slc.addLayout(self.check_holder)
@@ -607,6 +640,10 @@ class AnalysisTab(QWidget):
         self._list_timer.setSingleShot(True)
         self._list_timer.setInterval(0)
         self._list_timer.timeout.connect(self._render_list)
+        self._form_timer = QTimer(self)
+        self._form_timer.setSingleShot(True)
+        self._form_timer.setInterval(0)
+        self._form_timer.timeout.connect(self._reveal_question_form)
         scroll.verticalScrollBar().valueChanged.connect(self._sync_nav)
         scroll.verticalScrollBar().rangeChanged.connect(self._on_range)
 
@@ -755,6 +792,7 @@ class AnalysisTab(QWidget):
         self._clear(self.summary_holder)
         self.summary_holder.addWidget(_summary(a.summary or tr("尚無評語。"), 2, wide=True))
 
+        self._close_question_form()
         self._items = cl.build(doc)
         self._render_list()
         self._clear(self.qa_holder)
@@ -1242,7 +1280,9 @@ class AnalysisTab(QWidget):
                               aspect_label=sc.label(it.aspect, ui_lang),
                               on_toggle=self._toggle_done, on_jump=self._jump_item,
                               on_copy=self._copy, on_swap=self._swap_action,
-                              show_sev=self._group != "sev")
+                              show_sev=self._group != "sev",
+                              on_edit=self._open_edit_question,
+                              on_delete=self._delete_question)
                 self._rows.append(r)
                 self.check_holder.addWidget(r)
         self._refresh_chips()
@@ -1275,6 +1315,170 @@ class AnalysisTab(QWidget):
         self.refresh_progress()
         toast(self, tr("已改成「問 Stakeholders」") if new == ACTION_ASK
               else tr("已改成「修正 URD」"))
+
+    # -- 自己加的題目（2026-11-06）--------------------------------------------
+    def _build_question_form(self) -> QWidget:
+        """就地展開的輸入區（不開對話框）：問句、面向、重要性、對應章節（選填）。
+        新增與編輯共用；`self._editing` 是正在編輯的那一題，None 就是新增。"""
+        box = _framed("QForm", T.SURFACE, T.BORDER, T.R_INPUT)
+        v = QVBoxLayout(box)
+        v.setContentsMargins(T.S4, T.S3, T.S4, T.S3)
+        v.setSpacing(T.S2)
+        self.lb_q_form = QLabel()
+        self.lb_q_form.setStyleSheet("QLabel { font-size:%dpx; font-weight:600; color:%s; }"
+                                     % (T.FS_MD, T.TEXT))
+        v.addWidget(self.lb_q_form)
+        self.q_text = edit_box("", rows=2, min_rows=2)
+        # 一題通常一兩句話；URD 欄位用的輸入框預設很高，這裡封頂在約三行。
+        self.q_text.setMaximumHeight(T.sp(96))
+        self.q_text.setPlaceholderText(tr("要問什麼？例如：核准超過兩層時，誰有最後決定權？"))
+        v.addWidget(self.q_text)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(T.S3)
+        grid.setVerticalSpacing(T.S1)
+        self.q_aspect, self.q_sev, self.q_section = QComboBox(), QComboBox(), QComboBox()
+        caps = ((tr("面向"), self.q_aspect), (tr("重要性"), self.q_sev),
+                (tr("對應章節（選填）"), self.q_section))
+        for col, (cap, combo) in enumerate(caps):
+            grid.addWidget(label(cap, "Faint"), 0, col)
+            grid.addWidget(combo, 1, col)
+            grid.setColumnStretch(col, 1)
+        v.addLayout(grid)
+        self.lb_q_err = label("", "Faint")
+        self.lb_q_err.setStyleSheet("QLabel { color:%s; }" % T.RED)
+        self.lb_q_err.setVisible(False)
+        v.addWidget(self.lb_q_err)
+        foot = QHBoxLayout(); foot.setSpacing(T.S2)
+        foot.addStretch(1)
+        # **這一頁沒有 Primary**（沒有非按不可的那一顆，`uitest_analysis` 守著）：
+        # 儲存用 Secondary、取消用 Link，兩者一眼分得開。
+        self.btn_q_cancel = link_button(tr("取消"))
+        self.btn_q_cancel.clicked.connect(self._close_question_form)
+        self.btn_q_save = QPushButton()
+        self.btn_q_save.setObjectName("Secondary")
+        self.btn_q_save.clicked.connect(self._save_question)
+        foot.addWidget(self.btn_q_cancel)
+        foot.addWidget(self.btn_q_save)
+        self.btn_q_save.setText(tr("加入清單"))      # 先放字，等高才量得準
+        _equal_height(self.btn_q_cancel, self.btn_q_save)
+        v.addLayout(foot)
+        self._editing = None
+        return box
+
+    def _fill_question_combos(self, cq=None):
+        """選項在打開的當下才組（介面語系可能換過；面向詞彙表是 config）。"""
+        from core import aspect as asp
+        sc = asp.scheme()
+        ui_lang = i18n.current()
+        self.q_aspect.clear()
+        for a in sc.aspects:
+            self.q_aspect.addItem(sc.label(a.key, ui_lang), a.key)
+        self.q_sev.clear()
+        for k in (cl.SEV_HIGH, cl.SEV_MEDIUM, cl.SEV_LOW):
+            self.q_sev.addItem(T.SEVERITY_COLORS[k][2], k)
+        self.q_section.clear()
+        self.q_section.addItem(tr("不指定"), "")
+        for sp in SECTIONS:
+            self.q_section.addItem(_section_title(sp.key), sp.key)
+
+        def pick(combo, value, default):
+            i = combo.findData(value)
+            combo.setCurrentIndex(i if i >= 0 else max(0, combo.findData(default)))
+        pick(self.q_aspect, cq.aspect if cq else "", asp.OTHER)
+        pick(self.q_sev, cq.severity if cq else "", cl.SEV_MEDIUM)
+        pick(self.q_section, cq.section if cq else "", "")
+
+    def _open_add_question(self):
+        if self.doc is None:
+            return
+        self._editing = None
+        self.lb_q_form.setText(tr("新增追問題目"))
+        self.btn_q_save.setText(tr("加入清單"))
+        self.q_text.setPlainText("")
+        self._fill_question_combos()
+        self._show_question_form()
+
+    def _open_edit_question(self, it):
+        cq = it.ref
+        if self.doc is None or not any(q is cq for q in self.doc.custom_questions):
+            return
+        self._editing = cq
+        self.lb_q_form.setText(tr("編輯題目 %s") % it.qid)
+        self.btn_q_save.setText(tr("儲存"))
+        self.q_text.setPlainText(cq.question)
+        self._fill_question_combos(cq)
+        self._show_question_form()
+
+    def _show_question_form(self):
+        self.lb_q_err.setVisible(False)
+        self.q_form.setVisible(True)
+        self.q_text.setFocus()
+        # 從清單底下按「編輯」時，輸入區在畫面外 —— 下一輪（版面排好之後）捲過去。
+        # 計時器掛在自己底下（鐵則 14：不用無主的 singleShot）。
+        self._form_timer.start()
+
+    def _reveal_question_form(self):
+        try:
+            self.scroll.ensureWidgetVisible(self.q_form, 0, T.S5)
+        except RuntimeError:
+            pass
+
+    def _close_question_form(self):
+        self._editing = None
+        if hasattr(self, "q_form"):
+            self.q_form.setVisible(False)
+
+    def _save_question(self):
+        if self.doc is None:
+            return
+        text = " ".join(self.q_text.toPlainText().split())
+        if not text:
+            self.lb_q_err.setText(tr("請先寫下要問的問題。"))
+            self.lb_q_err.setVisible(True)
+            return
+        aspect = self.q_aspect.currentData() or ""
+        sev = self.q_sev.currentData() or cl.SEV_MEDIUM
+        section = self.q_section.currentData() or ""
+        if self._editing is not None:
+            cq = self._editing
+            cq.question, cq.aspect, cq.severity, cq.section = text, aspect, sev, section
+            msg = tr("已更新題目")
+        else:
+            self.doc.add_custom_question(text, aspect=aspect, severity=sev, section=section)
+            # 新題目一定要看得到：篩選若擋住它，回到「全部」。
+            self._f_sub = self._f_type = "all"
+            msg = tr("已加入清單，匯出追問表時會一起帶出去")
+        self._close_question_form()
+        self._rebuild_items()
+        toast(self, msg)
+
+    def _confirm_delete(self, it) -> bool:
+        """另外拆成一個方法：驗收工具在 offscreen 跑，不能卡在對話框上。"""
+        r = QMessageBox.question(
+            self, tr("刪除題目"),
+            tr("確定刪除 %s「%s」？如果追問表已經寄出去，請重新匯出一份。")
+            % (it.qid, it.question), QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return r == QMessageBox.Yes
+
+    def _delete_question(self, it):
+        if self.doc is None or it.origin != cl.ORIGIN_CUSTOM:
+            return
+        if not self._confirm_delete(it):
+            return
+        self.doc.remove_custom_question(it.ref.id)
+        if it.key in self._asked:
+            self._asked.remove(it.key)
+        if self._editing is it.ref:
+            self._close_question_form()
+        self._rebuild_items()
+        toast(self, tr("已刪除題目"))
+
+    def _rebuild_items(self):
+        """題目增減會讓 Q-ID 重排，整份清單重算；存檔狀態交給工作台。"""
+        self._items = cl.build(self.doc)
+        self.asked_changed.emit()
+        self._list_timer.start()
+        self.refresh_progress()
 
     def _fill_answered(self, doc: URDDocument):
         """回填的追問表：**每一題的狀態都是本地算的**（2026-10-14 使用者選擇）。

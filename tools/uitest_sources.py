@@ -598,6 +598,114 @@ def test_qa_sheet_docx():
           "舊讀法讀到 %d 題" % old_answers)
 
 
+def test_qa_custom_and_unnumbered():
+    """**自己加的題目**與**填表的人自己加的列**（2026-11-06）。兩件事都不拋錯：
+
+    1. 補齊清單裡自己加的題目：Q-ID 排在 AI 題目後面（插在中間的話，已經
+       寄出去的追問表題號會整串錯位，答案對到別的欄位），在 Word 版自成
+       一組，填了答案讀得回來，算進 closure。
+    2. 填表的人在 Word 表格裡自己插一列、Q-ID 空著：以前整列被略過，
+       答案就不見了。現在照樣讀進正典文字，但不算 closure（它不是上一輪
+       問的題目），而「本次使用的來源」那張表不會被誤收。
+    """
+    print("\n[自己加的題目／填表的人自己加的列]")
+    import tempfile
+
+    from core import qa
+    from export import docx_writer, render
+    from export.render import LBL
+
+    p, _t = _mock_round1()
+    if p is None:
+        check(False, "pipeline 跑得完")
+        return
+    doc = p.doc
+    before = [q["qid"] for q in render.outline_questions(doc)]
+    mine = "新系統上線後，舊系統裡進行中的案件要不要搬過去？"
+    # 重要性選 high、面向選第一個：舊的排序規則會把它排到最前面。
+    from core import aspect as asp
+    first_aspect = next(iter(asp.scheme().keys()))
+    doc.add_custom_question(mine, aspect=first_aspect, severity="high")
+    qs = render.outline_questions(doc)
+    check([q["qid"] for q in qs[:len(before)]] == before,
+          "加一題之後，AI 題目的 Q-ID 一個都沒變")
+    check(qs[-1]["ask"] == mine and qs[-1]["kind"] == "user" and qs[-1]["custom"],
+          "自己加的題目排在最後，算「自行新增」不算 AI 建議", str(qs[-1]))
+
+    # 負向控制：自己加的題目跟 AI 題目一起排序（舊規則）時，上面那條真的會叫。
+    from core import checklist as cl
+    orig = cl._assign_qids
+
+    def _old(items):
+        order = {k: i for i, k in enumerate(asp.scheme().keys())}
+        asks = [it for it in items if it.is_ask]
+        asks.sort(key=lambda it: (order.get(it.aspect, len(order)), cl.SEV_ORDER[it.severity],
+                                  0 if it.origin == cl.ORIGIN_GAP else 1))
+        for n, it in enumerate(asks, 1):
+            it.qid = "Q-%02d" % n
+    cl._assign_qids = _old
+    try:
+        shifted = [q["qid"] for q in render.outline_questions(doc)[:len(before)]] != before \
+            or render.outline_questions(doc)[-1]["ask"] != mine
+    finally:
+        cl._assign_qids = orig
+    check(shifted, "負向控制：照舊規則排序時，AI 題目的題號真的會被推動")
+
+    total, _gap, _ai, user = render.qa_sheet_counts(doc)
+    check(user == 1 and total == len(before) + 1, "題數另計「自行新增」")
+
+    path = docx_writer.write_qa_sheet(doc, os.path.join(tempfile.mkdtemp(), "qa.docx"))
+    try:
+        import docx                                          # type: ignore
+    except ImportError:
+        print("  --  略過（沒有 python-docx）")
+        return
+    wd = docx.Document(path)
+    heads = [pp.text.strip() for pp in wd.paragraphs if pp.text.strip()]
+    check(LBL(doc, "qa_group_custom") in heads, "Word 版有「自行新增的題目」那一組", str(heads))
+    qtables = [tb for tb in wd.tables if tb.rows[0].cells[0].text.strip() == "Q-ID"]
+    last = qtables[-1].rows[-1]
+    check(last.cells[1].text.strip() == mine and last.cells[0].text.strip() == qs[-1]["qid"],
+          "自己加的題目在最後一張表、題號跟畫面一樣")
+    last.cells[3].text = "要，只搬還沒核准的"
+    last.cells[4].text = "陳總務"
+    # 填表的人在第一張題目表格裡自己插一列，Q-ID 空著。
+    extra_q, extra_a = "月底結帳日會不會卡件？", "會，25 號之後的件下個月才處理"
+    row = qtables[0].add_row()
+    for i, v in enumerate(["", extra_q, "", extra_a, "林小美"]):
+        row.cells[i].text = v
+    wd.save(path)
+
+    sheet = qa.parse_file(path, field_map=qa.field_map_of(doc))
+    got = next((i for i in sheet.items if i.qid == qs[-1]["qid"]), None)
+    check(got is not None and "只搬還沒核准" in got.answer, "自己加的題目，答案讀得回來")
+    check(len(sheet.unnumbered) == 1 and sheet.unnumbered[0].answer == extra_a,
+          "**填表的人自己加的列讀得到**（而且只有那一列，來源表不會被誤收）",
+          str([(i.question, i.answer) for i in sheet.unnumbered]))
+    check(any(extra_q in ln.text and extra_a in ln.text for ln in sheet.doc.lines),
+          "那一列進了正典文字（之後才引用得到）")
+    check(qa.closure(sheet, doc) == (1, total),
+          "closure 只算有 Q-ID 的題目", str(qa.closure(sheet, doc)))
+
+    # 負向控制：拿掉這條路（舊行為），上面那條真的會叫。
+    orig_extra = qa._extra_row
+    qa._extra_row = lambda cells: None
+    try:
+        bad = qa.parse_file(path)
+    finally:
+        qa._extra_row = orig_extra
+    check(len(bad.unnumbered) == 0, "負向控制：舊讀法確實把那一列丟掉")
+
+    # 存檔再開：題目跟著專案檔走；JSON 匯出（那是 URD）不帶它。
+    from core.project import Project
+    sp = os.path.join(tempfile.mkdtemp(), "x.urdproj")
+    p.save(sp)
+    back = Project.load(sp)
+    check([q.question for q in back.doc.custom_questions] == [mine],
+          "存檔再開，自己加的題目還在")
+    check("custom_questions" not in back.doc.to_json(), "JSON 匯出不帶自己加的題目")
+
+
 def test_qa_sheet_numbering():
     """追問表的編號必須跟畫面上的大綱**完全一致**。"""
     print("\n[追問表編號]")
@@ -1201,6 +1309,7 @@ def main() -> int:
     test_qa_sheet_docx()
     test_qa_roundtrip()
     test_qa_parsing_edge_cases()
+    test_qa_custom_and_unnumbered()
     test_qa_is_interview_grade()
     test_qa_pipeline_round2()
     test_upload_page_qa()

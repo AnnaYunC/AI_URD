@@ -872,6 +872,116 @@ def test_checklist():
           "舊版的補問併回原建議（改成 ask），不會變成兩項")
 
 
+def test_custom_questions():
+    """**補齊清單裡自己加題目**（2026-11-06）。守五件不拋錯的事：
+
+    1. 從畫面加得進去：「新增題目」打開就地的輸入區，空白不收，加了之後
+       清單多一列、帶「自行新增」、Q-ID 是最後一號，並標成有未存的變更。
+    2. 篩選擋住它的時候回到「全部」—— 加了卻看不到，使用者會以為沒加成功。
+    3. 可以編輯（同一個 Q-ID）、可以刪除（勾選紀錄一起清掉）；
+       沒有「改成修正 URD」，`set_action` 也拒絕。
+    4. **重跑 AI 分析不會把它清掉**（engine 會整個換掉 `doc.analysis`）。
+    5. 負向控制：題目若放在 `analysis` 裡，第 4 條真的會叫。
+    """
+    print("\n[自己加題目]")
+    from PyQt5.QtWidgets import QApplication, QLabel
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    from core import checklist as cl
+    from core.schema import ACTION_EDIT, Analysis
+    from export import render
+    from ui.tab_analysis import AnalysisTab
+
+    p = _mock_project()["p"]
+    doc = p.doc
+    n0 = len(cl.build(doc))
+    tab = AnalysisTab()
+    tab.resize(1440, 900)
+    tab.show()
+    changed = []
+    tab.asked_changed.connect(lambda: changed.append(1))
+    tab.set_document(doc, None, p.docs(), asked=p.asked)
+    app.processEvents()
+
+    # 1. 新增
+    tab._set_type(ACTION_EDIT)              # 先篩成「修正 URD」，新題目會被擋住
+    app.processEvents()
+    check(tab.q_form.isHidden(), "輸入區平常收著")
+    tab.btn_add_q.click()
+    app.processEvents()
+    check(not tab.q_form.isHidden(), "按「新增題目」打開輸入區")
+    tab.btn_q_save.click()
+    app.processEvents()
+    check(not doc.custom_questions and not tab.lb_q_err.isHidden(),
+          "空白的題目不收，而且講出原因")
+    text = "上次會議沒講完：海外offer 要不要走同一條簽核？"
+    tab.q_text.setPlainText(text)
+    tab.q_sev.setCurrentIndex(tab.q_sev.findData("high"))
+    tab.q_section.setCurrentIndex(max(1, tab.q_section.findData("background")))
+    tab.btn_q_save.click()
+    app.processEvents(); app.processEvents()
+    check(len(doc.custom_questions) == 1 and doc.custom_questions[0].question == text
+          and doc.custom_questions[0].severity == "high", "題目存進 URD 文件（不在 analysis 裡）")
+    check(tab.q_form.isHidden() and changed, "加完收起輸入區，並標成有未存的變更")
+    rows = [r for r in _rows(tab) if r.item.origin == cl.ORIGIN_CUSTOM]
+    qids = [q["qid"] for q in render.outline_questions(doc)]
+    check(len(rows) == 1 and rows[0].qid == qids[-1],
+          "**加了就看得到**（篩選回到全部），Q-ID 是最後一號",
+          "%d 列，%s vs %s" % (len(rows), rows[0].qid if rows else "-", qids[-1:]))
+    words = [lb.text() for lb in rows[0].findChildren(QLabel)] if rows else []
+    check("自行新增" in words, "標「自行新增」，不會被看成 AI 建議")
+    check(rows and rows[0].btn_swap is None and rows[0].btn_edit is not None
+          and rows[0].btn_del is not None and rows[0].btn_del.objectName() == "Danger",
+          "有編輯與刪除（Danger），沒有「改成修正 URD」")
+    check(not cl.set_action(rows[0].item, ACTION_EDIT), "set_action 拒絕改自己加的題目")
+    check(len(tab._items) == n0 + 1, "清單多一項")
+
+    # 3. 編輯
+    qid = rows[0].qid
+    rows[0].btn_edit.click()
+    app.processEvents()
+    check(not tab.q_form.isHidden() and tab.q_text.toPlainText() == text
+          and tab.q_sev.currentData() == "high", "編輯時帶出原本的內容")
+    tab.q_text.setPlainText(text + "（含外派）")
+    tab.btn_q_save.click()
+    app.processEvents(); app.processEvents()
+    rows = [r for r in _rows(tab) if r.item.origin == cl.ORIGIN_CUSTOM]
+    check(len(doc.custom_questions) == 1 and doc.custom_questions[0].question.endswith("（含外派）")
+          and rows and rows[0].qid == qid, "改了問句，題號不變、不會多一題")
+
+    # 4. 重跑 AI 分析
+    doc.analysis = Analysis(summary="重跑的結果")
+    check(any(i.origin == cl.ORIGIN_CUSTOM for i in cl.build(doc)),
+          "**重跑 AI 分析之後，自己加的題目還在**")
+    # 5. 負向控制：題目若存在 analysis.strategy（第一版會犯的錯），重跑就沒了。
+    from core.schema import StrategyItem
+    probe = Analysis(strategy=[StrategyItem(question="放在 analysis 裡的題目", origin="user")])
+    holder = type(doc)(); holder.analysis = probe
+    holder.analysis = Analysis()
+    check(not any("放在 analysis" in i.title for i in cl.build(holder)),
+          "負向控制：放在 analysis 裡的題目，重跑之後真的會不見")
+    tab.set_document(doc, None, p.docs(), asked=p.asked)
+    app.processEvents()
+
+    # 刪除（確認框換成直接同意，offscreen 不能卡在對話框上）
+    rows = [r for r in _rows(tab) if r.item.origin == cl.ORIGIN_CUSTOM]
+    rows[0].box.setChecked(True)
+    app.processEvents(); app.processEvents()
+    key = rows[0].item.key
+    check(key in p.asked, "自己加的題目也能勾成已處理")
+    tab._confirm_delete = lambda _it: False
+    rows = [r for r in _rows(tab) if r.item.origin == cl.ORIGIN_CUSTOM]
+    rows[0].btn_del.click()
+    app.processEvents()
+    check(len(doc.custom_questions) == 1, "確認框按「否」就不刪")
+    tab._confirm_delete = lambda _it: True
+    rows[0].btn_del.click()
+    app.processEvents(); app.processEvents()
+    check(not doc.custom_questions and key not in p.asked
+          and not any(r.item.origin == cl.ORIGIN_CUSTOM for r in _rows(tab)),
+          "刪除：題目、勾選紀錄、清單上的那一列一起拿掉")
+    tab.close()
+
+
 def test_page_structure():
     """**一進來就知道這頁做什麼、先做什麼**。
 
@@ -1096,6 +1206,7 @@ def main() -> int:
     test_extracted_needs_evidence()
     test_detail_needs_main_flow()
     test_checklist()
+    test_custom_questions()
     test_page_structure()
     test_workbench()
 

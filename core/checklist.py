@@ -18,6 +18,7 @@
 | AI 修正建議（`Suggestion`） | AI | AI 判斷，可手動改 | AI | AI |
 | AI 追問（`StrategyItem`） | AI | 預設 ask，可手動改 | AI，沒給就「其他」 | AI，沒給就 medium |
 | Business KPI 空白 | **本地** | ask | quantification | medium |
+| 使用者自己加的題目（`CustomQuestion`） | **使用者** | 一律 ask | 「其他」 | 使用者選 |
 
 Business KPI 是選填欄位，空著不算完整度的缺口（改成必填會讓 Coverage 與
 `n/6 Sections Filled` 一起掉）。但它是「量化程度」最直接的證據，所以空著時
@@ -34,6 +35,9 @@ Business KPI 是選填欄位，空著不算完整度的缺口（改成必填會�
 ## Q-ID
 
 **只發給 ask 項目**，依面向排、同一面向裡依重要性、同重要性時缺口在前。
+**使用者自己加的題目一律排在最後**，依加入的順序（2026-11-06）：追問表常常
+先匯出、之後才想到要多問一題，新題目插在中間的話，已經寄出去的那份表格
+題號會整串錯位，回填時答案就對到別的欄位 —— 而那不會拋錯。
 `render.outline_questions()` 與畫面都從這裡拿，所以畫面上的 Q-03 就是追問表
 上的 Q-03，回填的答案靠它對回欄位（`core/qa.py`）。
 
@@ -53,6 +57,10 @@ SEV_ORDER = {SEV_HIGH: 0, SEV_MEDIUM: 1, SEV_LOW: 2}
 SUBSCORE_KEYS = [k for k, _t, _d in QUALITY_SUBSCORES]
 
 ORIGIN_GAP, ORIGIN_SUG, ORIGIN_Q, ORIGIN_USER = "gap", "sug", "q", "user"
+# 使用者在補齊清單裡自己加的題目（`URDDocument.custom_questions`）。跟
+# ORIGIN_USER（2026-10-14 舊版「加入追問清單」留下的補問）分開：這一種可以
+# 編輯、刪除，題號固定排在最後。匯出時兩者都算「自行新增」。
+ORIGIN_CUSTOM = "custom"
 
 
 @dataclass
@@ -60,7 +68,7 @@ class Item:
     # 勾選狀態靠它存進專案檔（`Project.asked`）。前綴 `c:` 跟舊版「已問」的
     # 鍵分開 —— 那些是 2026-10-15 之前的標記，意思不一樣，不能復活成「已處理」。
     key: str
-    origin: str              # gap | sug | q | user
+    origin: str              # gap | sug | q | user | custom
     action: str              # edit | ask
     severity: str
     subscore: str            # QUALITY_SUBSCORES 的 key，或 "other"
@@ -147,6 +155,10 @@ def q_key(st) -> str:
     return "c:q:%s" % st.question
 
 
+def custom_key(q) -> str:
+    return "c:u:%s" % q.id
+
+
 def gap_key(g: dict) -> str:
     return "c:gap:%s|%s" % (g.get("section", ""), g.get("field_key") or g.get("field", ""))
 
@@ -216,6 +228,16 @@ def build(doc: URDDocument) -> List[Item]:
             aspect=key, title=st.question, question=st.question, detail=st.rationale,
             section=_section_key(st.section), section_title=_section_title(st.section), ref=st))
 
+    for cq in getattr(doc, "custom_questions", None) or []:
+        if not (cq.question or "").strip():
+            continue
+        sk = _section_key(cq.section)
+        items.append(Item(
+            key=custom_key(cq), origin=ORIGIN_CUSTOM, action=ACTION_ASK,
+            severity=_sev(cq.severity), subscore=SUB_OTHER,
+            aspect=asp.normalize(cq.aspect or ""), title=cq.question, question=cq.question,
+            section=sk, section_title=_section_title(sk) if sk else "", ref=cq))
+
     _assign_qids(items)
     return items
 
@@ -223,9 +245,11 @@ def build(doc: URDDocument) -> List[Item]:
 def _assign_qids(items: List[Item]):
     from core import aspect as asp
     order = {k: i for i, k in enumerate(asp.scheme().keys())}
-    asks = [it for it in items if it.is_ask]
+    asks = [it for it in items if it.is_ask and it.origin != ORIGIN_CUSTOM]
     asks.sort(key=lambda it: (order.get(it.aspect, len(order)), SEV_ORDER[it.severity],
                               0 if it.origin == ORIGIN_GAP else 1))
+    # 自己加的題目接在最後，依加入的順序（`build` 本來就照 list 的順序放）。
+    asks += [it for it in items if it.is_ask and it.origin == ORIGIN_CUSTOM]
     for it in items:
         it.qid = ""
     for n, it in enumerate(asks, 1):
@@ -240,7 +264,8 @@ def asks(items: List[Item]) -> List[Item]:
 def set_action(item: Item, action: str):
     """使用者把一項改成另一種類型。**缺口不能改**：「這一欄沒有訪談佐證」
     只能靠問人補，改成 edit 等於讓使用者自己寫一段沒有出處的內容。"""
-    if item.origin == ORIGIN_GAP or item.ref is None:
+    if item.origin in (ORIGIN_GAP, ORIGIN_CUSTOM) or item.ref is None:
+        # 自己加的題目本來就是要問人的；改成「修正 URD」沒有意義。
         return False
     item.ref.action = action
     if action == ACTION_ASK and hasattr(item.ref, "question") and not item.ref.question:

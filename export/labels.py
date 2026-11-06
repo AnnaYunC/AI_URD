@@ -132,9 +132,10 @@ LABELS: Dict[str, Dict[str, str]] = {
     "qa_src_kind":       {ZH: "種類", EN: "Kind"},
     "qa_src_title":      {ZH: "檔名", EN: "File"},
     "qa_count_user": {
-        ZH: "共 %d 題（必問 %d、AI 建議 %d、補問 %d）",
-        EN: "%d questions in total (%d required, %d suggested by AI, %d added by you)",
+        ZH: "共 %d 題（必問 %d、AI 建議 %d、自行新增 %d）",
+        EN: "%d questions in total (%d required, %d suggested by AI, %d added by the interviewer)",
     },
+    "qa_group_custom":   {ZH: "自行新增的題目", EN: "Added by the interviewer"},
     "qa_count": {
         ZH: "共 %d 題（必問 %d、AI 建議 %d）",
         EN: "%d questions in total (%d required, %d suggested by AI)",
