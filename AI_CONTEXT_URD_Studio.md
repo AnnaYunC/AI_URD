@@ -31,7 +31,7 @@ evidence / status** 四個追溯屬性。完整度統計與引文驗證都由**�
 ```bash
 cd urd_studio
 python -m compileall -q core ai ui export tools main.py
-python tools/testrun.py              # 一個指令跑完整套（約 140 秒），應該 19 / 19
+python tools/testrun.py              # 一個指令跑完整套（約 140 秒），應該 23 / 23（4 個前置步驟 ＋ 19 支 uitest）
 python tools/selfcheck.py            # 看返回碼 0，**不要跟文件裡的舊通過數比**（項目一直在加）
 python tools/uitest_sources.py       # 應該印「證據集自足性全部通過」
 python tools/uitest_attachment.py    # 應該印「參考附件全部通過」
@@ -90,7 +90,19 @@ build `2026-11-06.2`。使用者回報：追問清單不能編輯也不能自己
 closure 只算有 Q-ID 的、存檔再開還在、JSON 不帶；兩條負向控制：舊排序會推動題號、舊讀法丟掉那一列）。
 
 **已驗證**（開發機、mock）：上面全部。**已實作，未驗證**：真實模型對「自行新增」題目答案的擷取
-（答案跟其他答案走同一條 P1，但沒有真實 response 看過）。
+（答案跟其他答案走同一條 P1，但沒有真實 response 看過）。§3a 矩陣只自動化跑了「追問表回填」一格，
+其餘四格這一批沒有手動實走。
+
+**題號不依面向重編（使用者確認維持）**：AI 題目若是 A 面向 Q1–Q3、B 面向 Q4–Q6，再加兩題 A 面向，
+新題是 Q7、Q8，**不會**變成 A 面向 Q1–Q5、B 面向 Q6–Q8。畫面依面向分組時它們照樣落在 A 組裡，
+只是題號不連號。理由同上表「Q-ID」那一列：題號一旦寄出去就是回填的對照鍵。
+
+**待決（使用者 2026-11-06 決定先不改）：只有「有人提出的需求」、沒有逐字稿時兩個訊號互相矛盾。**
+`Source.is_document_only` 只看 `kind == document`，所以 `req_doc` 佐證的欄位照常計入完整度、
+不標「未經訪談確認」；但 `URDDocument.has_interview()` 只認 `interview` 與 `qa`，所以同一次執行
+又會整頁降級（§11.6：不給評分、預設落在 AI Analysis）。推論自程式碼，**沒有用 mock 實跑看過畫面**。
+要改的話先決定方向：（a）`req_doc` 也算 `has_interview()` —— 但那次確實沒有訪談，評不了訪談品質；
+（b）降級模式下 `req_doc` 的欄位也不計 filled —— 但那等於把需求文件打回「現況記載」。
 
 ### 2026-11-06：匯出文件的目錄與導覽
 
